@@ -23,4 +23,24 @@
       (set c (str.byte_at s i))
       (set h (bxor h (cast wrap u64 c)))
       (set h (mul h (const u64 1099511628211)))))
-    (return h)))
+    (return h))
+
+  (fn crc32
+    (doc "standard CRC-32 (IEEE 802.3) checksum of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (let n (str.len s))
+    (let crc (const u32 4294967295))
+    (let b (const u32 0))
+    (let j (const u32 0))
+    (for i (const u64 0) n (do
+      (set b (cast wrap u32 (str.byte_at s i)))
+      (set crc (bxor crc b))
+      (set j (const u32 0))
+      (while (lt j (const u32 8)) (do
+        (if (ne (band crc (const u32 1)) (const u32 0))
+          (do (set crc (bxor (shr crc (const u32 1)) (const u32 3988292384))))
+          (do (set crc (shr crc (const u32 1)))))
+        (set j (add j (const u32 1)))))))
+    (return (bitnot crc)))
+
+)
