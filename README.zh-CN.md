@@ -4,7 +4,7 @@
   <img src="docs/assets/anlang-logo.svg" alt="AnLang" width="88">
 </p>
 
-[English](README.md) · **简体中文** · [编译器工具链](https://github.com/Antruly/AnLangCode) · [标准库](lib/std)
+[English](README.md) · **简体中文** · [官网](https://antruly.github.io/AnLang/) · [编译器官网](https://antruly.github.io/AnLangCode/) · [标准库](lib/std)
 
 # AnLang：Agent-Native Language
 
@@ -13,6 +13,7 @@
 **与 C 同档的原生性能、快于 C++/Rust 的编译速度、对 C 库的安全封装，以及鼓励替换实现的标准库。**
 
 [![MIT 许可证](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](LICENSE)
+[![官网](https://img.shields.io/badge/website-live-22d3ee?style=flat-square)](https://antruly.github.io/AnLang/)
 [![CI](https://github.com/Antruly/AnLang/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Antruly/AnLang/actions/workflows/ci.yml)
 [![标准库](https://img.shields.io/badge/stdlib-31%20modules-1f6feb?style=flat-square)](#标准库亮点)
 [![后端](https://img.shields.io/badge/backend-LLVM%20via%20clang-5c4ee5?style=flat-square)](https://github.com/Antruly/AnLangCode)

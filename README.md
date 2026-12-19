@@ -4,7 +4,7 @@
   <img src="docs/assets/anlang-logo.svg" alt="AnLang" width="88">
 </p>
 
-**English** · [简体中文](README.zh-CN.md) · [Compiler toolchain](https://github.com/Antruly/AnLangCode) · [Standard library](lib/std)
+**English** · [简体中文](README.zh-CN.md) · [Website](https://antruly.github.io/AnLang/) · [Compiler](https://antruly.github.io/AnLangCode/) · [Standard library](lib/std)
 
 # AnLang: Agent-Native Language
 
@@ -13,6 +13,7 @@
 **Same systems-level performance as C, compile speed ahead of C++/Rust, safe wrappers over C libraries, and a standard library built to be replaced.**
 
 [![MIT license](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](LICENSE)
+[![Website](https://img.shields.io/badge/website-live-22d3ee?style=flat-square)](https://antruly.github.io/AnLang/)
 [![CI](https://github.com/Antruly/AnLang/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Antruly/AnLang/actions/workflows/ci.yml)
 [![Standard library](https://img.shields.io/badge/stdlib-31%20modules-1f6feb?style=flat-square)](#standard-library-highlights)
 [![Backend](https://img.shields.io/badge/backend-LLVM%20via%20clang-5c4ee5?style=flat-square)](https://github.com/Antruly/AnLangCode)
