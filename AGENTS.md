@@ -1,0 +1,27 @@
+# AGENTS.md
+
+Guidance for AI agents working in this repository. Humans should read
+[CONTRIBUTING.md](CONTRIBUTING.md) and [docs/STDLIB_DESIGN.md](docs/STDLIB_DESIGN.md).
+
+## What this repository is
+
+This repository holds the AnLang language design documents and the standard
+library (`lib/std/*.anl`). The compiler toolchain lives in
+[Antruly/AnLangCode](https://github.com/Antruly/AnLangCode) and consumes this
+repository as its `anlang` submodule.
+
+## Rules
+
+- Standard-library functions are safe AnLang: no raw pointers, bounded inputs,
+  explicit result/fallback semantics, replaceable providers.
+- A new module or function must be added together with tests, a
+  `docs/STDLIB.md` entry (and design doc when the contract changes), and a
+  passing `make sync-test` in AnLangCode.
+- Validate changes by building AnLangCode against this repository's `lib/std`.
+- Never claim a validation ran if it did not. Paste commands and observed
+  results; say `not verified` when a check was skipped.
+- Conventional commit subjects; no assistant or tool names in commits, PRs, or
+  docs; agents do not tick PR **Author readiness** declarations or push to `main`
+  without the maintainer's explicit instruction.
+- Language-level syntax, validator, and Core IR proposals need a design
+  discussion before implementation.
