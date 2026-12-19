@@ -334,4 +334,151 @@
   (fn path_string
     (params (h i64) (path string) (fallback string)) (ret string) (effects alloc)
     (return (json.path_string h path fallback)))
+
+  (fn write_newline_indent
+    (params (h i64) (depth u64) (width u64)) (ret bool) (effects alloc)
+    (let ok (call append_byte h (const u32 10)))
+    (let total (mul depth width))
+    (let k (const u64 0))
+    (while (and ok (lt k total)) (do
+      (set ok (call append_byte h (const u32 32)))
+      (set k (add k (const u64 1)))))
+    (return ok))
+
+  (fn minify_or
+    (doc "remove whitespace outside JSON strings after validation; invalid input returns fallback")
+    (params (text string) (fallback string)) (ret string) (effects alloc)
+    (if (ne (call validate text) (const i64 0)) (do (return fallback)) (do))
+    (let h (call new (add (str.len text) (const u64 8))))
+    (let n (str.len text))
+    (let i (const u64 0))
+    (let b (const u8 0))
+    (let in_str (const bool false))
+    (let esc (const bool false))
+    (let ok (const bool true))
+    (while (lt i n) (do
+      (set b (str.byte_at text i))
+      (if in_str (do
+        (set ok (call append_byte h (cast wrap u32 b)))
+        (if esc
+          (do (set esc (const bool false)))
+          (do
+            (if (eq b (const u8 92))
+              (do (set esc (const bool true)))
+              (do
+                (if (eq b (const u8 34))
+                  (do (set in_str (const bool false)))
+                  (do))))))
+        (set i (add i (const u64 1))))
+        (do
+          (if (call is_ws b)
+            (do)
+            (do
+              (set ok (call append_byte h (cast wrap u32 b)))
+              (if (eq b (const u8 34)) (do (set in_str (const bool true))) (do))))
+          (set i (add i (const u64 1)))))))
+    (let out (call finish h))
+    (call free h)
+    (return out))
+
+  (fn pretty_or
+    (doc "reformat validated JSON with per-level indent spaces (0..8); invalid input or indent returns fallback")
+    (params (text string) (indent u32) (fallback string)) (ret string) (effects alloc)
+    (if (gt (cast wrap u64 indent) (const u64 8)) (do (return fallback)) (do))
+    (if (ne (call validate text) (const i64 0)) (do (return fallback)) (do))
+    (let h (call new (add (str.len text) (const u64 16))))
+    (let n (str.len text))
+    (let i (const u64 0))
+    (let depth (const u64 0))
+    (let width (cast wrap u64 indent))
+    (let b (const u8 0))
+    (let in_str (const bool false))
+    (let esc (const bool false))
+    (let handled (const bool false))
+    (let ok (const bool true))
+    (let j (const u64 0))
+    (while (lt i n) (do
+      (set b (str.byte_at text i))
+      (if in_str (do
+        (set ok (call append_byte h (cast wrap u32 b)))
+        (if esc
+          (do (set esc (const bool false)))
+          (do
+            (if (eq b (const u8 92))
+              (do (set esc (const bool true)))
+              (do
+                (if (eq b (const u8 34))
+                  (do (set in_str (const bool false)))
+                  (do))))))
+        (set i (add i (const u64 1))))
+        (do
+          (set handled (const bool false))
+          (if (eq b (const u8 34)) (do
+            (set in_str (const bool true))
+            (set ok (call append_byte h (const u32 34)))
+            (set i (add i (const u64 1)))
+            (set handled (const bool true))) (do))
+          (if (call is_ws b) (do
+            (set i (add i (const u64 1)))
+            (set handled (const bool true))) (do))
+          (if (and (not handled) (eq b (const u8 123))) (do
+            (set j (add i (const u64 1)))
+            (while (and (lt j n) (call is_ws (str.byte_at text j))) (do
+              (set j (add j (const u64 1)))))
+            (if (and (lt j n) (eq (str.byte_at text j) (const u8 125))) (do
+              (set ok (call append_byte h (const u32 123)))
+              (set ok (call append_byte h (const u32 125)))
+              (set i (add j (const u64 1))))
+              (do
+                (set ok (call append_byte h (const u32 123)))
+                (set depth (add depth (const u64 1)))
+                (set ok (call write_newline_indent h depth width))
+                (set i (add i (const u64 1)))))
+            (set handled (const bool true))) (do))
+          (if (and (not handled) (eq b (const u8 91))) (do
+            (set j (add i (const u64 1)))
+            (while (and (lt j n) (call is_ws (str.byte_at text j))) (do
+              (set j (add j (const u64 1)))))
+            (if (and (lt j n) (eq (str.byte_at text j) (const u8 93))) (do
+              (set ok (call append_byte h (const u32 91)))
+              (set ok (call append_byte h (const u32 93)))
+              (set i (add j (const u64 1))))
+              (do
+                (set ok (call append_byte h (const u32 91)))
+                (set depth (add depth (const u64 1)))
+                (set ok (call write_newline_indent h depth width))
+                (set i (add i (const u64 1)))))
+            (set handled (const bool true))) (do))
+          (if (and (not handled) (eq b (const u8 125))) (do
+            (if (gt depth (const u64 0))
+              (do (set depth (sub depth (const u64 1))))
+              (do))
+            (set ok (call write_newline_indent h depth width))
+            (set ok (call append_byte h (const u32 125)))
+            (set i (add i (const u64 1)))
+            (set handled (const bool true))) (do))
+          (if (and (not handled) (eq b (const u8 93))) (do
+            (if (gt depth (const u64 0))
+              (do (set depth (sub depth (const u64 1))))
+              (do))
+            (set ok (call write_newline_indent h depth width))
+            (set ok (call append_byte h (const u32 93)))
+            (set i (add i (const u64 1)))
+            (set handled (const bool true))) (do))
+          (if (and (not handled) (eq b (const u8 44))) (do
+            (set ok (call append_byte h (const u32 44)))
+            (set ok (call write_newline_indent h depth width))
+            (set i (add i (const u64 1)))
+            (set handled (const bool true))) (do))
+          (if (and (not handled) (eq b (const u8 58))) (do
+            (set ok (call append_byte h (const u32 58)))
+            (set ok (call append_byte h (const u32 32)))
+            (set i (add i (const u64 1)))
+            (set handled (const bool true))) (do))
+          (if (not handled) (do
+            (set ok (call append_byte h (cast wrap u32 b)))
+            (set i (add i (const u64 1)))) (do))))))
+    (let out (call finish h))
+    (call free h)
+    (return out))
 )
