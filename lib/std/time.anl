@@ -32,4 +32,13 @@
     (params (unix_s i64)) (ret string) (effects io alloc)
     (return (time.iso8601_utc_or unix_s "")))
 
+  (fn utc_year (params (unix_s i64)) (ret i64) (effects io) (return (time.utc_part unix_s (const u32 0))))
+  (fn utc_month (params (unix_s i64)) (ret i64) (effects io) (return (time.utc_part unix_s (const u32 1))))
+  (fn utc_day (params (unix_s i64)) (ret i64) (effects io) (return (time.utc_part unix_s (const u32 2))))
+  (fn utc_hour (params (unix_s i64)) (ret i64) (effects io) (return (time.utc_part unix_s (const u32 3))))
+  (fn utc_minute (params (unix_s i64)) (ret i64) (effects io) (return (time.utc_part unix_s (const u32 4))))
+  (fn utc_second (params (unix_s i64)) (ret i64) (effects io) (return (time.utc_part unix_s (const u32 5))))
+  (fn utc_weekday (params (unix_s i64)) (ret i64) (effects io) (return (time.utc_part unix_s (const u32 6))))
+  (fn utc_day_of_year (params (unix_s i64)) (ret i64) (effects io) (return (time.utc_part unix_s (const u32 7))))
+
 )
