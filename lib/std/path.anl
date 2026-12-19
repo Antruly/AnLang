@@ -48,4 +48,98 @@
   (fn is_absolute
     (params (path string)) (ret bool) (effects)
     (if (eq (str.len path) (const u64 0)) (do (return (const bool false))) (do))
-    (return (eq (str.byte_at path (const u64 0)) (const u8 47)))))
+    (return (eq (str.byte_at path (const u64 0)) (const u8 47))))
+
+  (fn normalize_or
+    (doc "lexically normalize path without filesystem access; return fallback for empty input or NUL bytes")
+    (params (p string) (fallback string)) (ret string) (effects alloc)
+    (let n (str.len p))
+    (if (eq n (const u64 0)) (do (return fallback)) (do))
+    (let i (const u64 0))
+    (let c (const u8 0))
+    (let bad (const bool false))
+    (while (and (not bad) (lt i n)) (do
+      (set c (str.byte_at p i))
+      (if (eq c (const u8 0)) (do (set bad (const bool true))) (do))
+      (set i (add i (const u64 1)))))
+    (if bad (do (return fallback)) (do))
+    (let absolute (eq (str.byte_at p (const u64 0)) (const u8 47)))
+    (let out "")
+    (let pos (const u64 0))
+    (let end (const u64 0))
+    (let seg "")
+    (let cont (const bool true))
+    (let last (const u64 0))
+    (let lastseg "")
+    (let after (const u64 0))
+    (while cont (do
+      (while (and (lt pos n) (eq (str.byte_at p pos) (const u8 47))) (do
+        (set pos (add pos (const u64 1)))))
+      (if (ge pos n)
+        (do (set cont (const bool false)))
+        (do
+          (set end pos)
+          (while (and (lt end n) (ne (str.byte_at p end) (const u8 47))) (do
+            (set end (add end (const u64 1)))))
+          (set seg (str.slice p pos (sub end pos)))
+          (set pos end)
+          (if (str.eq seg ".")
+            (do)
+            (do
+              (if (str.eq seg "..")
+                (do
+                  (if (eq (str.len out) (const u64 0))
+                    (do
+                      (if absolute
+                        (do)
+                        (do (set out ".."))))
+                    (do
+                      (set last (str.rfind out "/" (str.len out)))
+                      (if (eq last (const u64 18446744073709551615))
+                        (do (set lastseg out))
+                        (do
+                          (set after (add last (const u64 1)))
+                          (set lastseg (str.slice out after (sub (str.len out) after)))))
+                      (if (str.eq lastseg "..")
+                        (do
+                          (if absolute
+                            (do)
+                            (do (set out (str.concat (str.concat out "/") "..")))))
+                        (do
+                          (if (eq last (const u64 18446744073709551615))
+                            (do (set out ""))
+                            (do (set out (str.slice out (const u64 0) last)))))))))
+                (do
+                  (if (eq (str.len out) (const u64 0))
+                    (do (set out seg))
+                    (do (set out (str.concat (str.concat out "/") seg))))))))))))
+    (if (eq (str.len out) (const u64 0))
+      (do
+        (if absolute
+          (do (return "/"))
+          (do (return "."))))
+      (do))
+    (if absolute
+      (do (return (str.concat "/" out)))
+      (do))
+    (return out))
+
+  (fn normalize
+    (doc "lexically normalize path; returns empty string when the path is empty or contains NUL bytes")
+    (params (p string)) (ret string) (effects alloc)
+    (return (call normalize_or p "")))
+
+  (fn is_normalized
+    (doc "return true when path is non-empty, NUL-free and already lexically normalized")
+    (params (p string)) (ret bool) (effects alloc)
+    (let n (str.len p))
+    (if (eq n (const u64 0)) (do (return (const bool false))) (do))
+    (let i (const u64 0))
+    (let c (const u8 0))
+    (let bad (const bool false))
+    (while (and (not bad) (lt i n)) (do
+      (set c (str.byte_at p i))
+      (if (eq c (const u8 0)) (do (set bad (const bool true))) (do))
+      (set i (add i (const u64 1)))))
+    (if bad (do (return (const bool false))) (do))
+    (return (str.eq p (call normalize_or p "")))))
