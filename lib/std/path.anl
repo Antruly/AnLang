@@ -142,4 +142,71 @@
       (if (eq c (const u8 0)) (do (set bad (const bool true))) (do))
       (set i (add i (const u64 1)))))
     (if bad (do (return (const bool false))) (do))
-    (return (str.eq p (call normalize_or p "")))))
+    (return (str.eq p (call normalize_or p ""))))
+
+  (fn glob_match
+    (doc "lexically match name against glob pattern; * and ? never match / and NUL bytes never match")
+    (params (pattern string) (name string)) (ret bool) (effects)
+    (let pn (str.len pattern))
+    (let nn (str.len name))
+    (let i (const u64 0))
+    (let bad (const bool false))
+    (while (and (not bad) (lt i pn)) (do
+      (if (eq (str.byte_at pattern i) (const u8 0))
+        (do (set bad (const bool true)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (set i (const u64 0))
+    (while (and (not bad) (lt i nn)) (do
+      (if (eq (str.byte_at name i) (const u8 0))
+        (do (set bad (const bool true)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (if bad (do (return (const bool false))) (do))
+    (let pi (const u64 0))
+    (let ni (const u64 0))
+    (let star (const u64 18446744073709551615))
+    (let star_ni (const u64 0))
+    (let cont (const bool true))
+    (let pc (const u8 0))
+    (let nc (const u8 0))
+    (while (and cont (lt ni nn)) (do
+      (if (lt pi pn)
+        (do
+          (set pc (str.byte_at pattern pi))
+          (if (eq pc (const u8 42))
+            (do
+              (set star pi)
+              (set star_ni ni)
+              (set pi (add pi (const u64 1))))
+            (do
+              (set nc (str.byte_at name ni))
+              (if (and (or (eq pc (const u8 63)) (eq pc nc))
+                       (not (and (eq pc (const u8 63)) (eq nc (const u8 47)))))
+                (do
+                  (set pi (add pi (const u64 1)))
+                  (set ni (add ni (const u64 1))))
+                (do
+                  (if (eq star (const u64 18446744073709551615))
+                    (do (set cont (const bool false)))
+                    (do
+                      (if (eq (str.byte_at name star_ni) (const u8 47))
+                        (do (set cont (const bool false)))
+                        (do
+                          (set star_ni (add star_ni (const u64 1)))
+                          (set ni star_ni)
+                          (set pi (add star (const u64 1))))))))))))
+        (do
+          (if (eq star (const u64 18446744073709551615))
+            (do (set cont (const bool false)))
+            (do
+              (if (eq (str.byte_at name star_ni) (const u8 47))
+                (do (set cont (const bool false)))
+                (do
+                  (set star_ni (add star_ni (const u64 1)))
+                  (set ni star_ni)
+                  (set pi (add star (const u64 1)))))))))))
+    (if (not cont) (do (return (const bool false))) (do))
+    (while (and (lt pi pn) (eq (str.byte_at pattern pi) (const u8 42))) (do
+      (set pi (add pi (const u64 1)))))
+    (return (eq pi pn))))
