@@ -236,4 +236,15 @@
     (doc "bounded sorted recursive relative-path listing; empty string on error/limit")
     (params (root string) (max_depth u32) (max_entries u32)) (ret string) (effects io alloc)
     (return (file.walk_or root max_depth max_entries "")))
+
+  (fn chmod
+    (doc "change file permission bits (low 12 bits used); returns true on success")
+    (params (path string) (mode u32)) (ret bool) (effects io alloc)
+    (return (file.chmod path mode)))
+
+  (fn symlink
+    (doc "create symbolic link at link_path pointing to target; returns true on success")
+    (params (target string) (link_path string)) (ret bool) (effects io alloc)
+    (return (file.symlink target link_path)))
+
 )
