@@ -1,0 +1,47 @@
+name: Documentation issue
+description: Report inaccurate, missing, or unclear language or standard-library docs
+title: "[Docs] "
+labels:
+  - documentation
+  - triage
+body:
+  - type: dropdown
+    id: location
+    attributes:
+      label: Where is the problem?
+      options:
+        - README.md / README.zh-CN.md
+        - docs/STDLIB.md
+        - docs/STDLIB_DESIGN.md
+        - docs/NAMING.md
+        - docs/MEMORY.md
+        - docs/ANL_FORMAT.md
+        - docs/CORE_IR.md or docs/CORE_TEXT.md
+        - docs/BACKENDS.md
+        - docs/AI_TOOLING.md
+        - Examples
+        - Other / not sure
+    validations:
+      required: true
+
+  - type: input
+    id: page
+    attributes:
+      label: Page or section
+      description: Link the file and section, or quote the sentence.
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is wrong or missing?
+      description: Describe the inaccuracy, ambiguity, or omission, with the observed behaviour or source reference that contradicts or clarifies it.
+    validations:
+      required: true
+
+  - type: textarea
+    id: suggested
+    attributes:
+      label: Suggested correction
+      description: Optional. A replacement sentence or outline is welcome.

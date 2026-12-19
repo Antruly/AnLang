@@ -1,0 +1,70 @@
+name: Design discussion
+description: Discuss language syntax, Core IR, validator, memory model, or stdlib architecture before implementation
+title: "[Design] "
+labels:
+  - design
+  - discussion
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for changes that need direction agreed before code:
+        new syntax, Core IR or validator rules, ownership/effects/`unsafe`
+        boundary changes, new modules or providers, or breaking compatibility.
+
+        This is a discussion, not an approval request; the maintainer records the
+        decision and its reasoning. Cross-repository changes should link the
+        companion AnLangCode issue or PR.
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of change
+      options:
+        - Language syntax or semantics
+        - Core IR instruction or format
+        - Validator or ownership/effect rule
+        - Memory model
+        - unsafe / FFI trust boundary
+        - Standard library module or API design
+        - Provider/backend architecture
+        - Documentation or naming policy
+        - Release or compatibility policy
+    validations:
+      required: true
+
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Motivation
+      description: What problem does this solve, for whom, and why is the current behaviour insufficient?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: Describe the change and the observable contract. Include `.anl` examples where useful.
+    validations:
+      required: true
+
+  - type: textarea
+    id: safety
+    attributes:
+      label: Safety and compatibility impact
+      description: Does it touch memory safety, ownership, effects, unsafe/FFI, existing APIs, or the compiler in AnLangCode? What migration is required?
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and trade-offs
+      description: Other options considered, and what would change your mind.
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence or prototype
+      description: Optional. Link measurements, prototypes, or prior issues. Mark unverified claims clearly.
