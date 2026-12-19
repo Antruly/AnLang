@@ -19,4 +19,24 @@
   (fn decompress
     (doc "zlib-decompress bytes with max output bound (empty string on failure)")
     (params (data string) (max_out u64)) (ret string) (effects alloc)
-    (return (zlib.decompress_or data max_out ""))))
+    (return (zlib.decompress_or data max_out "")))
+
+  (fn gzip_compress_or
+    (doc "gzip-compress bytes; fallback on runtime error")
+    (params (data string) (level i64) (fallback string)) (ret string) (effects alloc)
+    (return (zlib.gzip_compress_or data level fallback)))
+
+  (fn gzip_compress
+    (params (data string) (level i64)) (ret string) (effects alloc)
+    (return (zlib.gzip_compress_or data level "")))
+
+  (fn gzip_decompress_or
+    (doc "gzip-decompress bytes with max_out bound; fallback on error/overflow")
+    (params (data string) (max_out u64) (fallback string)) (ret string) (effects alloc)
+    (return (zlib.gzip_decompress_or data max_out fallback)))
+
+  (fn gzip_decompress
+    (params (data string) (max_out u64)) (ret string) (effects alloc)
+    (return (zlib.gzip_decompress_or data max_out "")))
+
+)

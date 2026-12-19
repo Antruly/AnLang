@@ -314,7 +314,8 @@ Core 内建：`file.open/read/write/flush/close/seek/read_all/write_all/append_a
 - `compress(data, level) -> string`：zlib 压缩；失败返回空串；
 - `compress_or(data, level, fallback) -> string`：失败返回 fallback；
 - `decompress(data, max_out) -> string`：解压并在超过 `max_out` 时失败，返回空串；
-- `decompress_or(data, max_out, fallback) -> string`：失败/超限返回 fallback。
+- `decompress_or(data, max_out, fallback) -> string`：失败/超限返回 fallback；
+- `gzip_compress(data, level)` / `_or`、`gzip_decompress(data, max_out)` / `_or`：gzip 格式压缩/解压，同样带 max_out 上限和 fallback。
 
 ## `std.crypto`
 
