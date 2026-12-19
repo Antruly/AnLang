@@ -2,7 +2,7 @@
 
 - 状态：工作草案 0.1
 - 日期：2026-12-19
-- 依赖：[编译器设计](COMPILER.md)、[C 互操作与动态库](C_FFI.md)
+- 依赖：[编译器设计](https://github.com/Antruly/AnLangCode/blob/main/docs/COMPILER.md)、[C 互操作与动态库](https://github.com/Antruly/AnLangCode/blob/main/docs/C_FFI.md)
 - 测试文本表示：[Core IR 测试文本格式](CORE_TEXT.md)
 
 本文定义 AnLang 编译器的核心中间表示 **Core IR**、它的操作语义范围，以及验证器必须保证的安全规则。
@@ -96,7 +96,7 @@ Core 的类型是名义类型，没有隐式转换。类型的布局可以依赖
 | `region_token` | 动态区域的关闭凭据 | View，恰好关闭一次 |
 | `(result T)` | 可失败操作的检查结果 | 内建标签联合，包含 `ok(T)` 和 `err(error)`；不可复制，必须消费一次 |
 | `(fn ...)` | 函数值 | 签名包含区域、效果和不安全分类 |
-| `(extern_fn r sig)` | C ABI 外部函数指针 | 绑定到库区域 `r`，只能在不安全上下文调用；语义见 [C 互操作与动态库](C_FFI.md) |
+| `(extern_fn r sig)` | C ABI 外部函数指针 | 绑定到库区域 `r`，只能在不安全上下文调用；语义见 [C 互操作与动态库](https://github.com/Antruly/AnLangCode/blob/main/docs/C_FFI.md) |
 | `(ptr T)`、`(ptr_mut T)` | 原始指针 | 仅不安全上下文可用 |
 
 `T` 可以为 `unit`。没有空指针类型，也没有语言级 null 值。
@@ -278,7 +278,7 @@ C ABI 外部调用使用显式的 `call.extern` 指令。指令携带符号或�
 - 链接时解析的符号属于静态区域。运行时加载的库拥有一个区域，解析得到的 `(extern_fn r sig)` 只在库区域 `r` 存活时可用；关闭库要求不存在存活的函数指针、由库返回的借用或未结束的调用。
 - 外部调用可以违背任何安全假设；安全包装函数是信任边界，验证器只检查包装边界之外的 AnLang 代码，不对包装函数内部保证的正确性背书。
 
-`.uvb` 绑定、目标 ABI 布局、动态加载接口、回调和构建规则见 [C 互操作与动态库](C_FFI.md)。
+`.uvb` 绑定、目标 ABI 布局、动态加载接口、回调和构建规则见 [C 互操作与动态库](https://github.com/Antruly/AnLangCode/blob/main/docs/C_FFI.md)。
 
 ## 5. 验证规则
 

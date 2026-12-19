@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="500" viewBox="0 0 1280 500" role="img" aria-label="AnLang — Agent-Native Language">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#060a13"/>
+      <stop offset="0.55" stop-color="#0b1324"/>
+      <stop offset="1" stop-color="#0f1a2e"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#7c8cff"/>
+      <stop offset="0.5" stop-color="#4cc9f0"/>
+      <stop offset="1" stop-color="#3ddc97"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="0.15" cy="0.2" r="0.6">
+      <stop offset="0" stop-color="#3b82f6" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#3b82f6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="0.9" cy="0.9" r="0.55">
+      <stop offset="0" stop-color="#10b981" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#10b981" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#94a3b8" stroke-opacity="0.07" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="1280" height="500" fill="url(#bg)"/>
+  <rect width="1280" height="500" fill="url(#grid)"/>
+  <rect width="1280" height="500" fill="url(#glow1)"/>
+  <rect width="1280" height="500" fill="url(#glow2)"/>
+  <g transform="translate(64,58)">
+    <rect width="82" height="82" rx="18" fill="#1f6feb"/>
+    <path d="M18 64 L41 20 L64 64 M28 49 H54" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="104" y="44" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="44" font-weight="800" fill="#f8fafc">AnLang</text>
+    <rect x="104" y="58" rx="11" width="252" height="26" fill="#1e293b" stroke="#334155"/>
+    <text x="220" y="76" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" letter-spacing="2" fill="#93c5fd">AGENT-NATIVE · SYSTEMS</text>
+  </g>
+  <g transform="translate(64,188)">
+    <text font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="54" font-weight="800" fill="#f8fafc">语言设计 · 规范文档 · 标准库</text>
+    <text y="64" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="30" font-weight="700" fill="url(#accent)">为 AI 原生的系统级语言</text>
+    <text y="112" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="21" fill="#cbd5e1">统一 S-表达式语法 · 显式类型与副作用 · 静态安全验证 · 可替换 provider · 31 个标准库模块</text>
+  </g>
+  <g transform="translate(64,404)">
+    <rect rx="10" width="170" height="38" fill="#1e293b" stroke="#334155"/>
+    <text x="85" y="24" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" fill="#fbbf24">开发中 · pre-1.0</text>
+    <text x="194" y="25" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" fill="#94a3b8">github.com/Antruly/AnLang</text>
+  </g>
+  <g transform="translate(800,64)">
+    <rect width="424" height="372" rx="16" fill="#0b1220" stroke="#1e293b" stroke-width="2"/>
+    <circle cx="26" cy="26" r="6" fill="#ef4444"/><circle cx="46" cy="26" r="6" fill="#f59e0b"/><circle cx="66" cy="26" r="6" fill="#22c55e"/>
+    <text x="90" y="31" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" fill="#94a3b8">lib/std/crypto.anl</text>
+    <line x1="0" y1="52" x2="424" y2="52" stroke="#1e293b"/>
+    <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16">
+      <text x="24" y="88" fill="#475569">1</text><text x="52" y="88" fill="#64748b">(anl 1</text>
+      <text x="24" y="120" fill="#475569">2</text><text x="52" y="120" fill="#93c5fd"> (module <tspan fill="#e2e8f0">std.crypto</tspan>)</text>
+      <text x="24" y="152" fill="#475569">3</text><text x="52" y="152" fill="#64748b"> (fn sha256</text>
+      <text x="24" y="184" fill="#475569">4</text><text x="52" y="184" fill="#93c5fd">  (params <tspan fill="#e2e8f0">(data slice)</tspan>) <tspan fill="#93c5fd">(ret bytes)</tspan></text>
+      <text x="24" y="216" fill="#475569">5</text><text x="52" y="216" fill="#64748b">  (effects)</text>
+      <text x="24" y="248" fill="#475569">6</text><text x="52" y="248" fill="#93c5fd">  (call <tspan fill="#34d399">rt.sha256</tspan> data))</text>
+      <text x="24" y="280" fill="#475569">7</text><text x="52" y="280" fill="#64748b"> ; provider: openssl | mbedtls</text>
+      <text x="24" y="312" fill="#475569">8</text><text x="52" y="312" fill="#64748b"> ; 安全封装 · 无裸指针 · 可替换</text>
+    </g>
+  </g>
+</svg>

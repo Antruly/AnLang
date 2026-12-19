@@ -2,7 +2,7 @@
 
 - 状态：规范草案 1
 - 日期：2026-12-19
-- 关联：[Core IR 与验证规则](CORE_IR.md)、[验证器设计](VALIDATOR.md)、[验证测试用例](VALIDATION_TESTS.md)
+- 关联：[Core IR 与验证规则](CORE_IR.md)、[验证器设计](https://github.com/Antruly/AnLangCode/blob/main/docs/VALIDATOR.md)、[验证测试用例](https://github.com/Antruly/AnLangCode/blob/main/docs/VALIDATION_TESTS.md)
 
 本规范定义用于验证器测试和 Core IR 调试的文本格式，测试夹具文件使用 `.anlir` 后缀。它只表示**已通过类型化 HIR 降级后的 Core 程序**，不是 AnLang 用户源码，也不是最终缓存用的二进制编码。
 
