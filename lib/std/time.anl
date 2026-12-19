@@ -1,6 +1,8 @@
 (anl 1
   (module std.time)
 
+  (import "string.anl" (only length byte_at is_digit))
+
   (fn unix_seconds
     (doc "current Unix time in seconds")
     (params) (ret i64) (effects io)
@@ -40,5 +42,133 @@
   (fn utc_second (params (unix_s i64)) (ret i64) (effects io) (return (time.utc_part unix_s (const u32 5))))
   (fn utc_weekday (params (unix_s i64)) (ret i64) (effects io) (return (time.utc_part unix_s (const u32 6))))
   (fn utc_day_of_year (params (unix_s i64)) (ret i64) (effects io) (return (time.utc_part unix_s (const u32 7))))
+
+  (fn digit_value
+    (params (c u8)) (ret i64) (effects)
+    (if (call is_digit c)
+      (do (return (cast wrap i64 (sub c (const u8 48)))))
+      (do))
+    (return (const i64 -1)))
+
+  (fn parse_fixed_digits
+    (params (s string) (pos u64) (count u64)) (ret i64) (effects)
+    (let i (const u64 0))
+    (let acc (const i64 0))
+    (let d (const i64 0))
+    (let ok (const bool true))
+    (while (and ok (lt i count)) (do
+      (set d (call digit_value (call byte_at s (add pos i))))
+      (if (lt d (const i64 0))
+        (do (set ok (const bool false)))
+        (do (set acc (add (mul acc (const i64 10)) d))))
+      (set i (add i (const u64 1)))))
+    (return (select ok acc (const i64 -1))))
+
+  (fn div_trunc
+    (params (a i64) (b i64)) (ret i64) (effects)
+    (return (match (div a b) (ok v) v (err) (const i64 0))))
+
+  (fn is_leap_year
+    (doc "return true when year is a Gregorian leap year")
+    (params (year i64)) (ret bool) (effects)
+    (let r4 (match (rem year (const i64 4)) (ok v) v (err) (const i64 0)))
+    (if (ne r4 (const i64 0)) (do (return (const bool false))) (do))
+    (let r100 (match (rem year (const i64 100)) (ok v) v (err) (const i64 0)))
+    (if (ne r100 (const i64 0)) (do (return (const bool true))) (do))
+    (let r400 (match (rem year (const i64 400)) (ok v) v (err) (const i64 0)))
+    (return (eq r400 (const i64 0))))
+
+  (fn days_in_month
+    (doc "return days in month for a Gregorian year; 0 for invalid month")
+    (params (year i64) (month i64)) (ret i64) (effects)
+    (if (or (or (or (eq month (const i64 1)) (eq month (const i64 3)))
+                (or (eq month (const i64 5)) (eq month (const i64 7))))
+            (or (or (eq month (const i64 8)) (eq month (const i64 10)))
+                (eq month (const i64 12))))
+      (do (return (const i64 31)))
+      (do))
+    (if (or (eq month (const i64 4))
+            (or (eq month (const i64 6))
+                (or (eq month (const i64 9)) (eq month (const i64 11)))))
+      (do (return (const i64 30)))
+      (do))
+    (if (eq month (const i64 2))
+      (do
+        (if (call is_leap_year year)
+          (do (return (const i64 29)))
+          (do))
+        (return (const i64 28)))
+      (do))
+    (return (const i64 0)))
+
+  (fn days_before_month
+    (params (year i64) (month i64)) (ret i64) (effects)
+    (let d (const i64 0))
+    (if (gt month (const i64 1)) (do (set d (add d (const i64 31)))) (do))
+    (if (gt month (const i64 2)) (do (set d (add d (const i64 28)))) (do))
+    (if (and (gt month (const i64 2)) (call is_leap_year year))
+      (do (set d (add d (const i64 1)))) (do))
+    (if (gt month (const i64 3)) (do (set d (add d (const i64 31)))) (do))
+    (if (gt month (const i64 4)) (do (set d (add d (const i64 30)))) (do))
+    (if (gt month (const i64 5)) (do (set d (add d (const i64 31)))) (do))
+    (if (gt month (const i64 6)) (do (set d (add d (const i64 30)))) (do))
+    (if (gt month (const i64 7)) (do (set d (add d (const i64 31)))) (do))
+    (if (gt month (const i64 8)) (do (set d (add d (const i64 31)))) (do))
+    (if (gt month (const i64 9)) (do (set d (add d (const i64 30)))) (do))
+    (if (gt month (const i64 10)) (do (set d (add d (const i64 31)))) (do))
+    (if (gt month (const i64 11)) (do (set d (add d (const i64 30)))) (do))
+    (return d))
+
+  (fn parse_iso8601_utc_or
+    (doc "strictly parse UTC ISO-8601 YYYY-MM-DDTHH:MM:SSZ (1970-01-01T00:00:00Z through 9999-12-31T23:59:59Z) to Unix seconds; returns fallback on malformed or invalid input")
+    (params (text string) (fallback i64)) (ret i64) (effects)
+    (if (ne (call length text) (const u64 20)) (do (return fallback)) (do))
+    (if (ne (call byte_at text (const u64 4)) (const u8 45)) (do (return fallback)) (do))
+    (if (ne (call byte_at text (const u64 7)) (const u8 45)) (do (return fallback)) (do))
+    (if (ne (call byte_at text (const u64 10)) (const u8 84)) (do (return fallback)) (do))
+    (if (ne (call byte_at text (const u64 13)) (const u8 58)) (do (return fallback)) (do))
+    (if (ne (call byte_at text (const u64 16)) (const u8 58)) (do (return fallback)) (do))
+    (if (ne (call byte_at text (const u64 19)) (const u8 90)) (do (return fallback)) (do))
+    (let year (call parse_fixed_digits text (const u64 0) (const u64 4)))
+    (let month (call parse_fixed_digits text (const u64 5) (const u64 2)))
+    (let day (call parse_fixed_digits text (const u64 8) (const u64 2)))
+    (let hour (call parse_fixed_digits text (const u64 11) (const u64 2)))
+    (let minute (call parse_fixed_digits text (const u64 14) (const u64 2)))
+    (let second (call parse_fixed_digits text (const u64 17) (const u64 2)))
+    (if (or (lt year (const i64 1970)) (gt year (const i64 9999)))
+      (do (return fallback)) (do))
+    (if (or (lt month (const i64 1)) (gt month (const i64 12)))
+      (do (return fallback)) (do))
+    (let dim (call days_in_month year month))
+    (if (or (lt day (const i64 1)) (gt day dim))
+      (do (return fallback)) (do))
+    (if (or (lt hour (const i64 0)) (gt hour (const i64 23)))
+      (do (return fallback)) (do))
+    (if (or (lt minute (const i64 0)) (gt minute (const i64 59)))
+      (do (return fallback)) (do))
+    (if (or (lt second (const i64 0)) (gt second (const i64 59)))
+      (do (return fallback)) (do))
+    (let yprev (sub year (const i64 1)))
+    (let leaps_before_year
+      (add (sub (call div_trunc yprev (const i64 4))
+                (call div_trunc yprev (const i64 100)))
+           (call div_trunc yprev (const i64 400))))
+    (let years_since_1970 (sub year (const i64 1970)))
+    (let days_before_year
+      (add (mul years_since_1970 (const i64 365))
+           (sub leaps_before_year (const i64 477))))
+    (let days
+      (add (add days_before_year (call days_before_month year month))
+           (sub day (const i64 1))))
+    (let secs
+      (add (mul days (const i64 86400))
+           (add (mul hour (const i64 3600))
+                (add (mul minute (const i64 60)) second))))
+    (return secs))
+
+  (fn parse_iso8601_utc
+    (doc "parse strict UTC ISO-8601 YYYY-MM-DDTHH:MM:SSZ to Unix seconds; returns 0 on invalid input")
+    (params (text string)) (ret i64) (effects)
+    (return (call parse_iso8601_utc_or text (const i64 0))))
 
 )
