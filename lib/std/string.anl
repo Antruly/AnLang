@@ -513,4 +513,14 @@
     (doc "return idx-th newline-separated line or empty string")
     (params (s string) (idx u64)) (ret string) (effects alloc)
     (return (call split_part s "\n" idx)))
+
+  (fn parse_f64_or
+    (doc "parse decimal float (strtod semantics, surrounding whitespace allowed); fallback on invalid/non-finite")
+    (params (s string) (fallback f64)) (ret f64) (effects)
+    (return (str.parse_f64_or s fallback)))
+
+  (fn parse_f64
+    (params (s string)) (ret f64) (effects)
+    (return (str.parse_f64_or s (const f64 0.0))))
+
 )
