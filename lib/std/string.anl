@@ -1,0 +1,516 @@
+(anl 1
+  (module std.string)
+
+  (fn length
+    (doc "return the byte length of a string")
+    (params (s string)) (ret u64) (effects)
+    (return (str.len s)))
+
+  (fn is_empty
+    (params (s string)) (ret bool) (effects)
+    (return (eq (str.len s) (const u64 0))))
+
+  (fn equals
+    (doc "compare two strings for equality")
+    (params (a string) (b string)) (ret bool) (effects)
+    (return (str.eq a b)))
+
+  (fn concat
+    (doc "concatenate two strings")
+    (params (a string) (b string)) (ret string) (effects)
+    (return (str.concat a b)))
+
+  (fn substring
+    (doc "take up to len bytes starting at start (bounds are clamped)")
+    (params (s string) (start u64) (len u64)) (ret string) (effects)
+    (return (str.slice s start len)))
+
+  (fn print_string
+    (params (s string)) (ret unit) (effects io)
+    (print s)
+    (return (const unit)))
+
+  (fn println_string
+    (params (s string)) (ret unit) (effects io)
+    (println s)
+    (return (const unit)))
+
+  (fn index_of_from
+    (doc "find needle at or after start; returns 18446744073709551615 when not found")
+    (params (s string) (needle string) (start u64)) (ret u64) (effects)
+    (return (str.find s needle start)))
+
+  (fn index_of
+    (params (s string) (needle string)) (ret u64) (effects)
+    (return (str.find s needle (const u64 0))))
+
+  (fn contains
+    (params (s string) (needle string)) (ret bool) (effects)
+    (return (ne (str.find s needle (const u64 0))
+                (const u64 18446744073709551615))))
+
+  (fn starts_with
+    (params (s string) (prefix string)) (ret bool) (effects)
+    (let n (str.len prefix))
+    (let head (str.slice s (const u64 0) n))
+    (return (str.eq head prefix)))
+
+  (fn ends_with
+    (params (s string) (suffix string)) (ret bool) (effects)
+    (let sl (str.len s))
+    (let pl (str.len suffix))
+    (let ok (le pl sl))
+    (let start (select ok (sub sl pl) (const u64 0)))
+    (let tail (str.slice s start pl))
+    (return (and ok (str.eq tail suffix))))
+
+  (fn replace_all
+    (doc "replace every occurrence of from with to")
+    (params (s string) (from string) (to string)) (ret string) (effects)
+    (return (str.replace s from to)))
+
+  (fn repeat
+    (doc "repeat s n times")
+    (params (s string) (n u64)) (ret string) (effects)
+    (return (str.repeat s n)))
+
+  (fn trim
+    (doc "trim ASCII whitespace from both ends")
+    (params (s string)) (ret string) (effects)
+    (return (str.trim s)))
+
+  (fn trim_start
+    (params (s string)) (ret string) (effects)
+    (return (str.trim_start s)))
+
+  (fn trim_end
+    (params (s string)) (ret string) (effects)
+    (return (str.trim_end s)))
+
+  (fn to_upper
+    (params (s string)) (ret string) (effects)
+    (return (str.to_upper s)))
+
+  (fn to_lower
+    (params (s string)) (ret string) (effects)
+    (return (str.to_lower s)))
+
+  (fn compare
+    (doc "lexicographic compare: -1, 0, 1")
+    (params (a string) (b string)) (ret i32) (effects)
+    (return (str.compare a b)))
+
+  (fn rfind
+    (doc "find last occurrence of needle at or before start; U64_MAX when not found")
+    (params (s string) (needle string) (start u64)) (ret u64) (effects)
+    (return (str.rfind s needle start)))
+
+  (fn byte_at
+    (doc "read one byte of string; returns 0 when index is out of range")
+    (params (s string) (idx u64)) (ret u8) (effects)
+    (return (str.byte_at s idx)))
+
+  (fn parse_u64_or
+    (doc "parse decimal u64 or return fallback on invalid input")
+    (params (s string) (fallback u64)) (ret u64) (effects)
+    (let n (str.len s))
+    (if (eq n (const u64 0)) (do (return fallback)) (do))
+    (let i (const u64 0))
+    (let acc (const u64 0))
+    (let ok (const bool true))
+    (let c (const u8 0))
+    (while (and ok (lt i n)) (do
+      (set c (str.byte_at s i))
+      (if (and (ge c (const u8 48)) (le c (const u8 57)))
+        (do (set acc (add (mul acc (const u64 10))
+                          (cast wrap u64 (sub c (const u8 48))))))
+        (do (set ok (const bool false))))
+      (set i (add i (const u64 1)))))
+    (return (select ok acc fallback)))
+
+  (fn parse_u64
+    (params (s string)) (ret u64) (effects)
+    (return (call parse_u64_or s (const u64 0))))
+
+  (fn format_u64
+    (params (x u64)) (ret string) (effects)
+    (return (str.from_u64 x)))
+
+  (fn format_i64
+    (params (x i64)) (ret string) (effects)
+    (return (str.from_i64 x)))
+
+  (fn format_hex_u64
+    (params (x u64)) (ret string) (effects)
+    (return (str.from_u64_hex x)))
+
+  (fn format_f64_prec
+    (params (x f64) (precision u32)) (ret string) (effects)
+    (return (str.from_f64 x precision)))
+
+  (fn pad_left
+    (doc "left-pad s with repeated pad bytes up to width")
+    (params (s string) (width u64) (pad string)) (ret string) (effects)
+    (let n (str.len s))
+    (if (ge n width) (do (return s)) (do))
+    (let pn (str.len pad))
+    (if (eq pn (const u64 0)) (do (return s)) (do))
+    (let need (sub width n))
+    (let times (match (div (sub (add need pn) (const u64 1)) pn)
+                 (ok v) v (err) (const u64 1)))
+    (let padding (str.slice (str.repeat pad times) (const u64 0) need))
+    (return (str.concat padding s)))
+
+  (fn pad_right
+    (doc "right-pad s with repeated pad bytes up to width")
+    (params (s string) (width u64) (pad string)) (ret string) (effects)
+    (let n (str.len s))
+    (if (ge n width) (do (return s)) (do))
+    (let pn (str.len pad))
+    (if (eq pn (const u64 0)) (do (return s)) (do))
+    (let need (sub width n))
+    (let times (match (div (sub (add need pn) (const u64 1)) pn)
+                 (ok v) v (err) (const u64 1)))
+    (let padding (str.slice (str.repeat pad times) (const u64 0) need))
+    (return (str.concat s padding)))
+
+  (fn count_occurrences
+    (params (s string) (needle string)) (ret u64) (effects)
+    (let flen (str.len needle))
+    (if (eq flen (const u64 0)) (do (return (const u64 0))) (do))
+    (let pos (const u64 0))
+    (let count (const u64 0))
+    (let idx (const u64 0))
+    (let done (const bool false))
+    (while (not done) (do
+      (set idx (str.find s needle pos))
+      (if (eq idx (const u64 18446744073709551615))
+        (do (set done (const bool true)))
+        (do (set count (add count (const u64 1)))
+            (set pos (add idx flen))))))
+    (return count))
+
+  (fn find_last
+    (params (s string) (needle string)) (ret u64) (effects)
+    (return (str.rfind s needle (str.len s))))
+
+  (fn split_count
+    (doc "count parts produced by splitting s on sep; empty sep yields 1")
+    (params (s string) (sep string)) (ret u64) (effects)
+    (let flen (str.len sep))
+    (if (eq flen (const u64 0)) (do (return (const u64 1))) (do))
+    (let pos (const u64 0))
+    (let count (const u64 1))
+    (let done (const bool false))
+    (let idx (const u64 0))
+    (while (not done) (do
+      (set idx (str.find s sep pos))
+      (if (eq idx (const u64 18446744073709551615))
+        (do (set done (const bool true)))
+        (do
+          (set count (add count (const u64 1)))
+          (set pos (add idx flen))))))
+    (return count))
+
+  (fn split_part
+    (doc "return the index-th part of s split by sep, or empty string")
+    (params (s string) (sep string) (index u64)) (ret string) (effects)
+    (let flen (str.len sep))
+    (if (eq flen (const u64 0))
+      (do
+        (if (eq index (const u64 0)) (do (return s)) (do))
+        (return ""))
+      (do))
+    (let slen (str.len s))
+    (let pos (const u64 0))
+    (let part (const u64 0))
+    (let idx (const u64 0))
+    (let end (const u64 0))
+    (let done (const bool false))
+    (let res "")
+    (while (not done) (do
+      (set idx (str.find s sep pos))
+      (if (eq idx (const u64 18446744073709551615))
+        (do (set end slen) (set done (const bool true)))
+        (do (set end idx)))
+      (if (eq part index)
+        (do
+          (set res (str.slice s pos (sub end pos)))
+          (set done (const bool true)))
+        (do
+          (if (eq idx (const u64 18446744073709551615))
+            (do (set done (const bool true)))
+            (do
+              (set pos (add idx flen))
+              (set part (add part (const u64 1)))))))))
+    (return res))
+
+  (fn split_into
+    (doc "split s into a caller-provided mutable string slice, returning written count")
+    (params (s string) (sep string) (out (slice-mut frame string)) (cap u64)) (ret u64) (effects)
+    (let flen (str.len sep))
+    (let slen (str.len s))
+    (let pos (const u64 0))
+    (let part (const u64 0))
+    (let idx (const u64 0))
+    (let end (const u64 0))
+    (let piece "")
+    (let done (const bool false))
+    (let written (const u64 0))
+    (if (eq flen (const u64 0))
+      (do
+        (if (gt cap (const u64 0))
+          (do
+            (with-index-mut out (const u64 0) r (write r s) (const unit))
+            (set written (const u64 1)))
+          (do)))
+      (do
+        (while (and (not done) (lt part cap)) (do
+          (set idx (str.find s sep pos))
+          (if (eq idx (const u64 18446744073709551615))
+            (do (set end slen) (set done (const bool true)))
+            (do (set end idx)))
+          (set piece (str.slice s pos (sub end pos)))
+          (with-index-mut out part r (write r piece) (const unit))
+          (set part (add part (const u64 1)))
+          (if (eq idx (const u64 18446744073709551615))
+            (do)
+            (do (set pos (add idx flen))))))
+        (set written part)))
+    (return written))
+
+  (fn join_parts
+    (doc "join a shared slice of strings with sep")
+    (params (parts (slice frame string)) (sep string)) (ret string) (effects)
+    (return (str.join parts sep)))
+
+  (fn replace_first
+    (doc "replace only the first occurrence of from")
+    (params (s string) (from string) (to string)) (ret string) (effects)
+    (let idx (str.find s from (const u64 0)))
+    (if (eq idx (const u64 18446744073709551615)) (do (return s)) (do))
+    (let fl (str.len from))
+    (let sl (str.len s))
+    (let prefix (str.slice s (const u64 0) idx))
+    (let start (add idx fl))
+    (let restlen (sub sl start))
+    (let suffix (str.slice s start restlen))
+    (let a (str.concat prefix to))
+    (return (str.concat a suffix)))
+
+  (fn parse_i64_or
+    (doc "parse decimal i64 or return fallback on invalid/overflow")
+    (params (s string) (fallback i64)) (ret i64) (effects)
+    (let n (str.len s))
+    (if (eq n (const u64 0)) (do (return fallback)) (do))
+    (let neg (const bool false))
+    (let i (const u64 0))
+    (let c (const u8 0))
+    (set c (str.byte_at s (const u64 0)))
+    (if (eq c (const u8 45)) (do
+      (set neg (const bool true))
+      (set i (const u64 1)))
+      (do))
+    (if (eq i n) (do (return fallback)) (do))
+    (let acc (const u64 0))
+    (let ok (const bool true))
+    (let lim (const u64 922337203685477580))
+    (let maxd (const u64 7))
+    (if neg (do (set maxd (const u64 8))) (do))
+    (let d (const u64 0))
+    (while (and ok (lt i n)) (do
+      (set c (str.byte_at s i))
+      (if (and (ge c (const u8 48)) (le c (const u8 57)))
+        (do
+          (set d (cast wrap u64 (sub c (const u8 48))))
+          (if (gt acc lim)
+            (do (set ok (const bool false)))
+            (do
+              (if (eq acc lim)
+                (do (if (gt d maxd) (do (set ok (const bool false))) (do)))
+                (do))))
+          (if ok
+            (do (set acc (add (mul acc (const u64 10)) d)))
+            (do)))
+        (do (set ok (const bool false))))
+      (set i (add i (const u64 1)))))
+    (if (not ok) (do (return fallback)) (do))
+    (if neg (do (return (cast wrap i64 (sub (const u64 0) acc)))) (do))
+    (return (cast wrap i64 acc)))
+
+  (fn parse_hex_u64_or
+    (doc "parse hexadecimal u64 (no 0x prefix) or return fallback")
+    (params (s string) (fallback u64)) (ret u64) (effects)
+    (let n (str.len s))
+    (if (eq n (const u64 0)) (do (return fallback)) (do))
+    (let i (const u64 0))
+    (let acc (const u64 0))
+    (let ok (const bool true))
+    (let lim (const u64 1152921504606846975))
+    (let c (const u8 0))
+    (let d (const u64 0))
+    (while (and ok (lt i n)) (do
+      (set c (str.byte_at s i))
+      (if (and (ge c (const u8 48)) (le c (const u8 57)))
+        (do (set d (cast wrap u64 (sub c (const u8 48)))))
+        (do
+          (if (and (ge c (const u8 97)) (le c (const u8 102)))
+            (do (set d (add (cast wrap u64 (sub c (const u8 97))) (const u64 10))))
+            (do
+              (if (and (ge c (const u8 65)) (le c (const u8 70)))
+                (do (set d (add (cast wrap u64 (sub c (const u8 65))) (const u64 10))))
+                (do (set ok (const bool false))))))))
+      (if ok (do
+        (if (gt acc lim)
+          (do (set ok (const bool false)))
+          (do (set acc (add (mul acc (const u64 16)) d)))))
+        (do))
+      (set i (add i (const u64 1)))))
+    (if (not ok) (do (return fallback)) (do))
+    (return acc))
+
+  (fn format_f64
+    (doc "format f64 with default 6 fractional digits")
+    (params (x f64)) (ret string) (effects)
+    (return (str.from_f64 x (const u32 6))))
+
+  (fn contains_char
+    (params (s string) (c u8)) (ret bool) (effects)
+    (let n (str.len s))
+    (let i (const u64 0))
+    (let ch (const u8 0))
+    (let found (const bool false))
+    (while (and (not found) (lt i n)) (do
+      (set ch (str.byte_at s i))
+      (if (eq ch c) (do (set found (const bool true))) (do))
+      (set i (add i (const u64 1)))))
+    (return found))
+
+  (fn trim_start_chars
+    (doc "trim any bytes contained in chars from the start")
+    (params (s string) (chars string)) (ret string) (effects)
+    (let n (str.len s))
+    (let i (const u64 0))
+    (let ch (const u8 0))
+    (let cont (const bool true))
+    (while (and cont (lt i n)) (do
+      (set ch (str.byte_at s i))
+      (if (call contains_char chars ch)
+        (do (set i (add i (const u64 1))))
+        (do (set cont (const bool false))))))
+    (let rem (sub n i))
+    (return (str.slice s i rem)))
+
+  (fn trim_end_chars
+    (doc "trim any bytes contained in chars from the end")
+    (params (s string) (chars string)) (ret string) (effects)
+    (let n (str.len s))
+    (let end n)
+    (let ch (const u8 0))
+    (let cont (const bool true))
+    (while (and cont (gt end (const u64 0))) (do
+      (set ch (str.byte_at s (sub end (const u64 1))))
+      (if (call contains_char chars ch)
+        (do (set end (sub end (const u64 1))))
+        (do (set cont (const bool false))))))
+    (return (str.slice s (const u64 0) end)))
+
+  (fn trim_chars
+    (doc "trim any bytes contained in chars from both ends")
+    (params (s string) (chars string)) (ret string) (effects)
+    (let t (call trim_start_chars s chars))
+    (return (call trim_end_chars t chars)))
+
+  (fn is_digit
+    (params (c u8)) (ret bool) (effects)
+    (return (and (ge c (const u8 48)) (le c (const u8 57)))))
+
+  (fn is_upper
+    (params (c u8)) (ret bool) (effects)
+    (return (and (ge c (const u8 65)) (le c (const u8 90)))))
+
+  (fn is_lower
+    (params (c u8)) (ret bool) (effects)
+    (return (and (ge c (const u8 97)) (le c (const u8 122)))))
+
+  (fn is_alpha
+    (params (c u8)) (ret bool) (effects)
+    (if (call is_upper c) (do (return (const bool true))) (do))
+    (return (call is_lower c)))
+
+  (fn is_alnum
+    (params (c u8)) (ret bool) (effects)
+    (if (call is_digit c) (do (return (const bool true))) (do))
+    (return (call is_alpha c)))
+
+  (fn is_space
+    (params (c u8)) (ret bool) (effects)
+    (if (eq c (const u8 32)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 9)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 10)) (do (return (const bool true))) (do))
+    (return (eq c (const u8 13))))
+
+  (fn split_whitespace_count
+    (doc "count whitespace-separated words in s")
+    (params (s string)) (ret u64) (effects alloc)
+    (let n (str.len s))
+    (let i (const u64 0))
+    (let count (const u64 0))
+    (let inword (const bool false))
+    (let c (const u8 0))
+    (while (lt i n) (do
+      (set c (str.byte_at s i))
+      (if (call is_space c)
+        (do (set inword (const bool false)))
+        (do
+          (if (not inword) (do (set count (add count (const u64 1)))) (do))
+          (set inword (const bool true))))
+      (set i (add i (const u64 1)))))
+    (return count))
+
+  (fn split_whitespace_part
+    (doc "return idx-th whitespace-separated word or empty string")
+    (params (s string) (idx u64)) (ret string) (effects alloc)
+    (let n (str.len s))
+    (let i (const u64 0))
+    (let word (const u64 0))
+    (let start (const u64 0))
+    (let end (const u64 0))
+    (let inword (const bool false))
+    (let found (const bool false))
+    (let c (const u8 0))
+    (while (and (lt i n) (not found)) (do
+      (set c (str.byte_at s i))
+      (if (call is_space c) (do
+        (if inword (do
+          (if (eq word idx) (do (set end i) (set found (const bool true)))
+            (do (set word (add word (const u64 1)))))
+          (set inword (const bool false)))
+          (do)))
+        (do
+          (if (not inword) (do (set start i) (set inword (const bool true))) (do))))
+      (set i (add i (const u64 1)))))
+    (if (and (and (not found) inword) (eq word idx)) (do (set end n) (set found (const bool true))) (do))
+    (if found (do (return (str.slice s start (sub end start)))) (do))
+    (return ""))
+
+  (fn line_count
+    (params (s string)) (ret u64) (effects alloc)
+    (let n (str.len s))
+    (if (eq n (const u64 0)) (do (return (const u64 0))) (do))
+    (let i (const u64 0))
+    (let count (const u64 1))
+    (let c (const u8 0))
+    (while (lt i n) (do
+      (set c (str.byte_at s i))
+      (if (eq c (const u8 10)) (do (set count (add count (const u64 1)))) (do))
+      (set i (add i (const u64 1)))))
+    (if (eq (str.byte_at s (sub n (const u64 1))) (const u8 10))
+      (do (return (sub count (const u64 1)))) (do))
+    (return count))
+
+  (fn line_part
+    (doc "return idx-th newline-separated line or empty string")
+    (params (s string) (idx u64)) (ret string) (effects alloc)
+    (return (call split_part s "\n" idx)))
+)

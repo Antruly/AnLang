@@ -1,0 +1,46 @@
+(anl 1
+  (module std.tls)
+
+  (fn connect
+    (doc "TLS client connect with hostname verification and system CA store")
+    (params (host string) (port u32) (timeout_ms i64)) (ret i64) (effects io alloc)
+    (return (tls.connect host port timeout_ms "" (const bool true))))
+
+  (fn connect_with_ca
+    (doc "TLS client connect verifying against explicit CA file")
+    (params (host string) (port u32) (timeout_ms i64) (ca_file string)) (ret i64) (effects io alloc)
+    (return (tls.connect host port timeout_ms ca_file (const bool true))))
+
+  (fn connect_insecure
+    (doc "TLS client connect without certificate/hostname verification (explicit opt-in)")
+    (params (host string) (port u32) (timeout_ms i64)) (ret i64) (effects io alloc)
+    (return (tls.connect host port timeout_ms "" (const bool false))))
+
+  (fn send
+    (params (h i64) (data string) (timeout_ms i64)) (ret i64) (effects io alloc)
+    (return (tls.send h data timeout_ms)))
+
+  (fn recv_or
+    (params (h i64) (max_len u64) (timeout_ms i64) (fallback string)) (ret string) (effects io alloc)
+    (return (tls.recv_or h max_len timeout_ms fallback)))
+
+  (fn recv
+    (params (h i64) (max_len u64) (timeout_ms i64)) (ret string) (effects io alloc)
+    (return (tls.recv_or h max_len timeout_ms "")))
+
+  (fn close
+    (params (h i64)) (ret unit) (effects io alloc)
+    (tls.close h)
+    (return (const unit)))
+
+  (fn listen
+    (doc "create TLS server listener with PEM cert/key files")
+    (params (host string) (port u32) (backlog u32) (cert_file string) (key_file string)) (ret i64) (effects io alloc)
+    (return (tls.listen host port backlog cert_file key_file)))
+
+  (fn accept
+    (doc "accept TLS connection from listener (timeout_ms, <=0 blocks)")
+    (params (listener i64) (timeout_ms i64)) (ret i64) (effects io alloc)
+    (return (tls.accept listener timeout_ms)))
+
+)

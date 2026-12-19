@@ -1,0 +1,276 @@
+(anl 1
+  (module std.math)
+
+  (fn min_u32
+    (doc "return the smaller of two u32 values")
+    (params (a u32) (b u32)) (ret u32) (effects)
+    (return (select (lt a b) a b)))
+
+  (fn max_u32
+    (doc "return the larger of two u32 values")
+    (params (a u32) (b u32)) (ret u32) (effects)
+    (return (select (gt a b) a b)))
+
+  (fn clamp_u32
+    (doc "clamp x into [lo, hi]")
+    (params (x u32) (lo u32) (hi u32)) (ret u32) (effects)
+    (let a (select (lt x lo) lo x))
+    (return (select (gt a hi) hi a)))
+
+  (fn min_i32
+    (params (a i32) (b i32)) (ret i32) (effects)
+    (return (select (lt a b) a b)))
+
+  (fn max_i32
+    (params (a i32) (b i32)) (ret i32) (effects)
+    (return (select (gt a b) a b)))
+
+  (fn abs_i32
+    (params (x i32)) (ret i32) (effects)
+    (return (select (lt x (const i32 0)) (sub (const i32 0) x) x)))
+
+  (fn gcd_u32
+    (doc "Euclidean gcd using remainder")
+    (params (a u32) (b u32)) (ret u32) (effects)
+    (let x a)
+    (let y b)
+    (let r (const u32 0))
+    (while (ne y (const u32 0)) (do
+      (set r (match (rem x y) (ok v) v (err) (const u32 0)))
+      (set x y)
+      (set y r)))
+    (return x))
+
+  (fn pow_u32
+    (doc "integer exponentiation with wrapping multiplication")
+    (params (base u32) (exp u32)) (ret u32) (effects)
+    (let result (const u32 1))
+    (let b base)
+    (let e exp)
+    (while (gt e (const u32 0)) (do
+      (if (eq (band e (const u32 1)) (const u32 1))
+        (do (set result (mul result b)))
+        (do))
+      (set b (mul b b))
+      (set e (shr e (const u32 1)))))
+    (return result))
+
+  (fn min_u64
+    (params (a u64) (b u64)) (ret u64) (effects)
+    (return (select (lt a b) a b)))
+
+  (fn max_u64
+    (params (a u64) (b u64)) (ret u64) (effects)
+    (return (select (gt a b) a b)))
+
+  (fn is_even
+    (params (x u32)) (ret bool) (effects)
+    (return (eq (band x (const u32 1)) (const u32 0))))
+
+  (fn is_odd
+    (params (x u32)) (ret bool) (effects)
+    (return (ne (band x (const u32 1)) (const u32 0))))
+
+  (fn clamp_i32
+    (params (x i32) (lo i32) (hi i32)) (ret i32) (effects)
+    (let a (select (lt x lo) lo x))
+    (return (select (gt a hi) hi a)))
+
+  (fn gcd_u64
+    (params (a u64) (b u64)) (ret u64) (effects)
+    (let x a)
+    (let y b)
+    (let r (const u64 0))
+    (while (ne y (const u64 0)) (do
+      (set r (match (rem x y) (ok v) v (err) (const u64 0)))
+      (set x y)
+      (set y r)))
+    (return x))
+
+  (fn min_i64
+    (params (a i64) (b i64)) (ret i64) (effects)
+    (return (select (lt a b) a b)))
+
+  (fn max_i64
+    (params (a i64) (b i64)) (ret i64) (effects)
+    (return (select (gt a b) a b)))
+
+  (fn abs_i64
+    (params (x i64)) (ret i64) (effects)
+    (return (select (lt x (const i64 0)) (sub (const i64 0) x) x)))
+
+  (fn clamp_i64
+    (params (x i64) (lo i64) (hi i64)) (ret i64) (effects)
+    (let a (select (lt x lo) lo x))
+    (return (select (gt a hi) hi a)))
+
+  (fn clamp_u64
+    (params (x u64) (lo u64) (hi u64)) (ret u64) (effects)
+    (let a (select (lt x lo) lo x))
+    (return (select (gt a hi) hi a)))
+
+  (fn pow_u64
+    (params (base u64) (exp u64)) (ret u64) (effects)
+    (let result (const u64 1))
+    (let b base)
+    (let e exp)
+    (while (gt e (const u64 0)) (do
+      (if (eq (band e (const u64 1)) (const u64 1))
+        (do (set result (mul result b))) (do))
+      (set b (mul b b))
+      (set e (shr e (const u64 1)))))
+    (return result))
+
+  (fn min_f64
+    (params (a f64) (b f64)) (ret f64) (effects)
+    (return (select (lt a b) a b)))
+
+  (fn max_f64
+    (params (a f64) (b f64)) (ret f64) (effects)
+    (return (select (gt a b) a b)))
+
+  (fn abs_f64
+    (params (x f64)) (ret f64) (effects)
+    (return (select (lt x (const f64 0.0)) (fsub (const f64 0.0) x) x)))
+
+  (fn clamp_f64
+    (params (x f64) (lo f64) (hi f64)) (ret f64) (effects)
+    (let a (select (lt x lo) lo x))
+    (return (select (gt a hi) hi a)))
+
+  (fn sqrt_f64
+    (doc "Newton-Raphson square root approximation for non-negative f64")
+    (params (x f64)) (ret f64) (effects)
+    (if (le x (const f64 0.0)) (do (return (const f64 0.0))) (do))
+    (let g x)
+    (let i (const u32 0))
+    (let half (const f64 0.5))
+    (while (lt i (const u32 24)) (do
+      (set g (fmul half (fadd g (fdiv x g))))
+      (set i (add i (const u32 1)))))
+    (return g))
+
+  (fn trunc_f64
+    (params (x f64)) (ret f64) (effects)
+    (let iv (match (cast checked i64 x) (ok v) v (err) (const i64 0)))
+    (return (match (cast checked f64 iv) (ok v) v (err) (const f64 0.0))))
+
+  (fn floor_f64
+    (params (x f64)) (ret f64) (effects)
+    (let iv (match (cast checked i64 x) (ok v) v (err) (const i64 0)))
+    (let t (match (cast checked f64 iv) (ok v) v (err) (const f64 0.0)))
+    (if (lt x t) (do (return (fsub t (const f64 1.0)))) (do))
+    (return t))
+
+  (fn ceil_f64
+    (params (x f64)) (ret f64) (effects)
+    (let iv (match (cast checked i64 x) (ok v) v (err) (const i64 0)))
+    (let t (match (cast checked f64 iv) (ok v) v (err) (const f64 0.0)))
+    (if (gt x t) (do (return (fadd t (const f64 1.0)))) (do))
+    (return t))
+
+  (fn is_prime_u32
+    (doc "deterministic trial division primality test for u32")
+    (params (x u32)) (ret bool) (effects)
+    (if (lt x (const u32 2)) (do (return (const bool false))) (do))
+    (let d (const u32 2))
+    (let result (const bool true))
+    (while (and (and result (le d (const u32 65536)))
+                (le (mul d d) x)) (do
+      (set result (ne (match (rem x d) (ok v) v (err) (const u32 1)) (const u32 0)))
+      (set d (add d (const u32 1)))))
+    (return result))
+
+  (fn factorial_u64
+    (doc "wrapping factorial; returns 0 for n > 20 to avoid overflow")
+    (params (n u32)) (ret u64) (effects)
+    (if (gt n (const u32 20)) (do (return (const u64 0))) (do))
+    (let i (const u32 2))
+    (let acc (const u64 1))
+    (while (le i n) (do
+      (set acc (mul acc (cast wrap u64 i)))
+      (set i (add i (const u32 1)))))
+    (return acc))
+
+  (fn round_f64
+    (doc "round to nearest integer, half away from zero")
+    (params (x f64)) (ret f64) (effects)
+    (if (lt x (const f64 0.0)) (do
+      (return (call ceil_f64 (fsub x (const f64 0.5)))))
+      (do))
+    (return (call floor_f64 (fadd x (const f64 0.5)))))
+
+  (fn sign_f64
+    (params (x f64)) (ret f64) (effects)
+    (if (gt x (const f64 0.0)) (do (return (const f64 1.0))) (do))
+    (if (lt x (const f64 0.0)) (do (return (const f64 -1.0))) (do))
+    (return (const f64 0.0)))
+
+  (fn pow_f64
+    (doc "integer exponent power for f64")
+    (params (base f64) (exp u32)) (ret f64) (effects)
+    (let result (const f64 1.0))
+    (let i (const u32 0))
+    (while (lt i exp) (do
+      (set result (fmul result base))
+      (set i (add i (const u32 1)))))
+    (return result))
+
+  (fn lerp_f64
+    (params (a f64) (b f64) (t f64)) (ret f64) (effects)
+    (return (fadd a (fmul t (fsub b a)))))
+
+  (fn sqrt_u64
+    (doc "integer floor square root via Newton iteration")
+    (params (x u64)) (ret u64) (effects)
+    (if (eq x (const u64 0)) (do (return (const u64 0))) (do))
+    (let g x)
+    (let q (const u64 1))
+    (let diff (const u64 0))
+    (let half (const u64 0))
+    (let done (const bool false))
+    (loop (do
+      (set q (match (div x g) (ok v) v (err) (const u64 0)))
+      (if (le g q) (do (set done (const bool true)))
+        (do
+          (set diff (add (sub g q) (const u64 1)))
+          (set half (match (div diff (const u64 2)) (ok v) v (err) (const u64 0)))
+          (set g (sub g half))))
+      (if done (do (break)) (do))))
+    (return g))
+
+  (fn sin_f64
+    (params (x f64)) (ret f64) (effects)
+    (return (math.sin x)))
+
+  (fn cos_f64
+    (params (x f64)) (ret f64) (effects)
+    (return (math.cos x)))
+
+  (fn tan_f64
+    (params (x f64)) (ret f64) (effects)
+    (return (math.tan x)))
+
+  (fn exp_f64
+    (params (x f64)) (ret f64) (effects)
+    (return (math.exp x)))
+
+  (fn log_f64
+    (params (x f64)) (ret f64) (effects)
+    (return (math.log x)))
+
+  (fn log10_f64
+    (params (x f64)) (ret f64) (effects)
+    (return (math.log10 x)))
+
+  (fn atan2_f64
+    (doc "atan2(y, x) in radians")
+    (params (y f64) (x f64)) (ret f64) (effects)
+    (return (math.atan2 y x)))
+
+  (fn pow_f64f
+    (doc "libm pow for f64 base and exponent")
+    (params (base f64) (exp f64)) (ret f64) (effects)
+    (return (math.pow base exp)))
+
+)

@@ -1,0 +1,16 @@
+(anl 1
+  (module std.args)
+
+  (fn count
+    (params) (ret u64) (effects io)
+    (return (args.count)))
+
+  (fn get
+    (params (i u64)) (ret string) (effects io)
+    (return (args.get i)))
+
+  (fn get_or
+    (params (i u64) (fallback string)) (ret string) (effects io)
+    (let s (args.get i))
+    (if (str.eq s "") (do (return fallback)) (do))
+    (return s)))

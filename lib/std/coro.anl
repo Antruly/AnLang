@@ -1,0 +1,51 @@
+(anl 1
+  (module std.coro)
+
+  (fn new
+    (doc "create a stackless coroutine state handle with bounded i64 slots (max 256)")
+    (params (initial_state i64) (slots u32)) (ret i64) (effects alloc)
+    (return (coro.new initial_state slots)))
+
+  (fn free
+    (doc "release coroutine state handle")
+    (params (h i64)) (ret unit) (effects alloc)
+    (coro.free h)
+    (return (const unit)))
+
+  (fn state
+    (doc "current resume state of a coroutine")
+    (params (h i64)) (ret i64) (effects alloc)
+    (return (coro.state h)))
+
+  (fn set_state
+    (doc "yield/transition coroutine to next state")
+    (params (h i64) (state i64)) (ret unit) (effects alloc)
+    (coro.set_state h state)
+    (return (const unit)))
+
+  (fn slot_get
+    (doc "read an i64 state slot (out of range returns 0)")
+    (params (h i64) (idx u32)) (ret i64) (effects alloc)
+    (return (coro.slot_get h idx)))
+
+  (fn try_slot_set
+    (doc "write an i64 state slot; false on out-of-range/invalid handle")
+    (params (h i64) (idx u32) (value i64)) (ret bool) (effects alloc)
+    (return (coro.slot_set h idx value)))
+
+  (fn slot_set
+    (doc "write an i64 state slot, ignoring range failure")
+    (params (h i64) (idx u32) (value i64)) (ret unit) (effects alloc)
+    (if (coro.slot_set h idx value) (do) (do))
+    (return (const unit)))
+
+  (fn done
+    (doc "whether the coroutine has completed")
+    (params (h i64)) (ret bool) (effects alloc)
+    (return (coro.done h)))
+
+  (fn set_done
+    (doc "mark coroutine completed/not completed")
+    (params (h i64) (flag bool)) (ret unit) (effects alloc)
+    (coro.set_done h flag)
+    (return (const unit))))

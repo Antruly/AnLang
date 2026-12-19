@@ -1,0 +1,239 @@
+(anl 1
+  (module std.fs)
+
+  (import "strbuf.anl" (only (new sb_new) (append sb_append) (finish sb_finish) (free sb_free)))
+
+  (type enum i64_result
+    (variant ok (field value i64))
+    (variant err (field code i64)))
+
+  (type enum string_result
+    (variant ok (field value string))
+    (variant err (field code i64)))
+
+  (type enum bool_result
+    (variant ok (field value bool))
+    (variant err (field code i64)))
+
+  (fn read_file
+    (params (path string)) (ret string) (effects io)
+    (return (file.read_all path)))
+
+  (fn write_file
+    (params (path string) (content string)) (ret bool) (effects io)
+    (return (file.write_all path content)))
+
+  (fn append_file
+    (params (path string) (content string)) (ret bool) (effects io)
+    (return (file.append_all path content)))
+
+  (fn exists
+    (params (path string)) (ret bool) (effects io)
+    (return (file.exists path)))
+
+  (fn open_read
+    (params (path string)) (ret i64) (effects io)
+    (return (file.open path "r")))
+
+  (fn open_write
+    (params (path string)) (ret i64) (effects io)
+    (return (file.open path "w")))
+
+  (fn open_append
+    (params (path string)) (ret i64) (effects io)
+    (return (file.open path "a")))
+
+  (fn open_read_write
+    (params (path string)) (ret i64) (effects io)
+    (return (file.open path "r+")))
+
+  (fn read
+    (params (fd i64) (n u64)) (ret string) (effects io)
+    (return (file.read fd n)))
+
+  (fn write
+    (params (fd i64) (data string)) (ret i64) (effects io)
+    (return (file.write fd data)))
+
+  (fn flush
+    (params (fd i64)) (ret i64) (effects io)
+    (return (file.flush fd)))
+
+  (fn close
+    (params (fd i64)) (ret i64) (effects io)
+    (return (file.close fd)))
+
+  (fn seek
+    (params (fd i64) (offset i64) (whence u32)) (ret i64) (effects io)
+    (return (file.seek fd offset whence)))
+
+  (fn seek_set
+    (params (fd i64) (offset i64)) (ret i64) (effects io)
+    (return (file.seek fd offset (const u32 0))))
+
+  (fn seek_cur
+    (params (fd i64) (offset i64)) (ret i64) (effects io)
+    (return (file.seek fd offset (const u32 1))))
+
+  (fn seek_end
+    (params (fd i64) (offset i64)) (ret i64) (effects io)
+    (return (file.seek fd offset (const u32 2))))
+
+  (fn remove
+    (params (path string)) (ret bool) (effects io)
+    (return (file.remove path)))
+
+  (fn rename
+    (params (old_path string) (new_path string)) (ret bool) (effects io)
+    (return (file.rename old_path new_path)))
+
+  (fn size
+    (params (path string)) (ret i64) (effects io)
+    (return (file.size path)))
+
+  (fn read_file_or
+    (params (path string) (fallback string)) (ret string) (effects io)
+    (if (not (file.exists path)) (do (return fallback)) (do))
+    (return (file.read_all path)))
+
+  (fn copy_file
+    (params (src string) (dst string)) (ret bool) (effects io)
+    (if (not (file.exists src)) (do (return (const bool false))) (do))
+    (let data (file.read_all src))
+    (let ok (file.write_all dst data))
+    (return ok))
+
+  (fn mkdir
+    (params (path string)) (ret bool) (effects io)
+    (return (file.mkdir path)))
+
+  (fn rmdir
+    (params (path string)) (ret bool) (effects io)
+    (return (file.rmdir path)))
+
+  (fn last_error
+    (doc "last POSIX errno value after a file operation")
+    (params) (ret i64) (effects io)
+    (return (file.last_error)))
+
+  (fn error_name
+    (doc "human-readable POSIX error name for common errno values")
+    (params (code i64)) (ret string) (effects)
+    (if (eq code (const i64 0)) (do (return "ok")) (do))
+    (if (eq code (const i64 1)) (do (return "EPERM")) (do))
+    (if (eq code (const i64 2)) (do (return "ENOENT")) (do))
+    (if (eq code (const i64 5)) (do (return "EIO")) (do))
+    (if (eq code (const i64 9)) (do (return "EBADF")) (do))
+    (if (eq code (const i64 13)) (do (return "EACCES")) (do))
+    (if (eq code (const i64 17)) (do (return "EEXIST")) (do))
+    (if (eq code (const i64 22)) (do (return "EINVAL")) (do))
+    (if (eq code (const i64 28)) (do (return "ENOSPC")) (do))
+    (return "EUNKNOWN"))
+
+  (fn open_result
+    (doc "open file with mode, returning i64_result (fd or errno)")
+    (params (path string) (mode string)) (ret i64_result) (effects io)
+    (let fd (file.open path mode))
+    (if (lt fd (const i64 0))
+      (do (return (make i64_result err (field code (file.last_error)))))
+      (do))
+    (return (make i64_result ok (field value fd))))
+
+  (fn read_file_result
+    (doc "read entire file, returning string_result (content or errno)")
+    (params (path string)) (ret string_result) (effects io alloc)
+    (let fd (file.open path "rb"))
+    (if (lt fd (const i64 0)) (do
+      (return (make string_result err (field code (file.last_error)))))
+      (do))
+    (let h (call sb_new (const u64 1024)))
+    (let chunk "")
+    (let ok (const bool true))
+    (let done (const bool false))
+    (while (not done) (do
+      (set chunk (file.read fd (const u64 4096)))
+      (if (eq (str.len chunk) (const u64 0))
+        (do (set done (const bool true)))
+        (do (set ok (call sb_append h chunk))))))
+    (let data (call sb_finish h))
+    (let cl (file.close fd))
+    (drop cl)
+    (call sb_free h)
+    (return (make string_result ok (field value data))))
+
+  (fn write_file_result
+    (doc "write file, returning bool_result (true or errno)")
+    (params (path string) (content string)) (ret bool_result) (effects io)
+    (let ok (file.write_all path content))
+    (if ok (do (return (make bool_result ok (field value (const bool true))))) (do))
+    (return (make bool_result err (field code (file.last_error)))))
+
+  (fn append_file_result
+    (params (path string) (content string)) (ret bool_result) (effects io)
+    (let ok (file.append_all path content))
+    (if ok (do (return (make bool_result ok (field value (const bool true))))) (do))
+    (return (make bool_result err (field code (file.last_error)))))
+
+  (fn remove_result
+    (params (path string)) (ret bool_result) (effects io)
+    (let ok (file.remove path))
+    (if ok (do (return (make bool_result ok (field value (const bool true))))) (do))
+    (return (make bool_result err (field code (file.last_error)))))
+
+  (fn list_dir_or
+    (doc "list directory entries sorted, newline-separated; fallback on error")
+    (params (path string) (fallback string)) (ret string) (effects io alloc)
+    (return (file.list_dir_or path fallback)))
+
+  (fn list_dir
+    (doc "list directory entries sorted; empty string on error")
+    (params (path string)) (ret string) (effects io alloc)
+    (return (file.list_dir_or path "")))
+
+  (fn realpath_or
+    (doc "canonical absolute path; fallback on error")
+    (params (path string) (fallback string)) (ret string) (effects io alloc)
+    (return (file.realpath_or path fallback)))
+
+  (fn realpath
+    (doc "canonical absolute path; empty string on error")
+    (params (path string)) (ret string) (effects io alloc)
+    (return (file.realpath_or path "")))
+
+  (fn kind
+    (doc "path kind: 0 missing/error, 1 file, 2 dir, 3 symlink, 4 other")
+    (params (path string)) (ret i64) (effects io alloc)
+    (return (file.kind path)))
+
+  (fn is_file
+    (params (path string)) (ret bool) (effects io alloc)
+    (return (eq (file.kind path) (const i64 1))))
+
+  (fn is_dir
+    (params (path string)) (ret bool) (effects io alloc)
+    (return (eq (file.kind path) (const i64 2))))
+
+  (fn is_symlink
+    (params (path string)) (ret bool) (effects io alloc)
+    (return (eq (file.kind path) (const i64 3))))
+
+  (fn mtime
+    (doc "modification time seconds since epoch, -1 on error")
+    (params (path string)) (ret i64) (effects io alloc)
+    (return (file.mtime path)))
+
+  (fn mode
+    (doc "permission bits (low 12 bits of st_mode), -1 on error")
+    (params (path string)) (ret i64) (effects io alloc)
+    (return (file.mode path)))
+
+  (fn walk_or
+    (doc "bounded sorted recursive relative-path listing; fallback on error/limit")
+    (params (root string) (max_depth u32) (max_entries u32) (fallback string)) (ret string) (effects io alloc)
+    (return (file.walk_or root max_depth max_entries fallback)))
+
+  (fn walk
+    (doc "bounded sorted recursive relative-path listing; empty string on error/limit")
+    (params (root string) (max_depth u32) (max_entries u32)) (ret string) (effects io alloc)
+    (return (file.walk_or root max_depth max_entries "")))
+)

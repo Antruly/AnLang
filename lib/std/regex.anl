@@ -1,0 +1,27 @@
+(anl 1
+  (module std.regex)
+
+  (fn compile
+    (doc "compile an extended POSIX regex; returns 0 on invalid pattern")
+    (params (pattern string)) (ret i64) (effects alloc)
+    (return (regex.compile pattern)))
+
+  (fn match
+    (doc "test whether text matches compiled pattern")
+    (params (h i64) (text string)) (ret bool) (effects alloc)
+    (return (regex.match h text)))
+
+  (fn matches
+    (doc "one-shot regex search: compile, match, free")
+    (params (pattern string) (text string)) (ret bool) (effects alloc)
+    (let h (regex.compile pattern))
+    (if (eq h (const i64 0)) (do (return (const bool false))) (do))
+    (let ok (regex.match h text))
+    (regex.free h)
+    (return ok))
+
+  (fn free
+    (doc "release a compiled regex handle")
+    (params (h i64)) (ret unit) (effects alloc)
+    (regex.free h)
+    (return (const unit))))

@@ -1,0 +1,95 @@
+(anl 1
+  (module std.array)
+
+  (fn sum_u32
+    (doc "sum a shared slice of u32")
+    (params (s (slice frame u32))) (ret u64) (effects)
+    (return (slice.sum_u32 s)))
+
+  (fn count_u32
+    (doc "count occurrences of value in a shared slice")
+    (params (s (slice frame u32)) (value u32)) (ret u64) (effects)
+    (return (slice.count_u32 s value)))
+
+  (fn contains_u32
+    (params (s (slice frame u32)) (value u32)) (ret bool) (effects)
+    (return (gt (slice.count_u32 s value) (const u64 0))))
+
+  (fn max_u32_or
+    (doc "maximum element of a shared slice, or fallback when empty")
+    (params (s (slice frame u32)) (fallback u32)) (ret u32) (effects)
+    (return (slice.max_u32 s fallback)))
+
+  (fn min_u32_or
+    (doc "minimum element of a shared slice, or fallback when empty")
+    (params (s (slice frame u32)) (fallback u32)) (ret u32) (effects)
+    (return (slice.min_u32 s fallback)))
+
+  (fn last_u32
+    (doc "last element of a shared slice, or fallback when empty")
+    (params (s (slice frame u32)) (fallback u32)) (ret u32) (effects)
+    (let n (len s))
+    (return (if (eq n (const u64 0)) fallback
+      (with-index s (sub n (const u64 1)) r (deref r) fallback))))
+
+  (fn first_u32
+    (doc "first element of a shared slice, or fallback when empty")
+    (params (s (slice frame u32)) (fallback u32)) (ret u32) (effects)
+    (return (with-index s (const u64 0) r (deref r) fallback)))
+
+  (fn set_at_u32
+    (doc "write one element into a mutable slice; returns true when in bounds")
+    (params (s (slice-mut frame u32)) (idx u64) (value u32)) (ret bool) (effects)
+    (return (slice.set_u32 s idx value)))
+
+  (fn fill_u32
+    (doc "fill the first n elements of a mutable slice")
+    (params (s (slice-mut frame u32)) (n u64) (value u32)) (ret unit) (effects)
+    (slice.fill_u32 s n value)
+    (return (const unit)))
+
+  (fn copy_u32
+    (doc "copy up to n elements from a shared slice into a mutable slice")
+    (params (dst (slice-mut frame u32)) (src (slice frame u32)) (n u64)) (ret unit) (effects)
+    (slice.copy_u32 dst src n)
+    (return (const unit)))
+
+  (fn swap_u32
+    (doc "swap two elements in a mutable slice; returns false when out of bounds")
+    (params (s (slice-mut frame u32)) (i u64) (j u64)) (ret bool) (effects)
+    (return (slice.swap_u32 s i j)))
+
+  (fn reverse_u32
+    (doc "reverse a mutable slice in place")
+    (params (s (slice-mut frame u32))) (ret unit) (effects)
+    (slice.reverse_u32 s)
+    (return (const unit)))
+
+  (fn sort_u32
+    (doc "sort a mutable slice in ascending order in place")
+    (params (s (slice-mut frame u32))) (ret unit) (effects)
+    (slice.sort_u32 s)
+    (return (const unit)))
+
+  (fn index_of_u32
+    (params (s (slice frame u32)) (value u32)) (ret u64) (effects)
+    (return (slice.index_of_u32 s value)))
+
+  (fn last_index_of_u32
+    (params (s (slice frame u32)) (value u32)) (ret u64) (effects)
+    (return (slice.last_index_of_u32 s value)))
+
+  (fn binary_search_u32
+    (doc "search an ascending-sorted slice; returns U64_MAX if not found")
+    (params (s (slice frame u32)) (value u32)) (ret u64) (effects)
+    (return (slice.binary_search_u32 s value)))
+
+  (fn rotate_left_u32
+    (params (s (slice-mut frame u32)) (n u64)) (ret unit) (effects)
+    (slice.rotate_left_u32 s n)
+    (return (const unit)))
+
+  (fn rotate_right_u32
+    (params (s (slice-mut frame u32)) (n u64)) (ret unit) (effects)
+    (slice.rotate_right_u32 s n)
+    (return (const unit))))

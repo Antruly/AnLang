@@ -1,0 +1,78 @@
+(anl 1
+  (module std.fmt)
+
+  (fn decimal_u64
+    (params (x u64)) (ret string) (effects)
+    (return (str.from_u64 x)))
+
+  (fn decimal_i64
+    (params (x i64)) (ret string) (effects)
+    (return (str.from_i64 x)))
+
+  (fn hex_u64
+    (params (x u64)) (ret string) (effects)
+    (return (str.from_u64_hex x)))
+
+  (fn boolean
+    (params (x bool)) (ret string) (effects)
+    (if x (do (return "true")) (do))
+    (return "false"))
+
+  (fn decimal_f64
+    (params (x f64) (precision u32)) (ret string) (effects)
+    (return (str.from_f64 x precision)))
+
+  (fn pad_left
+    (params (s string) (width u64) (pad string)) (ret string) (effects)
+    (let n (str.len s))
+    (if (ge n width) (do (return s)) (do))
+    (let pn (str.len pad))
+    (if (eq pn (const u64 0)) (do (return s)) (do))
+    (let need (sub width n))
+    (let times (match (div (sub (add need pn) (const u64 1)) pn)
+                 (ok v) v (err) (const u64 1)))
+    (let padding (str.slice (str.repeat pad times) (const u64 0) need))
+    (return (str.concat padding s)))
+
+  (fn pad_right
+    (params (s string) (width u64) (pad string)) (ret string) (effects)
+    (let n (str.len s))
+    (if (ge n width) (do (return s)) (do))
+    (let pn (str.len pad))
+    (if (eq pn (const u64 0)) (do (return s)) (do))
+    (let need (sub width n))
+    (let times (match (div (sub (add need pn) (const u64 1)) pn)
+                 (ok v) v (err) (const u64 1)))
+    (let padding (str.slice (str.repeat pad times) (const u64 0) need))
+    (return (str.concat s padding)))
+
+  (fn u64_padded
+    (params (x u64) (width u64) (pad string) (right_align bool)) (ret string) (effects)
+    (let s (str.from_u64 x))
+    (if right_align (do (return (call pad_left s width pad))) (do))
+    (return (call pad_right s width pad)))
+
+  (fn hex_padded
+    (doc "lowercase hex padded with '0' on the left")
+    (params (x u64) (width u64)) (ret string) (effects)
+    (let s (str.from_u64_hex x))
+    (return (call pad_left s width "0")))
+
+  (fn i64_padded
+    (doc "signed decimal padded with pad string; sign-aware for right alignment")
+    (params (x i64) (width u64) (pad string) (right_align bool)) (ret string) (effects)
+    (if (lt x (const i64 0)) (do
+      (let s (str.from_i64 x))
+      (let n (str.len s))
+      (let body (str.slice s (const u64 1) (sub n (const u64 1))))
+      (if (gt width (const u64 1)) (do
+        (let w (sub width (const u64 1)))
+        (let p (call pad_left body w pad))
+        (return (str.concat "-" p)))
+        (do))
+      (return s))
+      (do))
+    (let s2 (str.from_i64 x))
+    (if right_align (do (return (call pad_left s2 width pad))) (do))
+    (return (call pad_right s2 width pad)))
+)

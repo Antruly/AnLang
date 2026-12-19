@@ -1,0 +1,174 @@
+(anl 1
+  (module std.vec)
+
+  (fn new
+    (doc "create a dynamic u32 vector with initial capacity")
+    (params (cap u64)) (ret i64) (effects alloc)
+    (return (vec.new_u32 cap)))
+
+  (fn push
+    (params (h i64) (v u32)) (ret bool) (effects alloc)
+    (return (vec.push_u32 h v)))
+
+  (fn len
+    (params (h i64)) (ret u64) (effects alloc)
+    (return (vec.len_u32 h)))
+
+  (fn get_or
+    (params (h i64) (i u64) (fallback u32)) (ret u32) (effects alloc)
+    (return (vec.get_u32 h i fallback)))
+
+  (fn set
+    (params (h i64) (i u64) (v u32)) (ret bool) (effects alloc)
+    (return (vec.set_u32 h i v)))
+
+  (fn pop
+    (params (h i64)) (ret u32) (effects alloc)
+    (return (vec.pop_u32 h)))
+
+  (fn clear
+    (params (h i64)) (ret unit) (effects alloc)
+    (vec.clear_u32 h)
+    (return (const unit)))
+
+  (fn reserve
+    (params (h i64) (cap u64)) (ret bool) (effects alloc)
+    (return (vec.reserve_u32 h cap)))
+
+  (fn free
+    (params (h i64)) (ret unit) (effects alloc)
+    (vec.free_u32 h)
+    (return (const unit)))
+
+  (fn sum
+    (doc "sum all u32 elements as u64")
+    (params (h i64)) (ret u64) (effects alloc)
+    (let n (call len h))
+    (let total (const u64 0))
+    (let v (const u32 0))
+    (for i (const u64 0) n (do
+      (set v (call get_or h i (const u32 0)))
+      (set total (add total (cast wrap u64 v)))))
+    (return total))
+
+  (fn contains
+    (doc "linear membership test for u32 vector")
+    (params (h i64) (val u32)) (ret bool) (effects alloc)
+    (let n (call len h))
+    (let v (const u32 0))
+    (let found (const bool false))
+    (for i (const u64 0) n (do
+      (set v (call get_or h i (const u32 0)))
+      (if (eq v val) (do (set found (const bool true))) (do))))
+    (return found))
+
+  (fn reverse
+    (doc "reverse vector in place")
+    (params (h i64)) (ret unit) (effects alloc)
+    (let n (call len h))
+    (let half (match (div n (const u64 2)) (ok v) v (err) (const u64 0)))
+    (let j (const u64 0))
+    (let a (const u32 0))
+    (let b (const u32 0))
+    (let o1 (const bool true))
+    (let o2 (const bool true))
+    (for i (const u64 0) half (do
+      (set j (sub n (add i (const u64 1))))
+      (set a (call get_or h i (const u32 0)))
+      (set b (call get_or h j (const u32 0)))
+      (set o1 (call set h i b))
+      (set o2 (call set h j a))))
+    (return (const unit)))
+
+  (fn sort
+    (doc "in-place ascending insertion sort")
+    (params (h i64)) (ret unit) (effects alloc)
+    (let n (call len h))
+    (let i (const u64 1))
+    (let j (const u64 0))
+    (let cur (const u32 0))
+    (let prev (const u32 0))
+    (let doing (const bool true))
+    (let ok (const bool true))
+    (while (lt i n) (do
+      (set cur (call get_or h i (const u32 0)))
+      (set j i)
+      (set doing (const bool true))
+      (while doing (do
+        (if (gt j (const u64 0)) (do
+          (set prev (call get_or h (sub j (const u64 1)) (const u32 0)))
+          (if (gt prev cur) (do
+            (set ok (call set h j prev))
+            (set j (sub j (const u64 1))))
+            (do (set doing (const bool false)))))
+          (do (set doing (const bool false))))))
+      (set ok (call set h j cur))
+      (set i (add i (const u64 1)))))
+    (return (const unit)))
+
+  (fn insert
+    (doc "insert value at index, shifting tail right")
+    (params (h i64) (idx u64) (val u32)) (ret bool) (effects alloc)
+    (let n (call len h))
+    (if (gt idx n) (do (return (const bool false))) (do))
+    (let ok (call push h (const u32 0)))
+    (if (not ok) (do (return (const bool false))) (do))
+    (let j n)
+    (let v (const u32 0))
+    (let r (const bool true))
+    (while (gt j idx) (do
+      (set v (call get_or h (sub j (const u64 1)) (const u32 0)))
+      (set r (call set h j v))
+      (set j (sub j (const u64 1)))))
+    (set r (call set h idx val))
+    (return (const bool true)))
+
+  (fn remove_at
+    (doc "remove element at index by swapping with last; returns fallback if out of range")
+    (params (h i64) (idx u64) (fallback u32)) (ret u32) (effects alloc)
+    (let n (call len h))
+    (if (ge idx n) (do (return fallback)) (do))
+    (let val (call get_or h idx fallback))
+    (let last (call pop h))
+    (let n2 (sub n (const u64 1)))
+    (if (lt idx n2) (do
+      (let r (call set h idx last))
+      (drop r))
+      (do))
+    (return val))
+
+  (fn fill
+    (doc "set all existing elements to val")
+    (params (h i64) (val u32)) (ret unit) (effects alloc)
+    (let n (call len h))
+    (let r (const bool true))
+    (for i (const u64 0) n (do
+      (set r (call set h i val))))
+    (return (const unit)))
+
+  (fn resize
+    (doc "grow with fill value or shrink by popping")
+    (params (h i64) (new_len u64) (fillv u32)) (ret bool) (effects alloc)
+    (let cur (call len h))
+    (let r (const bool true))
+    (let d (const u32 0))
+    (if (lt new_len cur) (do
+      (while (gt cur new_len) (do
+        (set d (call pop h))
+        (set cur (sub cur (const u64 1))))))
+      (do
+        (while (lt cur new_len) (do
+          (set r (call push h fillv))
+          (set cur (add cur (const u64 1)))))))
+    (drop d)
+    (return r))
+
+  (fn capacity
+    (doc "current allocated capacity")
+    (params (h i64)) (ret u64) (effects alloc)
+    (return (vec.capacity_u32 h)))
+
+  (fn shrink_to_fit
+    (doc "shrink buffer capacity to at least current length (min 4)")
+    (params (h i64)) (ret bool) (effects alloc)
+    (return (vec.shrink_u32 h))))

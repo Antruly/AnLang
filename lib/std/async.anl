@@ -1,0 +1,63 @@
+(anl 1
+  (module std.async)
+
+  (fn new
+    (doc "create an async platform event loop (epoll on Linux); returns handle or 0")
+    (params) (ret i64) (effects io alloc)
+    (return (async.new)))
+
+  (fn add
+    (doc "register a net handle for events bitmask (1=read, 2=write); returns true on success")
+    (params (loop i64) (h i64) (events u32)) (ret bool) (effects io alloc)
+    (return (async.add loop h events)))
+
+  (fn remove
+    (doc "unregister a net handle from the async loop")
+    (params (loop i64) (h i64)) (ret bool) (effects io alloc)
+    (return (async.remove loop h)))
+
+  (fn wait
+    (doc "wait for events with timeout_ms; returns ready count (0 timeout, -1 error)")
+    (params (loop i64) (timeout_ms i64)) (ret i64) (effects io alloc)
+    (return (async.wait loop timeout_ms)))
+
+  (fn ready_handle
+    (doc "net handle for ready event at index")
+    (params (loop i64) (index i64)) (ret i64) (effects io alloc)
+    (return (async.ready_handle loop index)))
+
+  (fn ready_events
+    (doc "event mask for ready event at index (1=read, 2=write)")
+    (params (loop i64) (index i64)) (ret u32) (effects io alloc)
+    (return (async.ready_events loop index)))
+
+  (fn close
+    (doc "release async loop handle safely")
+    (params (loop i64)) (ret unit) (effects io alloc)
+    (async.close loop)
+    (return (const unit)))
+
+  (fn read_event
+    (params) (ret u32) (effects)
+    (return (const u32 1)))
+
+  (fn write_event
+    (params) (ret u32) (effects)
+    (return (const u32 2)))
+
+  (fn timer_new
+    (doc "create timerfd timer: delay_ms first fire, interval_ms repeat (0 = one-shot)")
+    (params (delay_ms i64) (interval_ms i64)) (ret i64) (effects io alloc)
+    (return (async.timer_new delay_ms interval_ms)))
+
+  (fn timer_read
+    (doc "consume timer expiration count (0 if not ready, -1 error)")
+    (params (h i64)) (ret i64) (effects io alloc)
+    (return (async.timer_read h)))
+
+  (fn timer_close
+    (doc "release timer handle safely")
+    (params (h i64)) (ret unit) (effects io alloc)
+    (async.timer_close h)
+    (return (const unit)))
+)

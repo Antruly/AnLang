@@ -1,0 +1,85 @@
+(anl 1
+  (module std.crypto)
+
+  (fn sha256_hex_or
+    (doc "SHA-256 digest as lowercase hex; fallback on crypto runtime error")
+    (params (data string) (fallback string)) (ret string) (effects alloc)
+    (return (crypto.sha256_hex_or data fallback)))
+
+  (fn sha256_hex
+    (doc "SHA-256 digest as lowercase hex (empty string if runtime unavailable)")
+    (params (data string)) (ret string) (effects alloc)
+    (return (crypto.sha256_hex_or data "")))
+
+  (fn hmac_sha256_hex_or
+    (doc "HMAC-SHA256 as lowercase hex; fallback on runtime error")
+    (params (key string) (message string) (fallback string)) (ret string) (effects alloc)
+    (return (crypto.hmac_sha256_hex_or key message fallback)))
+
+  (fn hmac_sha256_hex
+    (doc "HMAC-SHA256 as lowercase hex (empty string if runtime unavailable)")
+    (params (key string) (message string)) (ret string) (effects alloc)
+    (return (crypto.hmac_sha256_hex_or key message "")))
+
+  (fn random_bytes_or
+    (doc "CSPRNG bytes with 16 MiB cap; fallback on error or oversized request")
+    (params (len u64) (fallback string)) (ret string) (effects alloc)
+    (return (crypto.random_bytes_or len fallback)))
+
+  (fn random_bytes
+    (doc "CSPRNG bytes with 16 MiB cap (empty string on error or oversized request)")
+    (params (len u64)) (ret string) (effects alloc)
+    (return (crypto.random_bytes_or len "")))
+
+  (fn sha512_hex_or
+    (params (data string) (fallback string)) (ret string) (effects alloc)
+    (return (crypto.sha512_hex_or data fallback)))
+
+  (fn sha512_hex
+    (params (data string)) (ret string) (effects alloc)
+    (return (crypto.sha512_hex_or data "")))
+
+  (fn sha384_hex_or
+    (params (data string) (fallback string)) (ret string) (effects alloc)
+    (return (crypto.sha384_hex_or data fallback)))
+
+  (fn sha384_hex
+    (params (data string)) (ret string) (effects alloc)
+    (return (crypto.sha384_hex_or data "")))
+
+  (fn hmac_sha512_hex_or
+    (params (key string) (message string) (fallback string)) (ret string) (effects alloc)
+    (return (crypto.hmac_sha512_hex_or key message fallback)))
+
+  (fn hmac_sha512_hex
+    (params (key string) (message string)) (ret string) (effects alloc)
+    (return (crypto.hmac_sha512_hex_or key message "")))
+
+  (fn aes256_gcm_encrypt_or
+    (doc "AES-256-GCM encrypt: 32-byte key, 12-byte nonce; returns ciphertext||16-byte tag or fallback")
+    (params (key string) (nonce string) (data string) (aad string) (fallback string)) (ret string) (effects alloc)
+    (return (crypto.aes_gcm_encrypt_or key nonce data aad fallback)))
+
+  (fn aes256_gcm_encrypt
+    (params (key string) (nonce string) (data string) (aad string)) (ret string) (effects alloc)
+    (return (crypto.aes_gcm_encrypt_or key nonce data aad "")))
+
+  (fn aes256_gcm_decrypt_or
+    (doc "AES-256-GCM decrypt: input ciphertext||tag; returns plaintext or fallback on auth failure")
+    (params (key string) (nonce string) (ciphertext string) (aad string) (fallback string)) (ret string) (effects alloc)
+    (return (crypto.aes_gcm_decrypt_or key nonce ciphertext aad fallback)))
+
+  (fn aes256_gcm_decrypt
+    (params (key string) (nonce string) (ciphertext string) (aad string)) (ret string) (effects alloc)
+    (return (crypto.aes_gcm_decrypt_or key nonce ciphertext aad "")))
+
+  (fn pbkdf2_sha256_hex_or
+    (doc "PBKDF2-HMAC-SHA256 hex output; out_len 1..64 bytes, iterations 1..10M")
+    (params (password string) (salt string) (iterations u32) (out_len u32) (fallback string)) (ret string) (effects alloc)
+    (return (crypto.pbkdf2_sha256_hex_or password salt iterations out_len fallback)))
+
+  (fn pbkdf2_sha256_hex
+    (params (password string) (salt string) (iterations u32) (out_len u32)) (ret string) (effects alloc)
+    (return (crypto.pbkdf2_sha256_hex_or password salt iterations out_len "")))
+
+)

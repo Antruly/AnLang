@@ -1,0 +1,12 @@
+(anl 1
+  (module std.errno)
+
+  (fn ok (params) (ret i64) (effects io) (return (const i64 0)))
+  (fn eperm (params) (ret i64) (effects io) (return (const i64 1)))
+  (fn enoent (params) (ret i64) (effects io) (return (const i64 2)))
+  (fn eio (params) (ret i64) (effects io) (return (const i64 5)))
+  (fn ebadf (params) (ret i64) (effects io) (return (const i64 9)))
+  (fn eacces (params) (ret i64) (effects io) (return (const i64 13)))
+  (fn eexist (params) (ret i64) (effects io) (return (const i64 17)))
+  (fn einval (params) (ret i64) (effects io) (return (const i64 22)))
+  (fn enospc (params) (ret i64) (effects io) (return (const i64 28))))

@@ -1,0 +1,192 @@
+(anl 1
+  (module std.utf8)
+
+  (import "strbuf.anl" (only (new sb_new) (append_byte sb_byte) (finish sb_finish) (free sb_free)))
+
+  (fn char_count
+    (doc "count UTF-8 codepoints (non-continuation bytes)")
+    (params (s string)) (ret u64) (effects)
+    (let n (str.len s))
+    (let i (const u64 0))
+    (let count (const u64 0))
+    (let b (const u8 0))
+    (while (lt i n) (do
+      (set b (str.byte_at s i))
+      (if (lt b (const u8 128))
+        (do (set count (add count (const u64 1))))
+        (do
+          (if (not (and (ge b (const u8 128)) (le b (const u8 191))))
+            (do (set count (add count (const u64 1))))
+            (do))))
+      (set i (add i (const u64 1)))))
+    (return count))
+
+  (fn valid
+    (doc "validate strict UTF-8 byte sequences")
+    (params (s string)) (ret bool) (effects)
+    (let n (str.len s))
+    (let i (const u64 0))
+    (let ok (const bool true))
+    (let b (const u8 0))
+    (let need (const u64 0))
+    (let cp (const u32 0))
+    (let mincp (const u32 0))
+    (while (and ok (lt i n)) (do
+      (set b (str.byte_at s i))
+      (if (gt need (const u64 0))
+        (do
+          (if (and (ge b (const u8 128)) (le b (const u8 191)))
+            (do
+              (set cp (add (mul cp (const u32 64)) (cast wrap u32 (band b (const u8 63)))))
+              (set need (sub need (const u64 1)))
+              (if (eq need (const u64 0))
+                (do
+                  (if (lt cp mincp) (do (set ok (const bool false))) (do))
+                  (if (gt cp (const u32 1114111)) (do (set ok (const bool false))) (do))
+                  (if (and (ge cp (const u32 55296)) (le cp (const u32 57343)))
+                    (do (set ok (const bool false)))
+                    (do)))
+                (do)))
+            (do (set ok (const bool false)))))
+        (do
+          (if (lt b (const u8 128))
+            (do)
+            (do
+              (set need (const u64 0))
+              (set cp (const u32 0))
+              (set mincp (const u32 0))
+              (if (and (ge b (const u8 194)) (le b (const u8 223)))
+                (do (set need (const u64 1))
+                    (set cp (cast wrap u32 (band b (const u8 31))))
+                    (set mincp (const u32 128)))
+                (do))
+              (if (and (ge b (const u8 224)) (le b (const u8 239)))
+                (do (set need (const u64 2))
+                    (set cp (cast wrap u32 (band b (const u8 15))))
+                    (set mincp (const u32 2048)))
+                (do))
+              (if (and (ge b (const u8 240)) (le b (const u8 244)))
+                (do (set need (const u64 3))
+                    (set cp (cast wrap u32 (band b (const u8 7))))
+                    (set mincp (const u32 65536)))
+                (do))
+              (if (eq need (const u64 0)) (do (set ok (const bool false))) (do))))))
+      (set i (add i (const u64 1)))))
+    (return (and ok (eq need (const u64 0)))))
+
+  (fn is_cont
+    (params (c u8)) (ret bool) (effects alloc)
+    (if (and (ge c (const u8 128)) (le c (const u8 191)))
+      (do (return (const bool true))) (do))
+    (return (const bool false)))
+
+  (fn codepoint_at
+    (doc "decode UTF-8 codepoint starting at byte pos; invalid/truncated returns U+FFFD")
+    (params (s string) (pos u64)) (ret u32) (effects alloc)
+    (let n (str.len s))
+    (if (ge pos n) (do (return (const u32 65533))) (do))
+    (let b (str.byte_at s pos))
+    (if (lt b (const u8 128)) (do (return (cast wrap u32 b))) (do))
+    (let b1 (const u8 0))
+    (let b2 (const u8 0))
+    (let b3 (const u8 0))
+    (let cp (const u32 0))
+    (if (and (ge b (const u8 194)) (le b (const u8 223))) (do
+      (if (ge (add pos (const u64 1)) n) (do (return (const u32 65533))) (do))
+      (set b1 (str.byte_at s (add pos (const u64 1))))
+      (if (not (call is_cont b1)) (do (return (const u32 65533))) (do))
+      (set cp (add (shl (cast wrap u32 (band b (const u8 31))) (const u32 6))
+                   (cast wrap u32 (band b1 (const u8 63)))))
+      (return cp))
+      (do))
+    (if (and (ge b (const u8 224)) (le b (const u8 239))) (do
+      (if (ge (add pos (const u64 2)) n) (do (return (const u32 65533))) (do))
+      (set b1 (str.byte_at s (add pos (const u64 1))))
+      (set b2 (str.byte_at s (add pos (const u64 2))))
+      (if (not (and (call is_cont b1) (call is_cont b2))) (do (return (const u32 65533))) (do))
+      (set cp (add (shl (cast wrap u32 (band b (const u8 15))) (const u32 12))
+                   (add (shl (cast wrap u32 (band b1 (const u8 63))) (const u32 6))
+                        (cast wrap u32 (band b2 (const u8 63))))))
+      (if (lt cp (const u32 2048)) (do (return (const u32 65533))) (do))
+      (if (and (ge cp (const u32 55296)) (le cp (const u32 57343))) (do (return (const u32 65533))) (do))
+      (return cp))
+      (do))
+    (if (and (ge b (const u8 240)) (le b (const u8 244))) (do
+      (if (ge (add pos (const u64 3)) n) (do (return (const u32 65533))) (do))
+      (set b1 (str.byte_at s (add pos (const u64 1))))
+      (set b2 (str.byte_at s (add pos (const u64 2))))
+      (set b3 (str.byte_at s (add pos (const u64 3))))
+      (if (not (and (call is_cont b1) (and (call is_cont b2) (call is_cont b3)))) (do (return (const u32 65533))) (do))
+      (set cp (add (shl (cast wrap u32 (band b (const u8 7))) (const u32 18))
+                   (add (shl (cast wrap u32 (band b1 (const u8 63))) (const u32 12))
+                        (add (shl (cast wrap u32 (band b2 (const u8 63))) (const u32 6))
+                             (cast wrap u32 (band b3 (const u8 63)))))))
+      (if (gt cp (const u32 1114111)) (do (return (const u32 65533))) (do))
+      (if (lt cp (const u32 65536)) (do (return (const u32 65533))) (do))
+      (return cp))
+      (do))
+    (return (const u32 65533)))
+
+  (fn encode_codepoint
+    (doc "UTF-8 encode a codepoint (invalid/surrogate encodes U+FFFD)")
+    (params (cp u32)) (ret string) (effects alloc)
+    (let h (call sb_new (const u64 8)))
+    (let c cp)
+    (let ok (const bool true))
+    (if (or (gt c (const u32 1114111)) (and (ge c (const u32 55296)) (le c (const u32 57343))))
+      (do (set c (const u32 65533))) (do))
+    (if (lt c (const u32 128)) (do
+      (set ok (call sb_byte h c))) (do))
+    (if (and (ge c (const u32 128)) (lt c (const u32 2048))) (do
+      (set ok (call sb_byte h (add (const u32 192) (shr c (const u32 6)))))
+      (set ok (call sb_byte h (add (const u32 128) (band c (const u32 63))))))
+      (do))
+    (if (and (ge c (const u32 2048)) (lt c (const u32 65536))) (do
+      (set ok (call sb_byte h (add (const u32 224) (shr c (const u32 12)))))
+      (set ok (call sb_byte h (add (const u32 128) (band (shr c (const u32 6)) (const u32 63)))))
+      (set ok (call sb_byte h (add (const u32 128) (band c (const u32 63))))))
+      (do))
+    (if (ge c (const u32 65536)) (do
+      (set ok (call sb_byte h (add (const u32 240) (shr c (const u32 18)))))
+      (set ok (call sb_byte h (add (const u32 128) (band (shr c (const u32 12)) (const u32 63)))))
+      (set ok (call sb_byte h (add (const u32 128) (band (shr c (const u32 6)) (const u32 63)))))
+      (set ok (call sb_byte h (add (const u32 128) (band c (const u32 63))))))
+      (do))
+    (let out (call sb_finish h))
+    (call sb_free h)
+    (return out))
+
+  (fn next_index
+    (doc "next UTF-8 codepoint boundary after byte position")
+    (params (s string) (pos u64)) (ret u64) (effects alloc)
+    (let n (str.len s))
+    (if (ge pos n) (do (return n)) (do))
+    (let i (add pos (const u64 1)))
+    (while (and (lt i n) (call is_cont (str.byte_at s i))) (do
+      (set i (add i (const u64 1)))))
+    (return i))
+
+  (fn char_offset
+    (doc "byte offset of the given codepoint index (clamped to length)")
+    (params (s string) (idx u64)) (ret u64) (effects alloc)
+    (let n (str.len s))
+    (let i (const u64 0))
+    (let k (const u64 0))
+    (while (and (lt i n) (lt k idx)) (do
+      (set i (call next_index s i))
+      (set k (add k (const u64 1)))))
+    (return i))
+
+  (fn char_at
+    (doc "decode codepoint by codepoint index; out of range returns U+FFFD")
+    (params (s string) (idx u64)) (ret u32) (effects alloc)
+    (let off (call char_offset s idx))
+    (return (call codepoint_at s off)))
+
+  (fn char_slice
+    (doc "slice by codepoint start and count, returning valid UTF-8 bytes")
+    (params (s string) (start u64) (count u64)) (ret string) (effects alloc)
+    (let a (call char_offset s start))
+    (let b (call char_offset s (add start count)))
+    (return (str.slice s a (sub b a))))
+)

@@ -1,0 +1,337 @@
+(anl 1
+  (module std.json)
+
+  (type enum doc_result
+    (variant ok (field handle i64))
+    (variant err (field offset i64)))
+
+  (import "strbuf.anl" (only new append_byte append finish free))
+  (import "backend.anl" (only (is backend_is)))
+
+  (fn hex_digit
+    (params (n u32)) (ret u32) (effects alloc)
+    (if (lt n (const u32 10)) (do (return (add (const u32 48) n))) (do))
+    (return (add (const u32 87) n)))
+
+  (fn escape
+    (doc "escape JSON string contents without quotes")
+    (params (s string)) (ret string) (effects alloc)
+    (let h (call new (add (str.len s) (const u64 8))))
+    (let n (str.len s))
+    (let b (const u8 0))
+    (let ok (const bool true))
+    (for i (const u64 0) n (do
+      (set b (str.byte_at s i))
+      (if (eq b (const u8 34)) (do (set ok (call append_byte h (const u32 92))) (set ok (call append_byte h (const u32 34)))) (do))
+      (if (eq b (const u8 92)) (do (set ok (call append_byte h (const u32 92))) (set ok (call append_byte h (const u32 92)))) (do))
+      (if (eq b (const u8 10)) (do (set ok (call append_byte h (const u32 92))) (set ok (call append_byte h (const u32 110)))) (do))
+      (if (eq b (const u8 13)) (do (set ok (call append_byte h (const u32 92))) (set ok (call append_byte h (const u32 114)))) (do))
+      (if (eq b (const u8 9)) (do (set ok (call append_byte h (const u32 92))) (set ok (call append_byte h (const u32 116)))) (do))
+      (if (eq b (const u8 8)) (do (set ok (call append_byte h (const u32 92))) (set ok (call append_byte h (const u32 98)))) (do))
+      (if (eq b (const u8 12)) (do (set ok (call append_byte h (const u32 92))) (set ok (call append_byte h (const u32 102)))) (do))
+      (if (lt b (const u8 32)) (do (set ok (call append_byte h (const u32 92))) (set ok (call append_byte h (const u32 117))) (set ok (call append_byte h (const u32 48))) (set ok (call append_byte h (const u32 48))) (set ok (call append_byte h (cast wrap u32 (call hex_digit (shr (cast wrap u32 b) (const u32 4))))))) (do))
+      (if (and (ge b (const u8 32)) (and (ne b (const u8 34)) (ne b (const u8 92)))) (do (set ok (call append_byte h (cast wrap u32 b)))) (do))))
+    (let out (call finish h))
+    (call free h)
+    (return out))
+
+  (fn quote
+    (doc "serialize string as a JSON string literal")
+    (params (s string)) (ret string) (effects alloc)
+    (let h (call new (add (str.len s) (const u64 10))))
+    (let ok (call append_byte h (const u32 34)))
+    (let esc (call escape s))
+    (set ok (call append h esc))
+    (set ok (call append_byte h (const u32 34)))
+    (let out (call finish h))
+    (call free h)
+    (return out))
+
+  (fn u64_literal
+    (params (x u64)) (ret string) (effects alloc)
+    (return (str.from_u64 x)))
+
+  (fn i64_literal
+    (params (x i64)) (ret string) (effects alloc)
+    (return (str.from_i64 x)))
+
+  (fn bool_literal
+    (params (b bool)) (ret string) (effects alloc)
+    (if b (do (return "true")) (do))
+    (return "false"))
+
+  (fn null_literal
+    (params) (ret string) (effects alloc)
+    (return "null"))
+
+  (fn err_at
+    (params (pos i64)) (ret i64) (effects alloc)
+    (return (sub (const i64 0) (add pos (const i64 1)))))
+
+  (fn is_hex
+    (params (c u8)) (ret bool) (effects alloc)
+    (if (and (ge c (const u8 48)) (le c (const u8 57))) (do (return (const bool true))) (do))
+    (if (and (ge c (const u8 65)) (le c (const u8 70))) (do (return (const bool true))) (do))
+    (return (and (ge c (const u8 97)) (le c (const u8 102)))))
+
+  (fn is_digit
+    (params (c u8)) (ret bool) (effects alloc)
+    (if (and (ge c (const u8 48)) (le c (const u8 57))) (do (return (const bool true))) (do))
+    (return (const bool false)))
+
+  (fn valid_escape
+    (params (c u8)) (ret bool) (effects alloc)
+    (if (eq c (const u8 34)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 92)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 47)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 98)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 102)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 110)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 114)) (do (return (const bool true))) (do))
+    (return (eq c (const u8 116))))
+
+  (fn is_ws
+    (params (c u8)) (ret bool) (effects alloc)
+    (if (eq c (const u8 32)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 9)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 10)) (do (return (const bool true))) (do))
+    (return (eq c (const u8 13))))
+
+  (fn skip_ws
+    (params (s string) (pos i64)) (ret i64) (effects alloc)
+    (let n (cast wrap i64 (str.len s)))
+    (let i pos)
+    (while (and (lt i n) (call is_ws (str.byte_at s (cast wrap u64 i)))) (do
+      (set i (add i (const i64 1)))))
+    (return i))
+
+  (fn starts_at
+    (params (s string) (pos i64) (lit string)) (ret bool) (effects alloc)
+    (let n (cast wrap i64 (str.len s)))
+    (let ln (cast wrap i64 (str.len lit)))
+    (if (gt (add pos ln) n) (do (return (const bool false))) (do))
+    (let i (const i64 0))
+    (let ok (const bool true))
+    (let a (const u8 0))
+    (let b (const u8 0))
+    (while (and ok (lt i ln)) (do
+      (set a (str.byte_at s (cast wrap u64 (add pos i))))
+      (set b (str.byte_at lit (cast wrap u64 i)))
+      (if (ne a b) (do (set ok (const bool false))) (do))
+      (set i (add i (const i64 1)))))
+    (return ok))
+
+  (fn parse_escape
+    (doc "parse a JSON escape starting at backslash; returns next pos or negative error")
+    (params (s string) (pos i64)) (ret i64) (effects alloc)
+    (let n (cast wrap i64 (str.len s)))
+    (let esc (const u8 0))
+    (let i (const i64 0))
+    (let ok (const bool true))
+    (let hc (const u8 0))
+    (if (ge (add pos (const i64 1)) n) (do (return (call err_at pos))) (do))
+    (set esc (str.byte_at s (cast wrap u64 (add pos (const i64 1)))))
+    (if (eq esc (const u8 117)) (do
+      (if (ge (add pos (const i64 5)) n) (do (return (call err_at pos))) (do))
+      (set i (const i64 2))
+      (set ok (const bool true))
+      (while (and ok (le i (const i64 5))) (do
+        (set hc (str.byte_at s (cast wrap u64 (add pos i))))
+        (if (not (call is_hex hc)) (do (set ok (const bool false))) (do))
+        (set i (add i (const i64 1)))))
+      (if ok (do (return (add pos (const i64 6)))) (do))
+      (return (call err_at (add pos (const i64 1)))))
+      (do))
+    (if (call valid_escape esc) (do (return (add pos (const i64 2)))) (do))
+    (return (call err_at (add pos (const i64 1)))))
+
+  (fn parse_string
+    (doc "parse JSON string at pos; returns next pos or negative error")
+    (params (s string) (pos i64)) (ret i64) (effects alloc)
+    (let n (cast wrap i64 (str.len s)))
+    (if (or (lt pos (const i64 0)) (ge pos n)) (do (return (call err_at pos))) (do))
+    (if (ne (str.byte_at s (cast wrap u64 pos)) (const u8 34)) (do (return (call err_at pos))) (do))
+    (let i (add pos (const i64 1)))
+    (let c (const u8 0))
+    (let np (const i64 0))
+    (while (lt i n) (do
+      (set c (str.byte_at s (cast wrap u64 i)))
+      (if (lt c (const u8 32)) (do (return (call err_at i))) (do))
+      (if (eq c (const u8 34)) (do (return (add i (const i64 1)))) (do))
+      (if (eq c (const u8 92)) (do
+        (set np (call parse_escape s i))
+        (if (lt np (const i64 0)) (do (return np)) (do (set i np))))
+        (do (set i (add i (const i64 1)))))))
+    (return (call err_at n)))
+
+  (fn parse_number
+    (doc "parse JSON number at pos; returns next pos or negative error")
+    (params (s string) (pos i64)) (ret i64) (effects alloc)
+    (let n (cast wrap i64 (str.len s)))
+    (let i pos)
+    (if (and (lt i n) (eq (str.byte_at s (cast wrap u64 i)) (const u8 45)))
+      (do (set i (add i (const i64 1)))) (do))
+    (if (or (ge i n) (not (call is_digit (str.byte_at s (cast wrap u64 i)))))
+      (do (return (call err_at i))) (do))
+    (let c (str.byte_at s (cast wrap u64 i)))
+    (if (eq c (const u8 48)) (do
+      (set i (add i (const i64 1)))
+      (if (and (lt i n) (call is_digit (str.byte_at s (cast wrap u64 i))))
+        (do (return (call err_at i))) (do)))
+      (do
+        (while (and (lt i n) (call is_digit (str.byte_at s (cast wrap u64 i)))) (do
+          (set i (add i (const i64 1)))))))
+    (if (and (lt i n) (eq (str.byte_at s (cast wrap u64 i)) (const u8 46))) (do
+      (set i (add i (const i64 1)))
+      (if (or (ge i n) (not (call is_digit (str.byte_at s (cast wrap u64 i)))))
+        (do (return (call err_at i))) (do))
+      (while (and (lt i n) (call is_digit (str.byte_at s (cast wrap u64 i)))) (do
+        (set i (add i (const i64 1))))))
+      (do))
+    (if (and (lt i n) (or (eq (str.byte_at s (cast wrap u64 i)) (const u8 101))
+                          (eq (str.byte_at s (cast wrap u64 i)) (const u8 69)))) (do
+      (set i (add i (const i64 1)))
+      (if (and (lt i n) (or (eq (str.byte_at s (cast wrap u64 i)) (const u8 43))
+                            (eq (str.byte_at s (cast wrap u64 i)) (const u8 45))))
+        (do (set i (add i (const i64 1)))) (do))
+      (if (or (ge i n) (not (call is_digit (str.byte_at s (cast wrap u64 i)))))
+        (do (return (call err_at i))) (do))
+      (while (and (lt i n) (call is_digit (str.byte_at s (cast wrap u64 i)))) (do
+        (set i (add i (const i64 1))))))
+      (do))
+    (return i))
+
+  (fn parse_value
+    (doc "recursive-descent JSON value parser")
+    (params (s string) (pos i64) (depth u64)) (ret i64) (effects alloc)
+    (if (gt depth (const u64 128)) (do (return (call err_at pos))) (do))
+    (let p (call skip_ws s pos))
+    (let n (cast wrap i64 (str.len s)))
+    (if (ge p n) (do (return (call err_at p))) (do))
+    (let c (str.byte_at s (cast wrap u64 p)))
+    (if (eq c (const u8 34)) (do (return (call parse_string s p))) (do))
+    (if (eq c (const u8 45)) (do (return (call parse_number s p))) (do))
+    (if (and (ge c (const u8 48)) (le c (const u8 57))) (do (return (call parse_number s p))) (do))
+    (if (eq c (const u8 91)) (do (return (call parse_array s p depth))) (do))
+    (if (eq c (const u8 123)) (do (return (call parse_object s p depth))) (do))
+    (if (call starts_at s p "true") (do (return (add p (const i64 4)))) (do))
+    (if (call starts_at s p "false") (do (return (add p (const i64 5)))) (do))
+    (if (call starts_at s p "null") (do (return (add p (const i64 4)))) (do))
+    (return (call err_at p)))
+
+  (fn parse_array
+    (params (s string) (pos i64) (depth u64)) (ret i64) (effects alloc)
+    (let n (cast wrap i64 (str.len s)))
+    (let p (call skip_ws s (add pos (const i64 1))))
+    (let c (const u8 0))
+    (if (lt p n) (do
+      (if (eq (str.byte_at s (cast wrap u64 p)) (const u8 93))
+        (do (return (add p (const i64 1))))
+        (do)))
+      (do))
+    (while (const bool true) (do
+      (set p (call parse_value s p (add depth (const u64 1))))
+      (if (lt p (const i64 0)) (do (return p)) (do))
+      (set p (call skip_ws s p))
+      (if (ge p n) (do (return (call err_at p))) (do))
+      (set c (str.byte_at s (cast wrap u64 p)))
+      (if (eq c (const u8 125)) (do (return (call err_at p))) (do))
+      (if (eq c (const u8 93)) (do (return (add p (const i64 1)))) (do))
+      (if (ne c (const u8 44)) (do (return (call err_at p))) (do))
+      (set p (call skip_ws s (add p (const i64 1))))))
+    (return (call err_at p)))
+
+  (fn parse_object
+    (params (s string) (pos i64) (depth u64)) (ret i64) (effects alloc)
+    (let n (cast wrap i64 (str.len s)))
+    (let p (call skip_ws s (add pos (const i64 1))))
+    (let c (const u8 0))
+    (if (lt p n) (do
+      (if (eq (str.byte_at s (cast wrap u64 p)) (const u8 125))
+        (do (return (add p (const i64 1))))
+        (do)))
+      (do))
+    (while (const bool true) (do
+      (if (or (ge p n) (ne (str.byte_at s (cast wrap u64 p)) (const u8 34)))
+        (do (return (call err_at p)))
+        (do))
+      (set p (call parse_string s p))
+      (if (lt p (const i64 0)) (do (return p)) (do))
+      (set p (call skip_ws s p))
+      (if (or (ge p n) (ne (str.byte_at s (cast wrap u64 p)) (const u8 58)))
+        (do (return (call err_at p)))
+        (do))
+      (set p (call skip_ws s (add p (const i64 1))))
+      (set p (call parse_value s p (add depth (const u64 1))))
+      (if (lt p (const i64 0)) (do (return p)) (do))
+      (set p (call skip_ws s p))
+      (if (ge p n) (do (return (call err_at p))) (do))
+      (set c (str.byte_at s (cast wrap u64 p)))
+      (if (eq c (const u8 125)) (do (return (add p (const i64 1)))) (do))
+      (if (ne c (const u8 44)) (do (return (call err_at p))) (do))
+      (set p (call skip_ws s (add p (const i64 1))))))
+    (return (call err_at p)))
+
+  (fn validate
+    (doc "validate JSON text; returns 0 if valid, else 1-based error byte offset")
+    (params (s string)) (ret i64) (effects alloc)
+    (let n (cast wrap i64 (str.len s)))
+    (let p (call skip_ws s (const i64 0)))
+    (let r (call parse_value s p (const u64 0)))
+    (if (lt r (const i64 0)) (do (return (sub (const i64 0) r))) (do))
+    (let e (call skip_ws s r))
+    (if (ne e n) (do (return (add e (const i64 1)))) (do))
+    (return (const i64 0)))
+
+  (fn valid
+    (doc "strict validate; backend selectable via ANLANG_JSON_BACKEND/.anlode/backends.conf (native|yyjson)")
+    (params (s string)) (ret bool) (effects alloc)
+    (if (call backend_is "json" "native")
+      (do (return (eq (call validate s) (const i64 0))))
+      (do (return (json.is_valid s)))))
+
+  (fn parse_result
+    (doc "parse JSON with yyjson; ok carries opaque handle, err carries 1-based offset")
+    (params (s string)) (ret doc_result) (effects alloc)
+    (let h (json.parse s))
+    (if (eq h (const i64 0))
+      (do (return (make doc_result err (field offset (call validate s)))))
+      (do (return (make doc_result ok (field handle h))))))
+
+  (fn free_handle
+    (params (h i64)) (ret unit) (effects alloc)
+    (json.free h)
+    (return (const unit)))
+
+  (fn value_type
+    (params (h i64)) (ret u32) (effects alloc)
+    (return (json.type h)))
+
+  (fn path_type
+    (params (h i64) (path string)) (ret u32) (effects alloc)
+    (return (json.path_type h path)))
+
+  (fn path_len
+    (params (h i64) (path string)) (ret i64) (effects alloc)
+    (return (json.path_len h path)))
+
+  (fn path_u64
+    (params (h i64) (path string) (fallback u64)) (ret u64) (effects alloc)
+    (return (json.path_u64 h path fallback)))
+
+  (fn path_i64
+    (params (h i64) (path string) (fallback i64)) (ret i64) (effects alloc)
+    (return (json.path_i64 h path fallback)))
+
+  (fn path_f64
+    (params (h i64) (path string) (fallback f64)) (ret f64) (effects alloc)
+    (return (json.path_f64 h path fallback)))
+
+  (fn path_bool
+    (params (h i64) (path string) (fallback bool)) (ret bool) (effects alloc)
+    (return (json.path_bool h path fallback)))
+
+  (fn path_string
+    (params (h i64) (path string) (fallback string)) (ret string) (effects alloc)
+    (return (json.path_string h path fallback)))
+)

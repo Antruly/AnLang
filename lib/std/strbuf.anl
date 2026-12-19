@@ -1,0 +1,62 @@
+(anl 1
+  (module std.strbuf)
+
+  (fn new
+    (doc "create a dynamic byte/string builder")
+    (params (cap u64)) (ret i64) (effects alloc)
+    (return (vec.new_u32 cap)))
+
+  (fn append_byte
+    (params (h i64) (b u32)) (ret bool) (effects alloc)
+    (return (vec.push_u32 h b)))
+
+  (fn append
+    (doc "append string bytes to builder")
+    (params (h i64) (s string)) (ret bool) (effects alloc)
+    (let n (str.len s))
+    (let i (const u64 0))
+    (let b (const u32 0))
+    (let ok (const bool true))
+    (while (and ok (lt i n)) (do
+      (set b (cast wrap u32 (str.byte_at s i)))
+      (set ok (vec.push_u32 h b))
+      (set i (add i (const u64 1)))))
+    (return ok))
+
+  (fn len
+    (params (h i64)) (ret u64) (effects alloc)
+    (return (vec.len_u32 h)))
+
+  (fn finish
+    (params (h i64)) (ret string) (effects alloc)
+    (return (vec.to_string_u32 h)))
+
+  (fn clear
+    (params (h i64)) (ret unit) (effects alloc)
+    (vec.clear_u32 h)
+    (return (const unit)))
+
+  (fn free
+    (params (h i64)) (ret unit) (effects alloc)
+    (vec.free_u32 h)
+    (return (const unit)))
+
+  (fn append_u64
+    (doc "append decimal u64 to builder")
+    (params (h i64) (x u64)) (ret bool) (effects alloc)
+    (let s (str.from_u64 x))
+    (return (call append h s)))
+
+  (fn append_i64
+    (doc "append signed decimal i64 to builder")
+    (params (h i64) (x i64)) (ret bool) (effects alloc)
+    (let s (str.from_i64 x))
+    (return (call append h s)))
+
+  (fn append_line
+    (doc "append string followed by newline")
+    (params (h i64) (s string)) (ret bool) (effects alloc)
+    (let ok (call append h s))
+    (if (not ok) (do (return (const bool false))) (do))
+    (return (call append_byte h (const u32 10))))
+)

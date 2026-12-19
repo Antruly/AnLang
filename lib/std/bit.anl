@@ -1,0 +1,137 @@
+(anl 1
+  (module std.bit)
+
+  (fn mask
+    (params (idx u32)) (ret u32) (effects)
+    (return (shl (const u32 1) idx)))
+
+  (fn test_bit
+    (params (x u32) (idx u32)) (ret bool) (effects)
+    (return (ne (band x (shl (const u32 1) idx)) (const u32 0))))
+
+  (fn set_bit
+    (params (x u32) (idx u32)) (ret u32) (effects)
+    (return (bor x (shl (const u32 1) idx))))
+
+  (fn clear_bit
+    (params (x u32) (idx u32)) (ret u32) (effects)
+    (return (band x (bitnot (shl (const u32 1) idx)))))
+
+  (fn toggle_bit
+    (params (x u32) (idx u32)) (ret u32) (effects)
+    (return (bxor x (shl (const u32 1) idx))))
+
+  (fn is_power_of_two
+    (params (x u32)) (ret bool) (effects)
+    (let nz (ne x (const u32 0)))
+    (let z (eq (band x (sub x (const u32 1))) (const u32 0)))
+    (return (and nz z)))
+
+  (fn popcount_u32
+    (doc "number of set bits in x (native ctpop intrinsic)")
+    (params (x u32)) (ret u32) (effects)
+    (return (bit.popcount_u32 x)))
+
+  (fn clz_u32
+    (doc "count leading zero bits in x (native ctlz intrinsic)")
+    (params (x u32)) (ret u32) (effects)
+    (return (bit.clz_u32 x)))
+
+  (fn ctz_u32
+    (doc "count trailing zero bits in x (native cttz intrinsic)")
+    (params (x u32)) (ret u32) (effects)
+    (return (bit.ctz_u32 x)))
+
+  (fn rotl_u32
+    (doc "rotate u32 left by n bits")
+    (params (x u32) (n u32)) (ret u32) (effects)
+    (let r (band n (const u32 31)))
+    (return (if (eq r (const u32 0)) x
+      (bor (shl x r) (shr x (sub (const u32 32) r))))))
+
+  (fn rotr_u32
+    (doc "rotate u32 right by n bits")
+    (params (x u32) (n u32)) (ret u32) (effects)
+    (let r (band n (const u32 31)))
+    (return (if (eq r (const u32 0)) x
+      (bor (shr x r) (shl x (sub (const u32 32) r))))))
+
+  (fn popcount_u64
+    (params (x u64)) (ret u64) (effects)
+    (return (bit.popcount_u64 x)))
+
+  (fn clz_u64
+    (params (x u64)) (ret u64) (effects)
+    (return (bit.clz_u64 x)))
+
+  (fn ctz_u64
+    (params (x u64)) (ret u64) (effects)
+    (return (bit.ctz_u64 x)))
+
+  (fn rotl_u64
+    (params (x u64) (n u64)) (ret u64) (effects)
+    (let r (band n (const u64 63)))
+    (return (if (eq r (const u64 0)) x
+      (bor (shl x r) (shr x (sub (const u64 64) r))))))
+
+  (fn rotr_u64
+    (params (x u64) (n u64)) (ret u64) (effects)
+    (let r (band n (const u64 63)))
+    (return (if (eq r (const u64 0)) x
+      (bor (shr x r) (shl x (sub (const u64 64) r))))))
+
+  (fn bswap_u32
+    (params (x u32)) (ret u32) (effects)
+    (let a (bor (shl (band x (const u32 255)) (const u32 24))
+                (shl (band x (const u32 65280)) (const u32 8))))
+    (let b (bor (shr (band x (const u32 16711680)) (const u32 8))
+                (shr (band x (const u32 4278190080)) (const u32 24))))
+    (return (bor a b)))
+
+  (fn next_power_of_two_u32
+    (params (x u32)) (ret u32) (effects)
+    (if (eq x (const u32 0)) (do (return (const u32 1))) (do))
+    (let v (sub x (const u32 1)))
+    (set v (bor v (shr v (const u32 1))))
+    (set v (bor v (shr v (const u32 2))))
+    (set v (bor v (shr v (const u32 4))))
+    (set v (bor v (shr v (const u32 8))))
+    (set v (bor v (shr v (const u32 16))))
+    (return (add v (const u32 1))))
+
+  (fn is_power_of_two_u64
+    (params (x u64)) (ret bool) (effects)
+    (if (eq x (const u64 0)) (do (return (const bool false))) (do))
+    (return (eq (band x (sub x (const u64 1))) (const u64 0))))
+
+  (fn next_power_of_two_u64
+    (params (x u64)) (ret u64) (effects)
+    (if (eq x (const u64 0)) (do (return (const u64 1))) (do))
+    (if (gt x (const u64 9223372036854775808)) (do (return (const u64 0))) (do))
+    (let v (sub x (const u64 1)))
+    (set v (bor v (shr v (const u64 1))))
+    (set v (bor v (shr v (const u64 2))))
+    (set v (bor v (shr v (const u64 4))))
+    (set v (bor v (shr v (const u64 8))))
+    (set v (bor v (shr v (const u64 16))))
+    (set v (bor v (shr v (const u64 32))))
+    (return (add v (const u64 1))))
+
+  (fn bswap_u64
+    (params (x u64)) (ret u64) (effects)
+    (let hi (cast wrap u32 (shr x (const u64 32))))
+    (let lo (cast wrap u32 x))
+    (let rhi (cast wrap u64 (call bswap_u32 lo)))
+    (let rlo (cast wrap u64 (call bswap_u32 hi)))
+    (return (bor (shl rhi (const u64 32)) rlo)))
+
+  (fn bit_reverse_u32
+    (params (x u32)) (ret u32) (effects)
+    (let r (const u32 0))
+    (let v x)
+    (for i (const u32 0) (const u32 32) (do
+      (set r (shl r (const u32 1)))
+      (set r (bor r (band v (const u32 1))))
+      (set v (shr v (const u32 1)))))
+    (return r))
+)

@@ -1,0 +1,79 @@
+(anl 1
+  (module std.testing)
+
+  (fn assert
+    (doc "abort when cond is false")
+    (params (cond bool)) (ret unit) (effects abort)
+    (if (not cond) (do (abort)) (do))
+    (return (const unit)))
+
+  (fn assert_eq_u32
+    (params (actual u32) (expected u32)) (ret unit) (effects abort)
+    (if (ne actual expected) (do (abort)) (do))
+    (return (const unit)))
+
+  (fn assert_ne_u32
+    (params (actual u32) (unexpected u32)) (ret unit) (effects abort)
+    (if (eq actual unexpected) (do (abort)) (do))
+    (return (const unit)))
+
+  (fn assert_eq_u64
+    (params (actual u64) (expected u64)) (ret unit) (effects abort)
+    (if (ne actual expected) (do (abort)) (do))
+    (return (const unit)))
+
+  (fn assert_eq_bool
+    (params (actual bool) (expected bool)) (ret unit) (effects abort)
+    (if (ne actual expected) (do (abort)) (do))
+    (return (const unit)))
+
+  (fn assert_eq_string
+    (params (actual string) (expected string)) (ret unit) (effects abort)
+    (if (not (str.eq actual expected)) (do (abort)) (do))
+    (return (const unit)))
+
+  (fn assert_true
+    (params (cond bool)) (ret unit) (effects abort)
+    (if (not cond) (do (abort)) (do))
+    (return (const unit)))
+
+  (fn assert_false
+    (params (cond bool)) (ret unit) (effects abort)
+    (if cond (do (abort)) (do))
+    (return (const unit)))
+
+  (fn assert_eq_i32
+    (params (actual i32) (expected i32)) (ret unit) (effects abort)
+    (if (ne actual expected) (do (abort)) (do))
+    (return (const unit)))
+
+  (fn assert_eq_i64
+    (params (actual i64) (expected i64)) (ret unit) (effects abort)
+    (if (ne actual expected) (do (abort)) (do))
+    (return (const unit)))
+
+  (fn assert_ne_u64
+    (params (actual u64) (unexpected u64)) (ret unit) (effects abort)
+    (if (eq actual unexpected) (do (abort)) (do))
+    (return (const unit)))
+
+  (fn assert_lt_u32
+    (params (a u32) (b u32)) (ret unit) (effects abort)
+    (if (not (lt a b)) (do (abort)) (do))
+    (return (const unit)))
+
+  (fn assert_le_u32
+    (params (a u32) (b u32)) (ret unit) (effects abort)
+    (if (not (le a b)) (do (abort)) (do))
+    (return (const unit)))
+
+  (fn assert_gt_u32
+    (params (a u32) (b u32)) (ret unit) (effects abort)
+    (if (not (gt a b)) (do (abort)) (do))
+    (return (const unit)))
+
+  (fn assert_ge_u32
+    (params (a u32) (b u32)) (ret unit) (effects abort)
+    (if (not (ge a b)) (do (abort)) (do))
+    (return (const unit)))
+)

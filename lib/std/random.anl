@@ -1,0 +1,40 @@
+(anl 1
+  (module std.random)
+
+  (fn mix64
+    (doc "SplitMix64 mixing function")
+    (params (x u64)) (ret u64) (effects)
+    (let z (add x (const u64 11400714819323198485)))
+    (set z (mul (bxor z (shr z (const u64 30))) (const u64 13787848793156543929)))
+    (set z (mul (bxor z (shr z (const u64 27))) (const u64 10723151780598845931)))
+    (return (bxor z (shr z (const u64 31)))))
+
+  (fn next_u64
+    (params (state u64)) (ret u64) (effects)
+    (return (call mix64 state)))
+
+  (fn next_u32
+    (params (state u64)) (ret u32) (effects)
+    (let m (call mix64 state))
+    (return (cast wrap u32 m)))
+
+  (fn range_u64
+    (doc "deterministic value in [0, bound) from seed; bound 0 returns 0")
+    (params (state u64) (bound u64)) (ret u64) (effects)
+    (let m (call mix64 state))
+    (return (match (rem m bound) (ok v) v (err) (const u64 0))))
+
+  (fn range_u32
+    (params (state u64) (bound u32)) (ret u32) (effects)
+    (let b (cast wrap u64 bound))
+    (let m (call mix64 state))
+    (let r (match (rem m b) (ok v) v (err) (const u64 0)))
+    (return (cast wrap u32 r)))
+
+  (fn unit_f64
+    (doc "deterministic value in [0, 1) from seed")
+    (params (state u64)) (ret f64) (effects)
+    (let m (call mix64 state))
+    (let top (shr m (const u64 11)))
+    (let f (match (cast checked f64 top) (ok v) v (err) (const f64 0.0)))
+    (return (fdiv f (const f64 9007199254740992.0)))))

@@ -1,0 +1,26 @@
+(anl 1
+  (module std.hash)
+
+  (fn fnv1a_u32
+    (doc "FNV-1a 32-bit hash of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (let h (const u32 2166136261))
+    (let n (str.len s))
+    (let c (const u8 0))
+    (for i (const u64 0) n (do
+      (set c (str.byte_at s i))
+      (set h (bxor h (cast wrap u32 c)))
+      (set h (mul h (const u32 16777619)))))
+    (return h))
+
+  (fn fnv1a_u64
+    (doc "FNV-1a 64-bit hash of string bytes")
+    (params (s string)) (ret u64) (effects)
+    (let h (const u64 14695981039346656037))
+    (let n (str.len s))
+    (let c (const u8 0))
+    (for i (const u64 0) n (do
+      (set c (str.byte_at s i))
+      (set h (bxor h (cast wrap u64 c)))
+      (set h (mul h (const u64 1099511628211)))))
+    (return h)))

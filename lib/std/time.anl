@@ -1,0 +1,35 @@
+(anl 1
+  (module std.time)
+
+  (fn unix_seconds
+    (doc "current Unix time in seconds")
+    (params) (ret i64) (effects io)
+    (return (time.unix_s)))
+
+  (fn monotonic_ns
+    (doc "monotonic clock in nanoseconds")
+    (params) (ret u64) (effects io)
+    (return (time.monotonic_ns)))
+
+  (fn monotonic_ms
+    (doc "monotonic clock in milliseconds")
+    (params) (ret u64) (effects io)
+    (let ns (time.monotonic_ns))
+    (return (match (div ns (const u64 1000000)) (ok v) v (err) (const u64 0))))
+
+  (fn sleep_ms
+    (doc "sleep for at least ms milliseconds")
+    (params (ms u64)) (ret unit) (effects io)
+    (time.sleep_ms ms)
+    (return (const unit)))
+
+  (fn iso8601_utc_or
+    (doc "format unix seconds as UTC ISO-8601 (YYYY-MM-DDTHH:MM:SSZ); fallback on error")
+    (params (unix_s i64) (fallback string)) (ret string) (effects io alloc)
+    (return (time.iso8601_utc_or unix_s fallback)))
+
+  (fn iso8601_utc
+    (params (unix_s i64)) (ret string) (effects io alloc)
+    (return (time.iso8601_utc_or unix_s "")))
+
+)

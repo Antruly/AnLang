@@ -1,0 +1,51 @@
+(anl 1
+  (module std.path)
+
+  (fn basename
+    (doc "return the final path component")
+    (params (path string)) (ret string) (effects)
+    (let n (str.len path))
+    (if (eq n (const u64 0)) (do (return path)) (do))
+    (let i (str.rfind path "/" n))
+    (if (eq i (const u64 18446744073709551615)) (do (return path)) (do))
+    (if (eq i (sub n (const u64 1))) (do (return "")) (do))
+    (let start (add i (const u64 1)))
+    (return (str.slice path start (sub n start))))
+
+  (fn dirname
+    (doc "return the directory portion of a path")
+    (params (path string)) (ret string) (effects)
+    (let n (str.len path))
+    (if (eq n (const u64 0)) (do (return ".")) (do))
+    (let i (str.rfind path "/" n))
+    (if (eq i (const u64 18446744073709551615)) (do (return ".")) (do))
+    (if (eq i (const u64 0)) (do (return "/")) (do))
+    (return (str.slice path (const u64 0) i)))
+
+  (fn extension
+    (doc "return extension without dot, or empty string")
+    (params (path string)) (ret string) (effects)
+    (let n (str.len path))
+    (if (eq n (const u64 0)) (do (return "")) (do))
+    (let dot (str.rfind path "." n))
+    (if (eq dot (const u64 18446744073709551615)) (do (return "")) (do))
+    (let slash (str.rfind path "/" n))
+    (if (and (ne slash (const u64 18446744073709551615)) (lt dot slash))
+      (do (return "")) (do))
+    (let start (add dot (const u64 1)))
+    (return (str.slice path start (sub n start))))
+
+  (fn join
+    (doc "join two path components")
+    (params (a string) (b string)) (ret string) (effects)
+    (let an (str.len a))
+    (if (eq an (const u64 0)) (do (return b)) (do))
+    (let last (str.byte_at a (sub an (const u64 1))))
+    (if (eq last (const u8 47)) (do (return (str.concat a b))) (do))
+    (let sep (str.concat a "/"))
+    (return (str.concat sep b)))
+
+  (fn is_absolute
+    (params (path string)) (ret bool) (effects)
+    (if (eq (str.len path) (const u64 0)) (do (return (const bool false))) (do))
+    (return (eq (str.byte_at path (const u64 0)) (const u8 47)))))

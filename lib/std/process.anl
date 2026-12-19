@@ -1,0 +1,22 @@
+(anl 1
+  (module std.process)
+
+  (fn run_command
+    (doc "run a shell command and return its exit code, or -1 on failure")
+    (params (cmd string)) (ret i64) (effects io)
+    (return (process.run cmd)))
+
+  (fn run_ok
+    (params (cmd string)) (ret bool) (effects io)
+    (let code (process.run cmd))
+    (return (eq code (const i64 0))))
+
+  (fn pid
+    (doc "current process id")
+    (params) (ret u64) (effects io)
+    (return (process.pid)))
+
+  (fn cwd
+    (doc "current working directory")
+    (params) (ret string) (effects io)
+    (return (process.cwd))))

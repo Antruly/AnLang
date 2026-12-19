@@ -1,0 +1,22 @@
+(anl 1
+  (module std.zlib)
+
+  (fn compress_or
+    (doc "zlib-compress bytes; fallback returned on runtime error")
+    (params (data string) (level i64) (fallback string)) (ret string) (effects alloc)
+    (return (zlib.compress_or data level fallback)))
+
+  (fn compress
+    (doc "zlib-compress bytes (default level -1; empty string on failure)")
+    (params (data string) (level i64)) (ret string) (effects alloc)
+    (return (zlib.compress_or data level "")))
+
+  (fn decompress_or
+    (doc "zlib-decompress bytes with max output bound; fallback on error/overflow")
+    (params (data string) (max_out u64) (fallback string)) (ret string) (effects alloc)
+    (return (zlib.decompress_or data max_out fallback)))
+
+  (fn decompress
+    (doc "zlib-decompress bytes with max output bound (empty string on failure)")
+    (params (data string) (max_out u64)) (ret string) (effects alloc)
+    (return (zlib.decompress_or data max_out ""))))

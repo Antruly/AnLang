@@ -1,0 +1,274 @@
+(anl 1
+  (module std.map)
+
+  (import "vec.anl"
+    (only (new vnew) (len vlen) (get_or vget) (set vset) (push vpush)
+          (clear vclear) (free vfree)))
+
+  (fn max_cap
+    (params) (ret u64) (effects)
+    (return (const u64 1048576)))
+
+  (fn make_table
+    (params (cap u64)) (ret i64) (effects alloc)
+    (let c (const u64 4))
+    (while (lt c cap) (do (set c (mul c (const u64 2)))))
+    (let total (add (const u64 3) (mul c (const u64 3))))
+    (let h (call vnew total))
+    (let i (const u64 0))
+    (let ok (const bool true))
+    (while (and ok (lt i total)) (do
+      (set ok (call vpush h (const u32 0)))
+      (set i (add i (const u64 1)))))
+    (if (not ok) (do (call vfree h) (return (const i64 0))) (do))
+    (let sc (call vset h (const u64 1) (cast wrap u32 c)))
+    (if (not sc) (do (call vfree h) (return (const i64 0))) (do))
+    (return h))
+
+  (fn count_of
+    (params (h i64)) (ret u64) (effects alloc)
+    (return (cast wrap u64 (call vget h (const u64 0) (const u32 0)))))
+
+  (fn cap_of
+    (params (h i64)) (ret u64) (effects alloc)
+    (return (cast wrap u64 (call vget h (const u64 1) (const u32 4)))))
+
+  (fn tomb_of
+    (params (h i64)) (ret u64) (effects alloc)
+    (return (cast wrap u64 (call vget h (const u64 2) (const u32 0)))))
+
+  (fn bucket_at
+    (params (slot u64)) (ret u64) (effects alloc)
+    (return (add (const u64 3) (mul slot (const u64 3)))))
+
+  (fn find_bucket
+    (params (h i64) (key u32) (cap u64)) (ret u64) (effects alloc)
+    (let mask (sub cap (const u64 1)))
+    (let slot (band (cast wrap u64 (mul key (const u32 2654435761))) mask))
+    (let i (const u64 0))
+    (let base (const u64 0))
+    (let st (const u32 0))
+    (let found (const u64 0))
+    (while (and (eq found (const u64 0)) (lt i cap)) (do
+      (set base (call bucket_at slot))
+      (set st (call vget h base (const u32 0)))
+      (if (eq st (const u32 0))
+        (do (set i cap))
+        (do
+          (if (and (eq st (const u32 1)) (eq (call vget h (add base (const u64 1)) (const u32 0)) key))
+            (do (set found base))
+            (do))
+          (set slot (band (add slot (const u64 1)) mask))
+          (set i (add i (const u64 1)))))))
+    (return found))
+
+  (fn find_insert
+    (params (h i64) (key u32) (cap u64)) (ret u64) (effects alloc)
+    (let mask (sub cap (const u64 1)))
+    (let slot (band (cast wrap u64 (mul key (const u32 2654435761))) mask))
+    (let i (const u64 0))
+    (let base (const u64 0))
+    (let st (const u32 0))
+    (let first_tomb (const u64 0))
+    (let found (const u64 0))
+    (while (and (eq found (const u64 0)) (lt i cap)) (do
+      (set base (call bucket_at slot))
+      (set st (call vget h base (const u32 0)))
+      (if (eq st (const u32 0))
+        (do
+          (if (eq first_tomb (const u64 0))
+            (do (set found base))
+            (do (set found first_tomb)))
+          (set i cap))
+        (do
+          (if (and (eq st (const u32 1)) (eq (call vget h (add base (const u64 1)) (const u32 0)) key))
+            (do (set found base) (set i cap))
+            (do
+              (if (and (eq st (const u32 2)) (eq first_tomb (const u64 0)))
+                (do (set first_tomb base))
+                (do))
+              (set slot (band (add slot (const u64 1)) mask))
+              (set i (add i (const u64 1)))))))))
+    (if (eq found (const u64 0)) (do (return first_tomb)) (do))
+    (return found))
+
+  (fn put_raw
+    (params (h i64) (key u32) (val u32) (cap u64)) (ret bool) (effects alloc)
+    (let base (call find_insert h key cap))
+    (if (eq base (const u64 0)) (do (return (const bool false))) (do))
+    (let st (call vget h base (const u32 0)))
+    (let ok1 (call vset h base (const u32 1)))
+    (let ok2 (call vset h (add base (const u64 1)) key))
+    (let ok3 (call vset h (add base (const u64 2)) val))
+    (if (and ok1 (and ok2 ok3)) (do
+      (if (or (eq st (const u32 0)) (eq st (const u32 2))) (do
+        (let c (add (call count_of h) (const u64 1)))
+        (let oc (call vset h (const u64 0) (cast wrap u32 c)))
+        (drop oc)
+        (if (eq st (const u32 2)) (do
+          (let t (call tomb_of h))
+          (let nt (if (gt t (const u64 0)) (sub t (const u64 1)) (const u64 0)))
+          (let ot (call vset h (const u64 2) (cast wrap u32 nt)))
+          (drop ot))
+          (do)))
+        (do))
+      (return (const bool true)))
+      (do (return (const bool false)))))
+
+  (fn rehash
+    (params (h i64) (newcap u64)) (ret bool) (effects alloc)
+    (if (gt newcap (call max_cap)) (do (return (const bool false))) (do))
+    (let nv (call make_table newcap))
+    (if (eq nv (const i64 0)) (do (return (const bool false))) (do))
+    (let cap (call cap_of h))
+    (let slot (const u64 0))
+    (let base (const u64 0))
+    (let ok (const bool true))
+    (let k (const u32 0))
+    (let v (const u32 0))
+    (let ncap (call cap_of nv))
+    (while (and ok (lt slot cap)) (do
+      (set base (call bucket_at slot))
+      (if (eq (call vget h base (const u32 0)) (const u32 1)) (do
+        (set k (call vget h (add base (const u64 1)) (const u32 0)))
+        (set v (call vget h (add base (const u64 2)) (const u32 0)))
+        (set ok (call put_raw nv k v ncap)))
+        (do))
+      (set slot (add slot (const u64 1)))))
+    (if ok (do
+      (let sw (vec.swap_u32 h nv))
+      (if (not sw) (do (set ok (const bool false))) (do)))
+      (do))
+    (call vfree nv)
+    (return ok))
+
+  (fn new
+    (doc "create a dynamic u32 -> u32 hash map")
+    (params (cap u64)) (ret i64) (effects alloc)
+    (if (gt cap (call max_cap)) (do (return (const i64 0))) (do))
+    (return (call make_table cap)))
+
+  (fn len
+    (params (h i64)) (ret u64) (effects alloc)
+    (return (call count_of h)))
+
+  (fn get_or
+    (params (h i64) (key u32) (fallback u32)) (ret u32) (effects alloc)
+    (let cap (call cap_of h))
+    (let base (call find_bucket h key cap))
+    (if (eq base (const u64 0)) (do (return fallback)) (do))
+    (return (call vget h (add base (const u64 2)) fallback)))
+
+  (fn contains
+    (params (h i64) (key u32)) (ret bool) (effects alloc)
+    (let cap (call cap_of h))
+    (return (ne (call find_bucket h key cap) (const u64 0))))
+
+  (fn set
+    (doc "insert or update key; returns true on success")
+    (params (h i64) (key u32) (val u32)) (ret bool) (effects alloc)
+    (let cap (call cap_of h))
+    (let cnt (call count_of h))
+    (let tomb (call tomb_of h))
+    (let used (add cnt tomb))
+    (if (ge (mul used (const u64 10)) (mul cap (const u64 7))) (do
+      (if (ge (mul cnt (const u64 10)) (mul cap (const u64 7))) (do
+        (if (ge cap (call max_cap)) (do (return (const bool false))) (do))
+        (let okg (call rehash h (mul cap (const u64 2))))
+        (if (not okg) (do (return (const bool false))) (do)))
+        (do
+          (let okr (call rehash h cap))
+          (if (not okr) (do (return (const bool false))) (do)))))
+      (do))
+    (set cap (call cap_of h))
+    (return (call put_raw h key val cap)))
+
+  (fn remove
+    (doc "remove key; returns true if present")
+    (params (h i64) (key u32)) (ret bool) (effects alloc)
+    (let cap (call cap_of h))
+    (let base (call find_bucket h key cap))
+    (if (eq base (const u64 0)) (do (return (const bool false))) (do))
+    (let o1 (call vset h base (const u32 2)))
+    (let cnt (call count_of h))
+    (let nc (if (gt cnt (const u64 0)) (sub cnt (const u64 1)) (const u64 0)))
+    (let o2 (call vset h (const u64 0) (cast wrap u32 nc)))
+    (let tb (call tomb_of h))
+    (let o3 (call vset h (const u64 2) (cast wrap u32 (add tb (const u64 1)))))
+    (drop o1) (drop o2) (drop o3)
+    (return (const bool true)))
+
+  (fn clear
+    (params (h i64)) (ret unit) (effects alloc)
+    (let cap (call cap_of h))
+    (let slot (const u64 0))
+    (let base (const u64 0))
+    (let ok (const bool true))
+    (while (lt slot cap) (do
+      (set base (call bucket_at slot))
+      (set ok (call vset h base (const u32 0)))
+      (set ok (call vset h (add base (const u64 1)) (const u32 0)))
+      (set ok (call vset h (add base (const u64 2)) (const u32 0)))
+      (set slot (add slot (const u64 1)))))
+    (let o1 (call vset h (const u64 0) (const u32 0)))
+    (let o2 (call vset h (const u64 2) (const u32 0)))
+    (drop o1) (drop o2)
+    (return (const unit)))
+
+  (fn free
+    (params (h i64)) (ret unit) (effects alloc)
+    (call vfree h)
+    (return (const unit)))
+
+  (fn keys
+    (doc "return a new vector of keys")
+    (params (h i64)) (ret i64) (effects alloc)
+    (let cap (call cap_of h))
+    (let out (call vnew cap))
+    (let slot (const u64 0))
+    (let base (const u64 0))
+    (let ok (const bool true))
+    (while (lt slot cap) (do
+      (set base (call bucket_at slot))
+      (if (eq (call vget h base (const u32 0)) (const u32 1)) (do
+        (set ok (call vpush out (call vget h (add base (const u64 1)) (const u32 0)))))
+        (do))
+      (set slot (add slot (const u64 1)))))
+    (return out))
+
+  (fn values
+    (doc "return a new vector of values")
+    (params (h i64)) (ret i64) (effects alloc)
+    (let cap (call cap_of h))
+    (let out (call vnew cap))
+    (let slot (const u64 0))
+    (let base (const u64 0))
+    (let ok (const bool true))
+    (while (lt slot cap) (do
+      (set base (call bucket_at slot))
+      (if (eq (call vget h base (const u32 0)) (const u32 1)) (do
+        (set ok (call vpush out (call vget h (add base (const u64 2)) (const u32 0)))))
+        (do))
+      (set slot (add slot (const u64 1)))))
+    (return out))
+
+  (fn merge_into
+    (doc "copy all key/value pairs from src into dst")
+    (params (dst i64) (src i64)) (ret bool) (effects alloc)
+    (let cap (call cap_of src))
+    (let slot (const u64 0))
+    (let base (const u64 0))
+    (let k (const u32 0))
+    (let v (const u32 0))
+    (let ok (const bool true))
+    (let res (const bool true))
+    (while (lt slot cap) (do
+      (set base (call bucket_at slot))
+      (if (eq (call vget src base (const u32 0)) (const u32 1)) (do
+        (set k (call vget src (add base (const u64 1)) (const u32 0)))
+        (set v (call vget src (add base (const u64 2)) (const u32 0)))
+        (set ok (call set dst k v))
+        (if (not ok) (do (set res (const bool false))) (do)))
+        (do))
+      (set slot (add slot (const u64 1)))))
+    (return res)))

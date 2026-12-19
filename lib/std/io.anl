@@ -1,0 +1,210 @@
+(anl 1
+  (module std.io)
+
+  (fn newline
+    (params) (ret unit) (effects io)
+    (println "")
+    (return (const unit)))
+
+  (fn print_u32
+    (params (x u32)) (ret unit) (effects io)
+    (print x)
+    (return (const unit)))
+
+  (fn println_u32
+    (params (x u32)) (ret unit) (effects io)
+    (println x)
+    (return (const unit)))
+
+  (fn print_i32
+    (params (x i32)) (ret unit) (effects io)
+    (print x)
+    (return (const unit)))
+
+  (fn println_i32
+    (params (x i32)) (ret unit) (effects io)
+    (println x)
+    (return (const unit)))
+
+  (fn print_u64
+    (params (x u64)) (ret unit) (effects io)
+    (print x)
+    (return (const unit)))
+
+  (fn println_u64
+    (params (x u64)) (ret unit) (effects io)
+    (println x)
+    (return (const unit)))
+
+  (fn print_i64
+    (params (x i64)) (ret unit) (effects io)
+    (print x)
+    (return (const unit)))
+
+  (fn println_i64
+    (params (x i64)) (ret unit) (effects io)
+    (println x)
+    (return (const unit)))
+
+  (fn print_f32
+    (params (x f32)) (ret unit) (effects io)
+    (print x)
+    (return (const unit)))
+
+  (fn println_f32
+    (params (x f32)) (ret unit) (effects io)
+    (println x)
+    (return (const unit)))
+
+  (fn print_f64
+    (params (x f64)) (ret unit) (effects io)
+    (print x)
+    (return (const unit)))
+
+  (fn println_f64
+    (params (x f64)) (ret unit) (effects io)
+    (println x)
+    (return (const unit)))
+
+  (fn print_bool
+    (params (x bool)) (ret unit) (effects io)
+    (print x)
+    (return (const unit)))
+
+  (fn println_bool
+    (params (x bool)) (ret unit) (effects io)
+    (println x)
+    (return (const unit)))
+
+  (fn eprint_u32
+    (params (x u32)) (ret unit) (effects io)
+    (eprint x)
+    (return (const unit)))
+
+  (fn eprintln_u32
+    (params (x u32)) (ret unit) (effects io)
+    (eprintln x)
+    (return (const unit)))
+
+  (fn eprint_i32
+    (params (x i32)) (ret unit) (effects io)
+    (eprint x)
+    (return (const unit)))
+
+  (fn eprintln_i32
+    (params (x i32)) (ret unit) (effects io)
+    (eprintln x)
+    (return (const unit)))
+
+  (fn eprint_u64
+    (params (x u64)) (ret unit) (effects io)
+    (eprint x)
+    (return (const unit)))
+
+  (fn eprintln_u64
+    (params (x u64)) (ret unit) (effects io)
+    (eprintln x)
+    (return (const unit)))
+
+  (fn eprint_i64
+    (params (x i64)) (ret unit) (effects io)
+    (eprint x)
+    (return (const unit)))
+
+  (fn eprintln_i64
+    (params (x i64)) (ret unit) (effects io)
+    (eprintln x)
+    (return (const unit)))
+
+  (fn eprint_f32
+    (params (x f32)) (ret unit) (effects io)
+    (eprint x)
+    (return (const unit)))
+
+  (fn eprintln_f32
+    (params (x f32)) (ret unit) (effects io)
+    (eprintln x)
+    (return (const unit)))
+
+  (fn eprint_f64
+    (params (x f64)) (ret unit) (effects io)
+    (eprint x)
+    (return (const unit)))
+
+  (fn eprintln_f64
+    (params (x f64)) (ret unit) (effects io)
+    (eprintln x)
+    (return (const unit)))
+
+  (fn eprint_bool
+    (params (x bool)) (ret unit) (effects io)
+    (eprint x)
+    (return (const unit)))
+
+  (fn eprintln_bool
+    (params (x bool)) (ret unit) (effects io)
+    (eprintln x)
+    (return (const unit)))
+
+  (fn eprint_string
+    (params (x string)) (ret unit) (effects io)
+    (eprint x)
+    (return (const unit)))
+
+  (fn eprintln_string
+    (params (x string)) (ret unit) (effects io)
+    (eprintln x)
+    (return (const unit)))
+
+  (fn stdin_read
+    (params (n u64)) (ret string) (effects io)
+    (return (stdin.read n)))
+
+  (fn stdin_read_line
+    (params) (ret string) (effects io)
+    (return (stdin.read_line)))
+
+  (fn stdin_read_all
+    (params) (ret string) (effects io)
+    (return (stdin.read_all)))
+
+  (fn print_u8
+    (params (x u8)) (ret unit) (effects io)
+    (print x)
+    (return (const unit)))
+
+  (fn println_u8
+    (params (x u8)) (ret unit) (effects io)
+    (println x)
+    (return (const unit)))
+
+  (fn print_u16
+    (params (x u16)) (ret unit) (effects io)
+    (print x)
+    (return (const unit)))
+
+  (fn println_u16
+    (params (x u16)) (ret unit) (effects io)
+    (println x)
+    (return (const unit)))
+
+  (fn eprint_u8
+    (params (x u8)) (ret unit) (effects io)
+    (eprint x)
+    (return (const unit)))
+
+  (fn eprintln_u8
+    (params (x u8)) (ret unit) (effects io)
+    (eprintln x)
+    (return (const unit)))
+
+  (fn eprint_u16
+    (params (x u16)) (ret unit) (effects io)
+    (eprint x)
+    (return (const unit)))
+
+  (fn eprintln_u16
+    (params (x u16)) (ret unit) (effects io)
+    (eprintln x)
+    (return (const unit)))
+)

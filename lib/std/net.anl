@@ -1,0 +1,88 @@
+(anl 1
+  (module std.net)
+
+  (fn tcp_connect
+    (doc "connect TCP client to host:port with timeout_ms; returns handle or 0 on failure")
+    (params (host string) (port u32) (timeout_ms i64)) (ret i64) (effects io alloc)
+    (return (net.tcp_connect host port timeout_ms)))
+
+  (fn tcp_listen
+    (doc "create TCP listener on host:port; returns handle or 0 on failure")
+    (params (host string) (port u32) (backlog u32)) (ret i64) (effects io alloc)
+    (return (net.tcp_listen host port backlog)))
+
+  (fn tcp_accept
+    (doc "accept a connection from listener (timeout_ms, <=0 blocks); returns handle or 0")
+    (params (h i64) (timeout_ms i64)) (ret i64) (effects io alloc)
+    (return (net.tcp_accept h timeout_ms)))
+
+  (fn local_port
+    (doc "local bound port of a socket handle, or -1 on error")
+    (params (h i64)) (ret i64) (effects io alloc)
+    (return (net.local_port h)))
+
+  (fn send
+    (doc "send string bytes; returns bytes sent or -1 on error")
+    (params (h i64) (data string) (timeout_ms i64)) (ret i64) (effects io alloc)
+    (return (net.send h data timeout_ms)))
+
+  (fn recv_or
+    (doc "receive up to max_len bytes (cap 1 MiB); empty on EOF, fallback on error")
+    (params (h i64) (max_len u64) (timeout_ms i64) (fallback string)) (ret string) (effects io alloc)
+    (return (net.recv_or h max_len timeout_ms fallback)))
+
+  (fn recv
+    (doc "receive up to max_len bytes; empty on EOF/error")
+    (params (h i64) (max_len u64) (timeout_ms i64)) (ret string) (effects io alloc)
+    (return (net.recv_or h max_len timeout_ms "")))
+
+  (fn wait_read
+    (doc "poll for readable data; false on timeout/error")
+    (params (h i64) (timeout_ms i64)) (ret bool) (effects io alloc)
+    (return (net.wait_read h timeout_ms)))
+
+  (fn wait_write
+    (doc "poll for writable socket; false on timeout/error")
+    (params (h i64) (timeout_ms i64)) (ret bool) (effects io alloc)
+    (return (net.wait_write h timeout_ms)))
+
+  (fn close
+    (doc "close socket handle safely")
+    (params (h i64)) (ret unit) (effects io alloc)
+    (net.close h)
+    (return (const unit)))
+
+  (fn resolve_or
+    (doc "resolve hostname to an IP address string; fallback on failure")
+    (params (host string) (fallback string)) (ret string) (effects io alloc)
+    (return (net.resolve_or host fallback)))
+
+  (fn resolve
+    (doc "resolve hostname to an IP address string; empty string on failure")
+    (params (host string)) (ret string) (effects io alloc)
+    (return (net.resolve_or host "")))
+
+  (fn udp_connect
+    (doc "create connected UDP socket handle; use send/recv/wait_read/close")
+    (params (host string) (port u32)) (ret i64) (effects io alloc)
+    (return (net.udp_connect host port)))
+
+  (fn udp_bind
+    (doc "bind UDP socket on host:port; returns handle or 0 (use port 0 for ephemeral)")
+    (params (host string) (port u32)) (ret i64) (effects io alloc)
+    (return (net.udp_bind host port)))
+
+  (fn udp_send_last
+    (doc "reply to the last received UDP peer; returns bytes sent or -1")
+    (params (h i64) (data string) (timeout_ms i64)) (ret i64) (effects io alloc)
+    (return (net.udp_send_last h data timeout_ms)))
+
+  (fn udp_recvfrom_or
+    (doc "receive UDP datagram and remember sender; fallback on error/timeout")
+    (params (h i64) (max_len u64) (timeout_ms i64) (fallback string)) (ret string) (effects io alloc)
+    (return (net.udp_recvfrom_or h max_len timeout_ms fallback)))
+
+  (fn udp_recvfrom
+    (params (h i64) (max_len u64) (timeout_ms i64)) (ret string) (effects io alloc)
+    (return (net.udp_recvfrom_or h max_len timeout_ms "")))
+)

@@ -1,0 +1,12 @@
+(anl 1
+  (module std.backend)
+
+  (fn selected
+    (doc "return selected backend provider for json/crypto/regex/zlib/tls/map/set/vec")
+    (params (provider string)) (ret string) (effects alloc)
+    (return (backend.name provider)))
+
+  (fn is
+    (doc "true if provider resolves to the given backend name")
+    (params (provider string) (name string)) (ret bool) (effects alloc)
+    (return (backend.is provider name))))
