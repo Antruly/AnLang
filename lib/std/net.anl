@@ -846,5 +846,59 @@
     (let out (call finish h))
     (call free h)
     (return out))
+
+  (fn ipv4_ptr_name_or
+    (doc "strictly validate IPv4 text and return its reverse DNS PTR name (reversed octets + .in-addr.arpa); fallback when invalid")
+    (params (s string) (fallback string)) (ret string) (effects alloc)
+    (let v (call ipv4_parse_range s (str.len s)))
+    (if (lt v (const i64 0)) (do (return fallback)) (do))
+    (let addr (cast wrap u64 v))
+    (let h (call new (const u64 32)))
+    (let ok (const bool true))
+    (let k (const u64 0))
+    (while (and ok (lt k (const u64 4))) (do
+      (set ok (call append_u64 h (band (shr addr (mul k (const u64 8))) (const u64 255))))
+      (if ok
+        (do (set ok (call append_byte h (const u32 46))))
+        (do))
+      (set k (add k (const u64 1)))))
+    (let suffix "in-addr.arpa")
+    (let si (const u64 0))
+    (let slen (str.len suffix))
+    (while (and ok (lt si slen)) (do
+      (set ok (call append_byte h (cast wrap u32 (str.byte_at suffix si))))
+      (set si (add si (const u64 1)))))
+    (if (not ok)
+      (do (call free h) (return fallback)) (do))
+    (let out (call finish h))
+    (call free h)
+    (return out))
+
+  (fn ipv6_ptr_name_or
+    (doc "strictly validate IPv6 text and return its reverse DNS PTR name (32 reversed lowercase hex nibbles + .ip6.arpa); fallback when invalid")
+    (params (s string) (fallback string)) (ret string) (effects alloc)
+    (let exp (call ipv6_expand s))
+    (if (ne (str.len exp) (const u64 32))
+      (do (return fallback)) (do))
+    (let h (call new (const u64 72)))
+    (let ok (const bool true))
+    (let k (const u64 0))
+    (while (and ok (lt k (const u64 32))) (do
+      (set ok (call append_byte h (cast wrap u32 (str.byte_at exp (sub (const u64 31) k)))))
+      (if ok
+        (do (set ok (call append_byte h (const u32 46))))
+        (do))
+      (set k (add k (const u64 1)))))
+    (let suffix "ip6.arpa")
+    (let si (const u64 0))
+    (let slen (str.len suffix))
+    (while (and ok (lt si slen)) (do
+      (set ok (call append_byte h (cast wrap u32 (str.byte_at suffix si))))
+      (set si (add si (const u64 1)))))
+    (if (not ok)
+      (do (call free h) (return fallback)) (do))
+    (let out (call finish h))
+    (call free h)
+    (return out))
 )
 
