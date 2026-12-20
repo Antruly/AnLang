@@ -322,6 +322,26 @@
     (params (handle i64)) (ret bool) (effects io)
     (return (os.io_uring_destroy handle)))
 
+  (fn io_uring_prep_read
+    (doc "io_uring_prep_read(handle i64, fd i64, buf_addr u64, len u32, offset u64) -> u64 (effects io): queue IORING_OP_READ into caller buffer (raw u64 address at the unsafe boundary, len 1..16 MiB, offset all-ones means current file offset); returns runtime-assigned nonzero user_data or 0 with errno (EBADF bad/stale handle or negative fd, EINVAL null address or invalid len, EAGAIN queue full)")
+    (params (handle i64) (fd i64) (buf_addr u64) (len u32) (offset u64)) (ret u64) (effects io)
+    (return (os.io_uring_prep_read handle fd buf_addr len offset)))
+
+  (fn io_uring_prep_write
+    (doc "io_uring_prep_write(handle i64, fd i64, buf_addr u64, len u32, offset u64) -> u64 (effects io): queue IORING_OP_WRITE from caller buffer (raw u64 address at the unsafe boundary, len 1..16 MiB, offset all-ones means current file offset); returns runtime-assigned nonzero user_data or 0 with errno (EBADF bad/stale handle or negative fd, EINVAL null address or invalid len, EAGAIN queue full)")
+    (params (handle i64) (fd i64) (buf_addr u64) (len u32) (offset u64)) (ret u64) (effects io)
+    (return (os.io_uring_prep_write handle fd buf_addr len offset)))
+
+  (fn io_uring_prep_poll
+    (doc "io_uring_prep_poll(handle i64, fd i64, events u32) -> u64 (effects io): queue IORING_OP_POLL_ADD for unified event mask 1=read, 2=write, 4=error (bits outside 1..7 rejected with EINVAL); returns runtime-assigned nonzero user_data or 0 with errno (EBADF bad/stale handle or negative fd, EINVAL invalid mask, EAGAIN queue full); completion res is raw kernel revents")
+    (params (handle i64) (fd i64) (events u32)) (ret u64) (effects io)
+    (return (os.io_uring_prep_poll handle fd events)))
+
+  (fn io_uring_prep_close
+    (doc "io_uring_prep_close(handle i64, fd i64) -> u64 (effects io): queue IORING_OP_CLOSE for fd (success transfers fd ownership to the kernel, do not close fd again; completion res is 0 or negative errno); returns runtime-assigned nonzero user_data or 0 with errno (EBADF bad/stale handle or negative fd, EAGAIN queue full)")
+    (params (handle i64) (fd i64)) (ret u64) (effects io)
+    (return (os.io_uring_prep_close handle fd)))
+
   (fn read_event
     (doc "readable event mask bit")
     (params) (ret u32) (effects)
