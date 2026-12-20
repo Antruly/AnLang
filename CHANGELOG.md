@@ -10,6 +10,11 @@ Entries are generated from conventional commit subjects.
 
 ### Changed
 
+- Re-synced `lib/vendor/anhttp1/` to Antruly/anhttp1 `bf7e02891e86` (Step 2
+  7/7); exported API is unchanged, so `lib/std/http1.anl` was not regenerated.
+- `scripts/gen_std_adapter.py` preserves raw bytes in vendor string literals by
+  writing adapters as latin-1 and can emit `--markdown` summaries for any
+  selected library.
 - `std.json` implementation moved to the vendored copy of the standalone
   [Antruly/anjson](https://github.com/Antruly/anjson) repository at
   `lib/vendor/anjson/anjson.anl` (synced by `scripts/vendor_anjson.sh`);
@@ -26,6 +31,17 @@ Entries are generated from conventional commit subjects.
   `scripts/vendor_anhttp1.sh` / `scripts/vendor_anhttp2.sh`; regenerate the
   adapters with `scripts/gen_std_adapter.py` (re-exports all non-`main`
   functions/types with original names, signatures and effects).
+- `std.http3` and `std.grpc` standard-library modules as thin adapters over the
+  vendored [Antruly/anhttp3](https://github.com/Antruly/anhttp3)
+  (`lib/vendor/anhttp3/`, `86c0cf9057ad`; 372 functions / 13 types) and
+  [Antruly/angrpc](https://github.com/Antruly/angrpc)
+  (`lib/vendor/angrpc/`, `b0c1a3108a7e`; 473 functions / 14 types)
+  implementations. Sync with `scripts/vendor_anhttp3.sh` and
+  `scripts/vendor_angrpc.sh`; regenerate with `scripts/gen_std_adapter.py`
+  (`--lib` selects libraries, `--markdown` emits the API summary). The angrpc
+  vendored tree keeps `zlib.anl` / `utf8.anl` compatibility shims forwarding to
+  `std.zlib` / `std.utf8`, mirroring `anhttp1/bit.anl`.
+- Standard-library module count is now 44.
 - Official static website in `website/` published to GitHub Pages (`https://antruly.github.io/AnLang/`), with 3D code carousel, AI-led neural field animation, bilingual toggle and same-conditions benchmark charts.
 
 ## [0.1.0] - 2026-12-20

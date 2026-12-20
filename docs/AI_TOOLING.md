@@ -47,6 +47,12 @@ AnLang 的目标之一是让 AI 能直接开发、验证和调试程序，因此
 ```sh
 make mcp-test          # 启动 MCP 服务器并验证 initialize/tools/run/stdlib/resources
 make sync-test         # 校验 Skill/MCP/文档/标准库/Makefile 同步
+make std-http1-test    # std.http1 适配层逻辑测试双后端
+make std-http2-test    # std.http2 适配层逻辑测试双后端
+make std-http3-test    # std.http3 适配层逻辑测试双后端（qpack/frame/conn）
+make std-grpc-test     # std.grpc 适配层逻辑测试双后端
+make std-protocols-test # std.http1/std.http2 smoke 与 include path 检查
+make std-protocols2-test # std.http3/std.grpc smoke 与 include path 检查
 make uvi-test          # 校验 .uvi 接口导出 JSON
 make fuzz-test         # 解析器/检查器/验证器变异 smoke fuzz
 make visibility-test   # ANL 函数 pub/private 可见性测试
