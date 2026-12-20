@@ -50,6 +50,16 @@
     (params (h i64) (idx u64) (a u32) (b u32) (c u32)) (ret bool) (effects alloc)
     (return (vec.set_u32_3 h idx a b c)))
 
+  (fn append5
+    (doc "append five u32 values in one batch")
+    (params (h i64) (a u32) (b u32) (c u32) (d u32) (e u32)) (ret bool) (effects alloc)
+    (return (vec.append_u32_5 h a b c d e)))
+
+  (fn set2
+    (doc "overwrite two consecutive u32 elements at index")
+    (params (h i64) (idx u64) (a u32) (b u32)) (ret bool) (effects alloc)
+    (return (vec.set_u32_2 h idx a b)))
+
   (fn append_str
     (doc "append string bytes as u32 elements in one batch")
     (params (h i64) (s string)) (ret bool) (effects alloc)

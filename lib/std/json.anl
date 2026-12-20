@@ -661,14 +661,17 @@
       (do (return (json.is_valid s)))))
 
   ; ---- Native pure-AnLang JSON DOM ----
-  ; Handle layout:
-  ;   node vec header (8 u32):
-  ;     0 magic, 1 src_lo, 2 src_hi, 3 source_len, 4 root_idx, 5 node_count,
-  ;     6 tmp_off, 7 tmp_len
-  ;   nodes start at index 8, stride 6:
-  ;     kf (kind | key<<3 | neg<<4), key_off, key_len, a, b, next_sibling
+  ; Handle layout: node vec header (10 u32):
+  ;   0 magic, 1 sh_lo, 2 sh_hi, 3 source_len, 4 root_idx, 5 node_count,
+  ;   6 pin_lo (also tmp string off during decode), 7 pin_hi (tmp string len),
+  ;   8 cache_lo, 9 cache_hi
+  ; Nodes start at index 10, stride 4:
+  ;   kf (kind | neg<<4), key_off, a, b
   ;   kinds: 1 null, 2 bool, 3 int, 4 real, 5 string, 6 array, 7 object
-  ;   source vec: one u32 per byte; source bytes at [0, n), scratch after n.
+  ;   scalar: a/b hold payload (int lo/hi, string/real off/len, bool)
+  ;   container after close: a = next_sibling, b = child_count; first child = idx+1
+  ;   container while open: a = parent_node | (parent_kind<<31), b = parent_child_count
+  ;   source vec: u32-per-byte storage for decoded escaped strings/keys only.
 
   (fn push_u8_native
     (params (sh i64) (v u32)) (ret unit) (effects alloc)
@@ -685,11 +688,11 @@
     (params (s string) (pos u64) (slen u64)) (ret u64) (effects alloc)
     (let i pos)
     (let c (const u8 0))
-    (while (lt i slen) (do
+    (while (and (lt i slen) (le (str.byte_at s i) (const u8 32))) (do
       (set c (str.byte_at s i))
       (if (or (eq c (const u8 32)) (or (eq c (const u8 10)) (or (eq c (const u8 13)) (eq c (const u8 9)))))
         (do (set i (add i (const u64 1))))
-        (do (return i)))))
+        (do (break)))))
     (return i))
 
   (fn skip_ws_native
@@ -785,7 +788,13 @@
       (let s1 (vec.set_u32 nh (const u64 1) (cast wrap u32 sh)))
       (let s2 (vec.set_u32 nh (const u64 2) (cast wrap u32 (shr (cast wrap u64 sh) (const u64 32)))))
       (drop s1) (drop s2)) (do))
-    (let soff (cast wrap i64 (vec.len_u32 sh)))
+    (let pbase (cast wrap i64 (vec.len_u32 sh)))
+    (let rp1 (vec.push_u32 sh (const u32 0)))
+    (let rp2 (vec.push_u32 sh (const u32 0)))
+    (let rp3 (vec.push_u32 sh (const u32 0)))
+    (let rp4 (vec.push_u32 sh (const u32 0)))
+    (drop rp1) (drop rp2) (drop rp3) (drop rp4)
+    (let soff (add pbase (const i64 4)))
     (let off (cast wrap i64 (bor (const u32 2147483648) (cast wrap u32 soff))))
     (if (gt esc start) (do
       (let okp (vec.append_str_u32 sh (str.slice s (cast wrap u64 start) (cast wrap u64 (sub esc start)))))
@@ -801,6 +810,7 @@
         (let outlen (sub (cast wrap i64 (vec.len_u32 sh)) soff))
         (set okt (vec.set_u32 nh (const u64 6) (cast wrap u32 off)))
         (set okt (vec.set_u32 nh (const u64 7) (cast wrap u32 outlen)))
+        (set okt (vec.set_u32 sh (cast wrap u64 pbase) (cast wrap u32 outlen)))
         (drop okt)
         (return (add i (const i64 1)))) (do))
       (if (lt b (const u8 32)) (do (return (call err_at i))) (do))
@@ -820,31 +830,14 @@
   (fn scan_string_native
     (inline)
     (params (s string) (nh i64) (pos u64) (slen u64)) (ret i64) (effects alloc)
-    (let i (add pos (const u64 1)))
-    (let c (const u8 0))
-    (let mask (const u32 0))
-    (let bit (const u64 0))
-    (let block (simd.splat_u8 (const u32 0)))
-    (let hit (simd.splat_u8 (const u32 0)))
-    (let vq (simd.splat_u8 (const u32 34)))
-    (let vb (simd.splat_u8 (const u32 92)))
-    (let vc (simd.splat_u8 (const u32 32)))
-    (let vh (simd.splat_u8 (const u32 127)))
-    (while (lt i slen) (do
-      (if (and (ge slen (const u64 16)) (le i (sub slen (const u64 16)))) (do
-        (set block (simd.load_str16 s i))
-        (set hit (simd.or (simd.or (simd.eq block vq) (simd.eq block vb))
-                          (simd.or (simd.lt block vc) (simd.gt block vh))))
-        (set mask (simd.movemask hit))
-        (if (eq mask (const u32 0))
-          (do (set i (add i (const u64 16))) (continue))
-          (do
-            (set bit (cast wrap u64 (bit.ctz_u32 mask)))
-            (set i (add i bit))))) (do))
-      (set c (str.byte_at s i))
-      (if (eq c (const u8 34)) (do (return (cast wrap i64 (add i (const u64 1))))) (do))
-      (return (call scan_string_complex_native s nh (cast wrap i64 (add pos (const u64 1))) (cast wrap i64 i) (cast wrap i64 slen)))))
-    (return (call err_u slen)))
+    (let start (add pos (const u64 1)))
+    (let r (str.find_special s start (const u32 34) (const u32 92) (const u32 32) (const u32 127)))
+    (if (ge r slen) (do (return (call err_u slen))) (do))
+    (let c (str.byte_at s r))
+    (if (eq c (const u8 34))
+      (do (return (cast wrap i64 (add r (const u64 1)))))
+      (do))
+    (return (call scan_string_complex_native s nh (cast wrap i64 start) (cast wrap i64 r) (cast wrap i64 slen))))
 
   (fn scan_string_complex_native
     (params (s string) (nh i64) (st0 i64) (i0 i64) (n i64)) (ret i64) (effects alloc)
@@ -892,83 +885,18 @@
     (drop rok)
     (return (const unit)))
 
-  (fn push2_cell
+  (fn set2_cell
     (inline)
-    (params (st i64) (a u32) (b u32)) (ret unit) (effects alloc)
-    (let rok (vec.append_u32_2 st a b))
+    (params (nh i64) (idx u64) (a u32) (b u32)) (ret unit) (effects alloc)
+    (let rok (vec.set_u32_2 nh idx a b))
     (drop rok)
     (return (const unit)))
 
-  (fn set3_cell
+  (fn push_node4
     (inline)
-    (params (h i64) (idx u64) (a u32) (b u32) (c u32)) (ret unit) (effects alloc)
-    (let rok (vec.set_u32_3 h idx a b c))
+    (params (nh i64) (kf u32) (koff u32) (a u32) (b u32)) (ret unit) (effects alloc)
+    (let rok (vec.append_u32_4 nh kf koff a b))
     (drop rok)
-    (return (const unit)))
-
-  (fn append6_cell
-    (inline)
-    (params (st i64) (a u32) (b u32) (c u32) (d u32) (e u32) (f u32)) (ret unit) (effects alloc)
-    (let rok (vec.append_u32_6 st a b c d e f))
-    (drop rok)
-    (return (const unit)))
-
-  (fn push_node_fields
-    (inline)
-    (params (nh i64) (kf u32) (koff u32) (klen u32) (a u32) (b u32) (six u32)) (ret unit) (effects alloc)
-    (let rok (vec.append_u32_6 nh kf koff klen a b six))
-    (drop rok)
-    (return (const unit)))
-
-  (fn push_frame
-    (params (st i64) (kind u32) (node_idx u32)) (ret unit) (effects alloc)
-    (let r1 (vec.push_u32 st kind))
-    (let r2 (vec.push_u32 st (const u32 0)))
-    (let r3 (vec.push_u32 st node_idx))
-    (let r4 (vec.push_u32 st (const u32 4294967295)))
-    (let r5 (vec.push_u32 st (const u32 4294967295)))
-    (let r6 (vec.push_u32 st (const u32 0)))
-    (drop r1) (drop r2) (drop r3) (drop r4) (drop r5) (drop r6)
-    (return (const unit)))
-
-  (fn attach_child
-    (params (nh i64) (st i64) (depth i64) (idx i64)) (ret unit) (effects alloc)
-    (let pbase (mul (sub depth (const i64 1)) (const i64 6)))
-    (let r1 (vec.set_u32 st (cast wrap u64 (add pbase (const i64 1))) (const u32 1)))
-    (let last (vec.get_u32 st (cast wrap u64 (add pbase (const i64 4))) (const u32 4294967295)))
-    (if (eq last (const u32 4294967295)) (do
-      (let r2 (vec.set_u32 st (cast wrap u64 (add pbase (const i64 3))) (cast wrap u32 idx)))
-      (drop r2)) (do
-      (let r3 (vec.set_u32 nh (cast wrap u64 (add (const i64 8)
-                 (add (mul (cast wrap i64 last) (const i64 6)) (const i64 5)))) (cast wrap u32 idx)))
-      (drop r3)))
-    (let r4 (vec.set_u32 st (cast wrap u64 (add pbase (const i64 4))) (cast wrap u32 idx)))
-    (let cnt (vec.get_u32 st (cast wrap u64 (add pbase (const i64 5))) (const u32 0)))
-    (let r5 (vec.set_u32 st (cast wrap u64 (add pbase (const i64 5))) (add cnt (const u32 1))))
-    (drop r1) (drop r4) (drop r5)
-    (return (const unit)))
-
-  (fn pop_frame
-    (params (st i64)) (ret unit) (effects alloc)
-    (let r1 (vec.pop_u32 st))
-    (let r2 (vec.pop_u32 st))
-    (let r3 (vec.pop_u32 st))
-    (let r4 (vec.pop_u32 st))
-    (let r5 (vec.pop_u32 st))
-    (let r6 (vec.pop_u32 st))
-    (drop r1) (drop r2) (drop r3) (drop r4) (drop r5) (drop r6)
-    (return (const unit)))
-
-  (fn close_frame
-    (params (nh i64) (st i64) (depth i64)) (ret unit) (effects alloc)
-    (let pbase (mul (sub depth (const i64 1)) (const i64 6)))
-    (let nidx (vec.get_u32 st (cast wrap u64 (add pbase (const i64 2))) (const u32 0)))
-    (let first (vec.get_u32 st (cast wrap u64 (add pbase (const i64 3))) (const u32 4294967295)))
-    (let cnt (vec.get_u32 st (cast wrap u64 (add pbase (const i64 5))) (const u32 0)))
-    (let base (add (const i64 8) (mul (cast wrap i64 nidx) (const i64 6))))
-    (let r1 (vec.set_u32 nh (cast wrap u64 (add base (const i64 3))) first))
-    (let r2 (vec.set_u32 nh (cast wrap u64 (add base (const i64 4))) cnt))
-    (drop r1) (drop r2)
     (return (const unit)))
 
   (fn is_nan_native
@@ -1053,31 +981,57 @@
 
   (fn parse_number_node
     (inline)
-    (params (s string) (nh i64) (pos u64) (slen u64) (kfbase u32) (koff u32) (klen u32) (six u32))
+    (params (s string) (nh i64) (pos u64) (slen u64) (c0 u8) (koff u32))
     (ret i64) (effects alloc)
     (let i pos)
-    (let c (const u8 0))
+    (let c c0)
     (let d (const u64 0))
     (let mag (const u64 0))
-    (set c (str.byte_at s i))
     (if (eq c (const u8 45))
-      (do (return (call parse_number_slow s nh (cast wrap i64 pos) (cast wrap i64 slen) kfbase koff klen six))) (do))
-    (if (eq c (const u8 48)) (do
-      (set i (add i (const u64 1)))
-      (if (lt i slen) (do
-        (set c (str.byte_at s i))
-        (if (and (ge c (const u8 48)) (le c (const u8 57)))
-          (do (return (call parse_number_slow s nh (cast wrap i64 pos) (cast wrap i64 slen) kfbase koff klen six)))
-          (do))) (do
-        (set c (const u8 48))))) (do
-      (set mag (cast wrap u64 (sub c (const u8 48))))
-      (set i (add i (const u64 1)))
-      (while (lt i slen) (do
-        (set c (str.byte_at s i))
-        (if (or (lt c (const u8 48)) (gt c (const u8 57))) (do (break)) (do))
-        (set d (cast wrap u64 (sub c (const u8 48))))
-        (set mag (add (mul mag (const u64 10)) d))
-        (set i (add i (const u64 1)))))))
+      (do (return (call parse_number_slow s nh (cast wrap i64 pos) (cast wrap i64 slen) koff))) (do))
+    (if (eq c (const u8 48))
+      (do
+        (set i (add i (const u64 1)))
+        (if (lt i slen)
+          (do
+            (set c (str.byte_at s i))
+            (if (and (ge c (const u8 48)) (le c (const u8 57)))
+              (do (return (call parse_number_slow s nh (cast wrap i64 pos) (cast wrap i64 slen) koff)))
+              (do)))
+          (do (set c (const u8 48)))))
+      (do
+        (set mag (cast wrap u64 (sub c (const u8 48))))
+        (set i (add i (const u64 1)))
+        (if (lt i slen)
+          (do
+            (set c (str.byte_at s i))
+            (if (and (ge c (const u8 48)) (le c (const u8 57)))
+              (do
+                (set d (cast wrap u64 (sub c (const u8 48))))
+                (set mag (add (mul mag (const u64 10)) d))
+                (set i (add i (const u64 1)))
+                (if (lt i slen)
+                  (do
+                    (set c (str.byte_at s i))
+                    (if (and (ge c (const u8 48)) (le c (const u8 57)))
+                      (do
+                        (set d (cast wrap u64 (sub c (const u8 48))))
+                        (set mag (add (mul mag (const u64 10)) d))
+                        (set i (add i (const u64 1)))
+                        (while (lt i slen)
+                          (do
+                            (set c (str.byte_at s i))
+                            (if (or (lt c (const u8 48)) (gt c (const u8 57)))
+                              (do (break))
+                              (do))
+                            (set d (cast wrap u64 (sub c (const u8 48))))
+                            (set mag (add (mul mag (const u64 10)) d))
+                            (set i (add i (const u64 1))))))
+                      (do)))
+                  (do)))
+              (do)))
+          (do))))
+
     (if (eq c (const u8 46)) (do
       (set i (add i (const u64 1)))
       (if (ge i slen) (do (return (call err_u i))) (do))
@@ -1089,31 +1043,29 @@
         (set c (str.byte_at s i))
         (if (or (lt c (const u8 48)) (gt c (const u8 57))) (do (break)) (do))
         (set i (add i (const u64 1)))))
-      (if (or (eq c (const u8 101)) (eq c (const u8 69)))
-        (do (return (call parse_number_slow s nh (cast wrap i64 pos) (cast wrap i64 slen) kfbase koff klen six)))
+      (if (eq (band c (const u8 223)) (const u8 69))
+        (do (return (call parse_number_slow s nh (cast wrap i64 pos) (cast wrap i64 slen) koff)))
         (do))
       (if (gt (sub i pos) (const u64 308))
-        (do (return (call parse_number_slow s nh (cast wrap i64 pos) (cast wrap i64 slen) kfbase koff klen six)))
+        (do (return (call parse_number_slow s nh (cast wrap i64 pos) (cast wrap i64 slen) koff)))
         (do))
-      (call push_node_fields nh (bor kfbase (const u32 4)) koff klen
-            (cast wrap u32 pos) (cast wrap u32 (sub i pos)) six)
+      (call push_node4 nh (const u32 4) koff
+            (cast wrap u32 pos) (cast wrap u32 (sub i pos)))
       (return (cast wrap i64 i))) (do))
-    (if (or (eq c (const u8 101)) (eq c (const u8 69)))
-      (do (return (call parse_number_slow s nh (cast wrap i64 pos) (cast wrap i64 slen) kfbase koff klen six)))
+    (if (eq (band c (const u8 223)) (const u8 69))
+      (do (return (call parse_number_slow s nh (cast wrap i64 pos) (cast wrap i64 slen) koff)))
       (do))
-    (if (eq (sub i pos) (const u64 20)) (do
-      (if (not (call twenty_fits_u64 s (cast wrap i64 pos)))
-        (do (return (call parse_number_slow s nh (cast wrap i64 pos) (cast wrap i64 slen) kfbase koff klen six)))
+    (if (ge (sub i pos) (const u64 20)) (do
+      (if (or (gt (sub i pos) (const u64 20))
+              (not (call twenty_fits_u64 s (cast wrap i64 pos))))
+        (do (return (call parse_number_slow s nh (cast wrap i64 pos) (cast wrap i64 slen) koff)))
         (do))) (do))
-    (if (gt (sub i pos) (const u64 20))
-      (do (return (call parse_number_slow s nh (cast wrap i64 pos) (cast wrap i64 slen) kfbase koff klen six)))
-      (do))
-    (call push_node_fields nh (bor kfbase (const u32 3)) koff klen
-          (cast wrap u32 mag) (cast wrap u32 (shr mag (const u64 32))) six)
+    (call push_node4 nh (const u32 3) koff
+          (cast wrap u32 mag) (cast wrap u32 (shr mag (const u64 32))))
     (return (cast wrap i64 i)))
 
   (fn parse_number_slow
-    (params (s string) (nh i64) (pos i64) (n i64) (kfbase u32) (koff u32) (klen u32) (six u32))
+    (params (s string) (nh i64) (pos i64) (n i64) (koff u32))
     (ret i64) (effects alloc)
     (let start pos)
     (let i pos)
@@ -1199,8 +1151,8 @@
           (let nanv (fdiv (const f64 0.0) (const f64 0.0)))
           (let dv (str.parse_f64_or tok nanv))
           (if (call is_nan_native dv) (do (return (call err_at start))) (do))) (do))) (do))
-      (call push_node_fields nh (bor kfbase (const u32 4)) koff klen
-            (cast wrap u32 start) (cast wrap u32 (sub i start)) six)
+      (call push_node4 nh (const u32 4) koff
+            (cast wrap u32 start) (cast wrap u32 (sub i start)))
       (return i)) (do))
     (let bits (const u64 0))
     (let nflag (const u32 0))
@@ -1208,241 +1160,246 @@
       (set bits (sub (const u64 0) mag))
       (if (ne mag (const u64 0)) (do (set nflag (const u32 16))) (do))) (do
       (set bits mag)))
-    (call push_node_fields nh (bor kfbase (bor (const u32 3) nflag)) koff klen
-          (cast wrap u32 bits) (cast wrap u32 (shr bits (const u64 32))) six)
+    (call push_node4 nh (bor (const u32 3) nflag) koff
+          (cast wrap u32 bits) (cast wrap u32 (shr bits (const u64 32))))
     (return i))
 
   (fn parse_string_node_native
-    (params (s string) (nh i64) (pos u64) (slen u64) (kfbase u32) (koff u32) (klen u32) (six u32))
+    (params (s string) (nh i64) (pos u64) (slen u64) (koff u32))
     (ret i64) (effects alloc)
-    (let res (call scan_string_native s nh pos slen))
-    (if (lt res (const i64 0)) (do (return res)) (do))
-    (let nextp (band res (const i64 4294967295)))
-    (let off (const u32 0))
-    (let len (const u32 0))
-    (if (ne (band res (const i64 4294967296)) (const i64 0)) (do
-      (set off (vec.get_u32 nh (const u64 6) (const u32 0)))
-      (set len (vec.get_u32 nh (const u64 7) (const u32 0)))) (do
-      (set off (cast wrap u32 (add pos (const u64 1))))
-      (set len (cast wrap u32 (sub (cast wrap u64 nextp) (add pos (const u64 2)))))))
-    (call push_node_fields nh (bor kfbase (const u32 5)) koff klen off len six)
+    (let start (add pos (const u64 1)))
+    (let r (str.find_special s start (const u32 34) (const u32 92) (const u32 32) (const u32 127)))
+    (let c1 (str.byte_at s r))
+    (if (eq c1 (const u8 34)) (do
+      (call push_node4 nh (const u32 5) koff (cast wrap u32 start) (cast wrap u32 (sub r start)))
+      (return (cast wrap i64 (add r (const u64 1))))) (do))
+    (let raw (call scan_string_complex_native s nh (cast wrap i64 start) (cast wrap i64 r) (cast wrap i64 slen)))
+    (if (lt raw (const i64 0)) (do (return (const i64 -1))) (do))
+    (if (ne (band raw (const i64 4294967296)) (const i64 0)) (do
+      (let off (vec.get_u32 nh (const u64 6) (const u32 0)))
+      (let len (vec.get_u32 nh (const u64 7) (const u32 0)))
+      (call push_node4 nh (const u32 5) koff off len)
+      (return (band raw (const i64 4294967295)))) (do))
+    (let nextp (band raw (const i64 4294967295)))
+    (call push_node4 nh (const u32 5) koff (cast wrap u32 start)
+          (cast wrap u32 (sub (cast wrap u64 nextp) (add start (const u64 1)))))
     (return nextp))
 
   (fn parse_scalar_native
-    (params (s string) (nh i64) (pos u64) (slen u64) (kfbase u32) (koff u32) (klen u32) (six u32))
+    (inline)
+    (params (s string) (nh i64) (pos u64) (slen u64) (c u8) (koff u32))
     (ret i64) (effects alloc)
-    (let c (str.byte_at s pos))
     (if (eq c (const u8 34)) (do
-      (return (call parse_string_node_native s nh pos slen kfbase koff klen six))) (do))
+      (return (call parse_string_node_native s nh pos slen koff))) (do))
     (if (or (eq c (const u8 45)) (and (ge c (const u8 48)) (le c (const u8 57)))) (do
-      (return (call parse_number_node s nh pos slen kfbase koff klen six))) (do))
+      (return (call parse_number_node s nh pos slen c koff))) (do))
     (if (eq c (const u8 116)) (do
-      (if (and (le (add pos (const u64 4)) slen)
-               (and (eq (str.byte_at s (add pos (const u64 1))) (const u8 114))
-                    (and (eq (str.byte_at s (add pos (const u64 2))) (const u8 117))
-                         (eq (str.byte_at s (add pos (const u64 3))) (const u8 101)))))
-        (do (call push_node_fields nh (bor kfbase (const u32 2)) koff klen (const u32 1) (const u32 0) six)
+      (if (eq (str.load_u32_le s pos) (const u32 1702195828))
+        (do (call push_node4 nh (const u32 2) koff (const u32 1) (const u32 0))
             (return (cast wrap i64 (add pos (const u64 4)))))
         (do (return (call err_u pos))))) (do))
     (if (eq c (const u8 102)) (do
+      (if (eq (band (str.load_u64_le s pos) (const u64 1099511627775)) (const u64 435728179558))
+        (do (call push_node4 nh (const u32 2) koff (const u32 0) (const u32 0))
+            (return (cast wrap i64 (add pos (const u64 5)))))
+        (do))
       (if (and (le (add pos (const u64 5)) slen)
                (and (eq (str.byte_at s (add pos (const u64 1))) (const u8 97))
                     (and (eq (str.byte_at s (add pos (const u64 2))) (const u8 108))
                          (and (eq (str.byte_at s (add pos (const u64 3))) (const u8 115))
                               (eq (str.byte_at s (add pos (const u64 4))) (const u8 101))))))
-        (do (call push_node_fields nh (bor kfbase (const u32 2)) koff klen (const u32 0) (const u32 0) six)
+        (do (call push_node4 nh (const u32 2) koff (const u32 0) (const u32 0))
             (return (cast wrap i64 (add pos (const u64 5)))))
         (do (return (call err_u pos))))) (do))
     (if (eq c (const u8 110)) (do
-      (if (and (le (add pos (const u64 4)) slen)
-               (and (eq (str.byte_at s (add pos (const u64 1))) (const u8 117))
-                    (and (eq (str.byte_at s (add pos (const u64 2))) (const u8 108))
-                         (eq (str.byte_at s (add pos (const u64 3))) (const u8 108)))))
-        (do (call push_node_fields nh (bor kfbase (const u32 1)) koff klen (const u32 0) (const u32 0) six)
+      (if (eq (str.load_u32_le s pos) (const u32 1819047278))
+        (do (call push_node4 nh (const u32 1) koff (const u32 0) (const u32 0))
             (return (cast wrap i64 (add pos (const u64 4)))))
         (do (return (call err_u pos))))) (do))
     (return (call err_u pos)))
 
+  (fn node_total
+    (inline)
+    (params (nh i64)) (ret i64) (effects alloc)
+    (return (cast wrap i64 (sub (shr (vec.len_u32 nh) (const u64 2)) (const u64 2)))))
+
   (fn parse_doc_native
     (params (s string) (nh i64)) (ret i64) (effects alloc)
     (let slen (str.len s))
-    (if (gt slen (const u64 2147483000)) (do (return (call err_u (const u64 0)))) (do))
+    (if (gt slen (const u64 2147483000))
+      (do (return (call err_u (const u64 0))))
+      (do))
     (let pos (const u64 0))
-    (let depth (const u64 0))
-    (let node_count (const i64 0))
-    (let want_value (const bool true))
-    (let closing (const bool false))
+    (let cur_node (const i64 0))
+    (let cur_count (const u64 0))
+    (let cur_state (const u32 3))
     (let pkey_off (const u32 0))
-    (let pkey_len (const u32 0))
     (let c (const u8 0))
     (let res (const i64 0))
-    (let cur_kind (const u32 0))
-    (let cur_state (const u32 0))
-    (let cur_node (const u32 0))
-    (let cur_count (const u32 0))
     (while (const bool true) (do
-      (if want_value
+      (if (eq cur_state (const u32 3))
         (do
-          (set pos (call skip_ws_u s pos slen))
-          (if (ge pos slen) (do (return (call err_u pos))) (do))
           (set c (str.byte_at s pos))
+          (if (le c (const u8 32))
+            (do
+              (set pos (call skip_ws_u s pos slen))
+              (if (ge pos slen)
+                (do (return (call err_u pos)))
+                (do))
+              (set c (str.byte_at s pos)))
+            (do))
           (if (or (eq c (const u8 91)) (eq c (const u8 123)))
             (do
-              (if (eq depth (const u64 0))
+              (let isobj (if (eq c (const u8 123)) (const u32 1) (const u32 0)))
+              (let kind (if (eq c (const u8 123)) (const u32 7) (const u32 6)))
+              (let nidx (call node_total nh))
+              (if (ge cur_node (const i64 0))
                 (do
-                  (call push_node_fields nh
-                        (add (if (eq cur_state (const u32 3)) (const u32 8) (const u32 0))
-                             (if (eq c (const u8 91)) (const u32 6) (const u32 7)))
-                        pkey_off pkey_len (const u32 0) (const u32 0) (const u32 0))
-                  (call set_cell nh (const u64 4) (cast wrap u32 node_count)))
+                  (call push_node4 nh kind (const u32 0) (const u32 4294967295) (const u32 0)))
+                (do
+                  (set cur_count (add cur_count (const u64 1)))
+                  (call push_node4 nh kind pkey_off
+                        (band (cast wrap u32 cur_node) (const u32 4294967295))
+                        (cast wrap u32 cur_count))))
+              (set cur_node (cast wrap i64 (bor (bor (cast wrap u64 nidx) (shl (cast wrap u64 isobj) (const u64 31))) (const u64 9223372036854775808))))
+              (set cur_count (const u64 0))
+              (set cur_state (const u32 0))
+              (set pkey_off (const u32 0))
+              (set pos (add pos (const u64 1))))
+            (do
+              (set res (call parse_scalar_native s nh pos slen c pkey_off))
+              (if (lt res (const i64 0))
+                (do (return res))
+                (do))
+              (set pos (cast wrap u64 res))
+              (set pkey_off (const u32 0))
+              (if (lt cur_node (const i64 0))
                 (do
                   (set cur_state (const u32 1))
-                  (set cur_count (add cur_count (const u32 1)))
-                  (call push_node_fields nh
-                        (add (if (eq cur_state (const u32 3)) (const u32 8) (const u32 0))
-                             (if (eq c (const u8 91)) (const u32 6) (const u32 7)))
-                        pkey_off pkey_len cur_node cur_count cur_kind)))
-              (set cur_kind (if (eq c (const u8 91)) (const u32 0) (const u32 1)))
-              (set cur_state (const u32 0))
-              (set cur_node (cast wrap u32 node_count))
-              (set cur_count (const u32 0))
-              (set node_count (add node_count (const i64 1)))
-              (set depth (add depth (const u64 1)))
-              (set pos (add pos (const u64 1)))
-              (set want_value (const bool false))
-              (continue))
-            (do))
-          (set res (call parse_scalar_native s nh pos slen
-                     (if (eq cur_state (const u32 3)) (const u32 8) (const u32 0))
-                     pkey_off pkey_len (cast wrap u32 (add node_count (const i64 1)))))
-          (if (lt res (const i64 0)) (do (return res)) (do))
-          (if (eq depth (const u64 0))
-            (do
-              (call set_cell nh (const u64 4) (cast wrap u32 node_count)))
-            (do
-              (set cur_state (const u32 1))
-              (set cur_count (add cur_count (const u32 1)))))
-          (set node_count (add node_count (const i64 1)))
-          (set pos (cast wrap u64 res))
-          (set want_value (const bool false)))
+                  (set cur_count (add cur_count (const u64 1))))
+                (do (break))))))
         (do))
-      (if (eq depth (const u64 0)) (do (break)) (do))
-      (set closing (const bool false))
-      (if (eq cur_kind (const u32 0))
+      (set c (str.byte_at s pos))
+      (if (le c (const u8 32))
         (do
           (set pos (call skip_ws_u s pos slen))
-          (if (ge pos slen) (do (return (call err_u pos))) (do))
-          (set c (str.byte_at s pos))
+          (if (ge pos slen)
+            (do (return (call err_u pos)))
+            (do))
+          (set c (str.byte_at s pos)))
+        (do))
+      (if (eq (band (cast wrap u64 cur_node) (const u64 2147483648)) (const u64 0))
+        (do
           (if (eq cur_state (const u32 0))
             (do
               (if (eq c (const u8 93))
+                (do (set cur_state (const u32 5)))
                 (do
-                  (set closing (const bool true)))
-                (do
-                  (set want_value (const bool true))
+                  (set cur_state (const u32 3))
                   (continue))))
             (do
               (if (eq c (const u8 93))
-                (do
-                  (set closing (const bool true)))
+                (do (set cur_state (const u32 5)))
                 (do
                   (if (eq c (const u8 44))
                     (do
                       (set pos (add pos (const u64 1)))
-                      (set want_value (const bool true))
+                      (set cur_state (const u32 3))
                       (continue))
                     (do
                       (return (call err_u pos)))))))))
         (do
-          (set pos (call skip_ws_u s pos slen))
-          (if (ge pos slen) (do (return (call err_u pos))) (do))
-          (set c (str.byte_at s pos))
           (if (eq cur_state (const u32 1))
             (do
               (if (eq c (const u8 125))
-                (do
-                  (set closing (const bool true)))
+                (do (set cur_state (const u32 5)))
                 (do
                   (if (ne c (const u8 44))
-                    (do (return (call err_u pos))) (do))
+                    (do (return (call err_u pos)))
+                    (do))
                   (set pos (add pos (const u64 1)))
-                  (set pos (call skip_ws_u s pos slen))
-                  (if (ge pos slen) (do (return (call err_u pos))) (do))
                   (set c (str.byte_at s pos))
+                  (if (le c (const u8 32))
+                    (do
+                      (set pos (call skip_ws_u s pos slen))
+                      (if (ge pos slen)
+                        (do (return (call err_u pos)))
+                        (do))
+                      (set c (str.byte_at s pos)))
+                    (do))
                   (set cur_state (const u32 2)))))
             (do))
-          (if (not closing) (do
-            (if (and (eq cur_state (const u32 0)) (eq c (const u8 125)))
-              (do
-                (set closing (const bool true)))
-              (do
-                (if (ne c (const u8 34)) (do (return (call err_u pos))) (do))
-                (set res (call scan_string_native s nh pos slen))
-                (if (lt res (const i64 0)) (do (return res)) (do))
-                (if (ne (band res (const i64 4294967296)) (const i64 0))
-                  (do
-                    (set pkey_off (vec.get_u32 nh (const u64 6) (const u32 0)))
-                    (set pkey_len (vec.get_u32 nh (const u64 7) (const u32 0))))
-                  (do
-                    (set pkey_off (cast wrap u32 (add pos (const u64 1))))
-                    (set pkey_len (cast wrap u32 (sub (sub (cast wrap u64 (band res (const i64 4294967295))) pos) (const u64 2))))))
-                (set pos (call skip_ws_u s (cast wrap u64 (band res (const i64 4294967295))) slen))
-                (if (or (ge pos slen) (ne (str.byte_at s pos) (const u8 58)))
-                  (do (return (call err_u pos)))
-                  (do))
-                (set pos (add pos (const u64 1)))
-                (set cur_state (const u32 3))
-                (set want_value (const bool true))
-                (continue)))) (do))))
-      (if closing
+          (if (ne cur_state (const u32 5))
+            (do
+              (if (and (eq cur_state (const u32 0)) (eq c (const u8 125)))
+                (do (set cur_state (const u32 5)))
+                (do
+                  (if (ne c (const u8 34))
+                    (do (return (call err_u pos)))
+                    (do))
+                  (let kstart (add pos (const u64 1)))
+                  (let kr (str.find_special s kstart (const u32 34) (const u32 92) (const u32 32) (const u32 127)))
+                  (let kc (str.byte_at s kr))
+                  (if (eq kc (const u8 34)) (do
+                    (set pkey_off (cast wrap u32 kstart))
+                    (set pos (add kr (const u64 1)))) (do
+                    (let kraw (call scan_string_complex_native s nh (cast wrap i64 kstart) (cast wrap i64 kr) (cast wrap i64 slen)))
+                    (if (lt kraw (const i64 0)) (do (return (const i64 -1))) (do))
+                    (if (ne (band kraw (const i64 4294967296)) (const i64 0)) (do
+                      (set pkey_off (vec.get_u32 nh (const u64 6) (const u32 0)))
+                      (set pos (cast wrap u64 (band kraw (const i64 4294967295))))) (do
+                      (set pkey_off (cast wrap u32 kstart))
+                      (set pos (cast wrap u64 (band kraw (const i64 4294967295))))))))
+                  (set c (str.byte_at s pos))
+                  (if (le c (const u8 32))
+                    (do
+                      (set pos (call skip_ws_u s pos slen))
+                      (if (ge pos slen)
+                        (do (return (call err_u pos)))
+                        (do))
+                      (set c (str.byte_at s pos)))
+                    (do))
+                  (if (ne c (const u8 58))
+                    (do (return (call err_u pos)))
+                    (do))
+                  (set pos (add pos (const u64 1)))
+                  (set cur_state (const u32 3))
+                  (continue))))
+            (do))))
+      (if (eq cur_state (const u32 5))
         (do
-          (set res (add (const i64 8) (mul (cast wrap i64 cur_node) (const i64 6))))
-          (if (gt depth (const u64 1))
-            (do
-              (set pkey_off (vec.get_u32 nh (cast wrap u64 (add res (const i64 3))) (const u32 0)))
-              (set pkey_len (vec.get_u32 nh (cast wrap u64 (add res (const i64 4))) (const u32 0)))
-              (set cur_kind (vec.get_u32 nh (cast wrap u64 (add res (const i64 5))) (const u32 0))))
-            (do))
-          (call set3_cell nh (cast wrap u64 (add res (const i64 3)))
-                (add cur_node (const u32 1))
-                cur_count (cast wrap u32 node_count))
+          (let ridx (add (const i64 12) (mul (cast wrap i64 (band (cast wrap u64 cur_node) (const u64 2147483647))) (const i64 4))))
+          (let ntotal (call node_total nh))
+          (let pr (vec.replace_u32_2 nh (cast wrap u64 ridx) (cast wrap u32 ntotal) (cast wrap u32 cur_count)))
+          (let packed (cast wrap u32 (band (cast wrap u64 pr) (const u64 4294967295))))
           (set pos (add pos (const u64 1)))
-          (set depth (sub depth (const u64 1)))
-          (set want_value (const bool false))
-          (if (gt depth (const u64 0))
+          (if (eq packed (const u32 4294967295))
+            (do (break))
             (do
-              (set cur_node pkey_off)
-              (set cur_count pkey_len)
-              (set cur_state (const u32 1)))
-            (do))
+              (set cur_node (cast wrap i64 (bor (cast wrap u64 packed) (const u64 9223372036854775808))))
+              (set cur_count (cast wrap u64 (shr (cast wrap u64 pr) (const u64 32))))
+              (set cur_state (const u32 1))))
           (continue))
         (do))))
-    (call set_cell nh (const u64 5) (cast wrap u32 node_count))
+    (call set_cell nh (const u64 5) (cast wrap u32 (call node_total nh)))
     (return (cast wrap i64 pos)))
 
   (fn parse_result_native
     (params (s string)) (ret doc_result) (effects alloc)
     (let n (cast wrap i64 (str.len s)))
-    (let nh (vec.new_u32 (cast wrap u64 (add (mul n (const i64 2)) (const i64 32)))))
+    (let nh (vec.new_u32 (cast wrap u64 (add (shr n (const i64 1)) (const i64 64)))))
     (if (le nh (const i64 0))
       (do (return (make doc_result err (field offset (const i64 1))))) (do))
-    (let r0 (vec.push_u32 nh (const u32 1245990733)))
-    (let r1 (vec.push_u32 nh (const u32 0)))
-    (let r2 (vec.push_u32 nh (const u32 0)))
-    (let r3 (vec.push_u32 nh (cast wrap u32 n)))
-    (let r4 (vec.push_u32 nh (const u32 0)))
-    (let r5 (vec.push_u32 nh (const u32 0)))
-    (let r6 (vec.push_u32 nh (const u32 0)))
-    (let r7 (vec.push_u32 nh (const u32 0)))
-    (drop r0) (drop r1) (drop r2) (drop r3) (drop r4) (drop r5) (drop r6) (drop r7)
+    (let r0 (vec.append_u32_5 nh (const u32 1245990733) (const u32 0) (const u32 0) (cast wrap u32 n) (const u32 0)))
+    (let r1 (vec.append_u32_5 nh (const u32 0) (const u32 0) (const u32 0) (const u32 0) (const u32 0)))
+    (drop r0) (drop r1)
     (let r (call parse_doc_native s nh))
     (if (ge r (const i64 0)) (do
       (let e (call skip_ws_native s r n))
       (if (eq e n) (do
         (let pid (str.pin s))
-        (let rp1 (vec.set_u32 nh (const u64 6) (cast wrap u32 pid)))
-        (let rp2 (vec.set_u32 nh (const u64 7) (cast wrap u32 (shr (cast wrap u64 pid) (const u64 32)))))
-        (drop rp1) (drop rp2)
+        (let rp (vec.set_u32_2 nh (const u64 6) (cast wrap u32 pid) (cast wrap u32 (shr (cast wrap u64 pid) (const u64 32)))))
+        (drop rp)
         (return (make doc_result ok (field handle nh)))) (do))) (do))
     (let shlo_f (vec.get_u32 nh (const u64 1) (const u32 0)))
     (let shhi_f (vec.get_u32 nh (const u64 2) (const u32 0)))
@@ -1456,13 +1413,14 @@
   (fn valid_handle_native
     (params (h i64)) (ret bool) (effects alloc)
     (if (le h (const i64 0)) (do (return (const bool false))) (do))
-    (if (lt (vec.len_u32 h) (const u64 8)) (do (return (const bool false))) (do))
+    (if (lt (vec.len_u32 h) (const u64 10)) (do (return (const bool false))) (do))
     (return (eq (vec.get_u32 h (const u64 0) (const u32 0)) (const u32 1245990733))))
 
-  (fn node_field
-    (params (h i64) (idx i64) (f u64)) (ret u32) (effects alloc)
-    (let base (add (const i64 8) (mul idx (const i64 6))))
-    (return (vec.get_u32 h (cast wrap u64 (add base (cast wrap i64 f))) (const u32 0))))
+  (fn node_word
+    (inline)
+    (params (h i64) (idx i64) (w u64)) (ret u32) (effects alloc)
+    (let base (add (const i64 10) (mul idx (const i64 4))))
+    (return (vec.get_u32 h (cast wrap u64 (add base (cast wrap i64 w))) (const u32 0))))
 
   (fn src_handle_of
     (params (h i64)) (ret i64) (effects alloc)
@@ -1471,57 +1429,98 @@
     (let v (bor (cast wrap u64 lo) (shl (cast wrap u64 hi) (const u64 32))))
     (return (cast wrap i64 v)))
 
+  (fn source_pin_of
+    (params (h i64)) (ret i64) (effects alloc)
+    (let lo (vec.get_u32 h (const u64 6) (const u32 0)))
+    (let hi (vec.get_u32 h (const u64 7) (const u32 0)))
+    (let v (bor (cast wrap u64 lo) (shl (cast wrap u64 hi) (const u64 32))))
+    (return (cast wrap i64 v)))
+
   (fn key_matches
-    (params (src string) (sh i64) (key_off u32) (key_len u32) (path string) (seg_start i64) (seg_len i64))
+    (params (src string) (sh i64) (key_off u32) (path string) (seg_start i64) (seg_len i64))
     (ret bool) (effects alloc)
-    (if (ne (cast wrap i64 key_len) seg_len) (do (return (const bool false))) (do))
-    (let k (const i64 0))
-    (let pv (const u32 0))
-    (let kb (const u32 0))
     (if (ne (band key_off (const u32 2147483648)) (const u32 0)) (do
-      (let sorig (band key_off (const u32 2147483647)))
+      (let base (band key_off (const u32 2147483647)))
+      (let klen (vec.get_u32 sh (cast wrap u64 (sub (cast wrap i64 base) (const i64 4))) (const u32 0)))
+      (if (ne (cast wrap i64 klen) seg_len) (do (return (const bool false))) (do))
+      (let ps (str.slice path (cast wrap u64 seg_start) (cast wrap u64 seg_len)))
+      (let k (const i64 0))
+      (let pv (const u32 0))
+      (let kb (const u32 0))
       (while (lt k seg_len) (do
-        (set pv (cast wrap u32 (str.byte_at path (cast wrap u64 (add seg_start k)))))
-        (set kb (vec.get_u32 sh (cast wrap u64 (add (cast wrap i64 sorig) k)) (const u32 0)))
+        (set pv (cast wrap u32 (str.byte_at ps (cast wrap u64 k))))
+        (set kb (vec.get_u32 sh (cast wrap u64 (add (cast wrap i64 base) k)) (const u32 0)))
         (if (ne pv kb) (do (return (const bool false))) (do))
-        (set k (add k (const i64 1))))))
-      (do
-        (while (lt k seg_len) (do
-          (set pv (cast wrap u32 (str.byte_at path (cast wrap u64 (add seg_start k)))))
-          (set kb (cast wrap u32 (str.byte_at src (cast wrap u64 (add (cast wrap i64 key_off) k)))))
-          (if (ne pv kb) (do (return (const bool false))) (do))
-          (set k (add k (const i64 1)))))))
-    (return (const bool true)))
+        (set k (add k (const i64 1)))))
+      (return (const bool true))) (do))
+    (let ko (cast wrap i64 key_off))
+    (if (ne (str.byte_at src (cast wrap u64 (add ko seg_len))) (const u8 34))
+      (do (return (const bool false))) (do))
+    (let ps2 (str.slice path (cast wrap u64 seg_start) (cast wrap u64 seg_len)))
+    (let ks (str.slice src (cast wrap u64 ko) (cast wrap u64 seg_len)))
+    (return (str.eq ks ps2)))
+
+  (fn next_sibling
+    (inline)
+    (params (h i64) (idx i64)) (ret i64) (effects alloc)
+    (let base (add (const i64 10) (mul idx (const i64 4))))
+    (let kf (vec.get_u32 h (cast wrap u64 base) (const u32 0)))
+    (let k (band kf (const u32 7)))
+    (if (or (eq k (const u32 6)) (eq k (const u32 7)))
+      (do (return (cast wrap i64 (call node_word h idx (const u64 2))))) (do))
+    (return (add idx (const i64 1))))
 
   (fn find_member
     (params (h i64) (src string) (sh i64) (obj_idx i64) (path string) (seg_start i64) (seg_len i64))
     (ret i64) (effects alloc)
-    (let cnt (cast wrap i64 (call node_field h obj_idx (const u64 4))))
-    (let child (cast wrap i64 (call node_field h obj_idx (const u64 3))))
+    (let cnt (cast wrap i64 (call node_word h obj_idx (const u64 3))))
+    (let child (add obj_idx (const i64 1)))
     (let i (const i64 0))
-    (let key_off (const u32 0))
-    (let key_len (const u32 0))
-    (while (and (lt i cnt) (ne child (const i64 4294967295))) (do
-      (set key_off (call node_field h child (const u64 1)))
-      (set key_len (call node_field h child (const u64 2)))
-      (if (call key_matches src sh key_off key_len path seg_start seg_len)
+    (while (lt i cnt) (do
+      (if (call key_matches src sh (call node_word h child (const u64 1))
+                             path seg_start seg_len)
         (do (return child)) (do))
-      (set child (cast wrap i64 (call node_field h child (const u64 5))))
+      (set child (call next_sibling h child))
       (set i (add i (const i64 1)))))
     (return (const i64 -1)))
 
+  (fn cache_vec_of
+    (params (h i64)) (ret i64) (effects alloc)
+    (let lo (vec.get_u32 h (const u64 8) (const u32 0)))
+    (let hi (vec.get_u32 h (const u64 9) (const u32 0)))
+    (let cv (bor (cast wrap u64 lo) (shl (cast wrap u64 hi) (const u64 32))))
+    (if (gt cv (const u64 0)) (do (return (cast wrap i64 cv))) (do))
+    (let nv (vec.new_u32 (const u64 32)))
+    (if (le nv (const i64 0)) (do (return (const i64 0))) (do))
+    (call set2_cell h (const u64 8) (cast wrap u32 nv) (cast wrap u32 (shr (cast wrap u64 nv) (const u64 32))))
+    (return nv))
+
   (fn array_child
     (params (h i64) (arr_idx i64) (idx u64)) (ret i64) (effects alloc)
-    (let cnt (cast wrap u64 (call node_field h arr_idx (const u64 4))))
+    (let cnt (cast wrap u64 (call node_word h arr_idx (const u64 3))))
     (if (ge idx cnt) (do (return (const i64 -1))) (do))
-    (let child (cast wrap i64 (call node_field h arr_idx (const u64 3))))
-    (if (eq child (const i64 4294967295)) (do (return (const i64 -1))) (do))
+    (let cv (call cache_vec_of h))
+    (if (le cv (const i64 0)) (do (return (const i64 -1))) (do))
+    (let clen (vec.len_u32 cv))
+    (let off (const u64 0))
+    (let found (const u64 0))
+    (while (lt off clen) (do
+      (if (eq (cast wrap i64 (vec.get_u32 cv off (const u32 0))) arr_idx)
+        (do (set found (add off (const u64 2))) (break)) (do))
+      (set off (add (add off (const u64 2)) (cast wrap u64 (vec.get_u32 cv (add off (const u64 1)) (const u32 0)))))))
+    (if (ne found (const u64 0)) (do
+      (return (cast wrap i64 (vec.get_u32 cv (add found idx) (const u32 0))))) (do))
+    (let rr1 (vec.push_u32 cv (cast wrap u32 arr_idx)))
+    (let rr2 (vec.push_u32 cv (cast wrap u32 cnt)))
+    (let child (add arr_idx (const i64 1)))
     (let i (const u64 0))
-    (while (lt i idx) (do
-      (set child (cast wrap i64 (call node_field h child (const u64 5))))
-      (if (eq child (const i64 4294967295)) (do (return (const i64 -1))) (do))
+    (while (lt i cnt) (do
+      (let rr3 (vec.push_u32 cv (cast wrap u32 child)))
+      (drop rr3)
+      (set child (call next_sibling h child))
       (set i (add i (const u64 1)))))
-    (return child))
+    (drop rr1) (drop rr2)
+    (return (cast wrap i64 (vec.get_u32 cv (add (add clen (const u64 2)) idx) (const u32 0)))))
 
   (fn find_path_native
     (params (h i64) (path string)) (ret i64) (effects alloc)
@@ -1530,10 +1529,8 @@
     (let plen (cast wrap i64 (str.len path)))
     (if (eq plen (const i64 0)) (do (return node)) (do))
     (let sh (call src_handle_of h))
-    (let plo2 (vec.get_u32 h (const u64 6) (const u32 0)))
-    (let phi2 (vec.get_u32 h (const u64 7) (const u32 0)))
-    (let pid2 (cast wrap i64 (bor (cast wrap u64 plo2) (shl (cast wrap u64 phi2) (const u64 32)))))
-    (let src (str.pinned pid2))
+    (let pid (call source_pin_of h))
+    (let src (str.pinned pid))
     (let pidx (const i64 0))
     (let seg_start (const i64 0))
     (let seg_len (const i64 0))
@@ -1553,7 +1550,7 @@
       (while (and (lt pidx plen) (ne (str.byte_at path (cast wrap u64 pidx)) sl)) (do
         (set pidx (add pidx (const i64 1)))))
       (set seg_len (sub pidx seg_start))
-      (set kind (band (call node_field h node (const u64 0)) (const u32 7)))
+      (set kind (band (call node_word h node (const u64 0)) (const u32 7)))
       (if (eq kind (const u32 7)) (do
         (set child (call find_member h src sh node path seg_start seg_len))
         (if (lt child (const i64 0)) (do (return (const i64 -1))) (do))
@@ -1586,36 +1583,36 @@
     (params (h i64) (path string)) (ret u32) (effects alloc)
     (let node (call find_path_native h path))
     (if (lt node (const i64 0)) (do (return (const u32 0))) (do))
-    (return (band (call node_field h node (const u64 0)) (const u32 7))))
+    (return (band (call node_word h node (const u64 0)) (const u32 7))))
 
   (fn path_len_native
     (params (h i64) (path string)) (ret i64) (effects alloc)
     (let node (call find_path_native h path))
     (if (lt node (const i64 0)) (do (return (const i64 -1))) (do))
-    (let kind (band (call node_field h node (const u64 0)) (const u32 7)))
+    (let kind (band (call node_word h node (const u64 0)) (const u32 7)))
     (if (or (eq kind (const u32 6)) (eq kind (const u32 7)))
-      (do (return (cast wrap i64 (call node_field h node (const u64 4))))) (do))
+      (do (return (cast wrap i64 (call node_word h node (const u64 3))))) (do))
     (return (const i64 -1)))
 
   (fn path_u64_native
     (params (h i64) (path string) (fallback u64)) (ret u64) (effects alloc)
     (let node (call find_path_native h path))
     (if (lt node (const i64 0)) (do (return fallback)) (do))
-    (let kf (call node_field h node (const u64 0)))
+    (let kf (call node_word h node (const u64 0)))
     (if (ne (band kf (const u32 7)) (const u32 3)) (do (return fallback)) (do))
     (if (ne (band kf (const u32 16)) (const u32 0)) (do (return fallback)) (do))
-    (let lo (call node_field h node (const u64 3)))
-    (let hi (call node_field h node (const u64 4)))
+    (let lo (call node_word h node (const u64 2)))
+    (let hi (call node_word h node (const u64 3)))
     (return (bor (cast wrap u64 lo) (shl (cast wrap u64 hi) (const u64 32)))))
 
   (fn path_i64_native
     (params (h i64) (path string) (fallback i64)) (ret i64) (effects alloc)
     (let node (call find_path_native h path))
     (if (lt node (const i64 0)) (do (return fallback)) (do))
-    (let kf (call node_field h node (const u64 0)))
+    (let kf (call node_word h node (const u64 0)))
     (if (ne (band kf (const u32 7)) (const u32 3)) (do (return fallback)) (do))
-    (let lo (call node_field h node (const u64 3)))
-    (let hi (call node_field h node (const u64 4)))
+    (let lo (call node_word h node (const u64 2)))
+    (let hi (call node_word h node (const u64 3)))
     (let raw (bor (cast wrap u64 lo) (shl (cast wrap u64 hi) (const u64 32))))
     (if (ne (band kf (const u32 16)) (const u32 0))
       (do (return (cast wrap i64 raw))) (do))
@@ -1627,20 +1624,18 @@
     (params (h i64) (path string) (fallback f64)) (ret f64) (effects alloc)
     (let node (call find_path_native h path))
     (if (lt node (const i64 0)) (do (return fallback)) (do))
-    (let kf (call node_field h node (const u64 0)))
+    (let kf (call node_word h node (const u64 0)))
     (let kind (band kf (const u32 7)))
     (if (eq kind (const u32 4)) (do
-      (let off (call node_field h node (const u64 3)))
-      (let len (call node_field h node (const u64 4)))
-      (let plo3 (vec.get_u32 h (const u64 6) (const u32 0)))
-      (let phi3 (vec.get_u32 h (const u64 7) (const u32 0)))
-      (let pid3 (cast wrap i64 (bor (cast wrap u64 plo3) (shl (cast wrap u64 phi3) (const u64 32)))))
+      (let off (call node_word h node (const u64 2)))
+      (let len (call node_word h node (const u64 3)))
+      (let pid3 (call source_pin_of h))
       (let src3 (str.pinned pid3))
       (let tok (str.slice src3 (cast wrap u64 off) (cast wrap u64 len)))
       (return (str.parse_f64_or tok fallback))) (do))
     (if (eq kind (const u32 3)) (do
-      (let lo (call node_field h node (const u64 3)))
-      (let hi (call node_field h node (const u64 4)))
+      (let lo (call node_word h node (const u64 2)))
+      (let hi (call node_word h node (const u64 3)))
       (let raw (bor (cast wrap u64 lo) (shl (cast wrap u64 hi) (const u64 32))))
       (if (ne (band kf (const u32 16)) (const u32 0)) (do
         (let raw_s (cast wrap i64 raw))
@@ -1652,25 +1647,23 @@
     (params (h i64) (path string) (fallback bool)) (ret bool) (effects alloc)
     (let node (call find_path_native h path))
     (if (lt node (const i64 0)) (do (return fallback)) (do))
-    (let kf (call node_field h node (const u64 0)))
+    (let kf (call node_word h node (const u64 0)))
     (if (ne (band kf (const u32 7)) (const u32 2)) (do (return fallback)) (do))
-    (return (ne (call node_field h node (const u64 3)) (const u32 0))))
+    (return (ne (call node_word h node (const u64 2)) (const u32 0))))
 
   (fn path_string_native
     (params (h i64) (path string) (fallback string)) (ret string) (effects alloc)
     (let node (call find_path_native h path))
     (if (lt node (const i64 0)) (do (return fallback)) (do))
-    (let kf (call node_field h node (const u64 0)))
+    (let kf (call node_word h node (const u64 0)))
     (if (ne (band kf (const u32 7)) (const u32 5)) (do (return fallback)) (do))
-    (let off (call node_field h node (const u64 3)))
-    (let len (call node_field h node (const u64 4)))
+    (let off (call node_word h node (const u64 2)))
+    (let len (call node_word h node (const u64 3)))
     (if (ne (band off (const u32 2147483648)) (const u32 0)) (do
       (let sh (call src_handle_of h))
       (let base (band off (const u32 2147483647)))
       (return (vec.slice_to_string_u32 sh (cast wrap u64 base) (cast wrap u64 len)))) (do))
-    (let plo4 (vec.get_u32 h (const u64 6) (const u32 0)))
-    (let phi4 (vec.get_u32 h (const u64 7) (const u32 0)))
-    (let pid4 (cast wrap i64 (bor (cast wrap u64 plo4) (shl (cast wrap u64 phi4) (const u64 32)))))
+    (let pid4 (call source_pin_of h))
     (let src4 (str.pinned pid4))
     (return (str.slice src4 (cast wrap u64 off) (cast wrap u64 len))))
 
@@ -1693,6 +1686,10 @@
         (let phi (vec.get_u32 h (const u64 7) (const u32 0)))
         (let pid (cast wrap i64 (bor (cast wrap u64 plo) (shl (cast wrap u64 phi) (const u64 32)))))
         (str.unpin pid)
+        (let clo (vec.get_u32 h (const u64 8) (const u32 0)))
+        (let chi (vec.get_u32 h (const u64 9) (const u32 0)))
+        (let cv (cast wrap i64 (bor (cast wrap u64 clo) (shl (cast wrap u64 chi) (const u64 32)))))
+        (if (gt cv (const i64 0)) (do (vec.free_u32 cv)) (do))
         (let sh (call src_handle_of h))
         (if (gt sh (const i64 0)) (do (vec.free_u32 sh)) (do))
         (vec.free_u32 h)) (do))
@@ -1705,7 +1702,7 @@
     (if (call backend_is "json" "native") (do
       (if (not (call valid_handle_native h)) (do (return (const u32 0))) (do))
       (let root (cast wrap i64 (vec.get_u32 h (const u64 4) (const u32 0))))
-      (return (band (call node_field h root (const u64 0)) (const u32 7)))) (do))
+      (return (band (call node_word h root (const u64 0)) (const u32 7)))) (do))
     (return (json.type h)))
 
   (fn path_type
