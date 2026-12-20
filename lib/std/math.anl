@@ -299,6 +299,17 @@
       (set i (add i (const u64 1)))))
     (return (not composite)))
 
+  (fn next_prime_u64
+    (doc "smallest prime >= x; returns 2 for x <= 2 and 0 above the largest u64 prime")
+    (params (x u64)) (ret u64) (effects)
+    (if (le x (const u64 2)) (do (return (const u64 2))) (do))
+    (if (gt x (const u64 18446744073709551557)) (do (return (const u64 0))) (do))
+    (let n (select (eq (band x (const u64 1)) (const u64 0)) (add x (const u64 1)) x))
+    (while (const bool true) (do
+      (if (call is_prime_u64 n) (do (return n)) (do))
+      (set n (add n (const u64 2)))))
+    (return (const u64 0)))
+
   (fn round_f64
     (doc "round to nearest integer, half away from zero")
     (params (x f64)) (ret f64) (effects)
