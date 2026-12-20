@@ -9,6 +9,8 @@ Nothing here relicenses third-party components.
 | Component | Location | Licence | Author | Source |
 | --- | --- | --- | --- | --- |
 | anjson (JSON DOM/validator/writer) | `lib/vendor/anjson/anjson.anl` | MIT | Antruly | [Antruly/anjson](https://github.com/Antruly/anjson) |
+| anhttp1 (HTTP/1.1 parser and chunked decoder) | `lib/vendor/anhttp1/` | MIT | Antruly | [Antruly/anhttp1](https://github.com/Antruly/anhttp1) |
+| anhttp2 (HTTP/2 frames, HPACK and connection) | `lib/vendor/anhttp2/` | MIT | Antruly | [Antruly/anhttp2](https://github.com/Antruly/anhttp2) |
 
 anjson is maintained as a standalone repository. The standard library vendors
 `src/anjson.anl` (with a file-header commit marker) and re-exports it through
@@ -16,6 +18,13 @@ anjson is maintained as a standalone repository. The standard library vendors
 `scripts/vendor_anjson.sh`. Other standard-library modules are written in
 AnLang and call runtime providers implemented in
 [Antruly/AnLangCode](https://github.com/Antruly/AnLangCode).
+
+`std.http1` and `std.http2` are thin adapters over the vendored copies of
+`Antruly/anhttp1/src/*.anl` and `Antruly/anhttp2/src/*.anl` (with per-file
+commit markers; `lib/vendor/anhttp1/bit.anl` forwards to `std.bit` for the
+upstream `sha256.anl` import). Sync them with `scripts/vendor_anhttp1.sh` and
+`scripts/vendor_anhttp2.sh`; regenerate the adapters with
+`scripts/gen_std_adapter.py`.
 
 ## System libraries used through the runtime
 

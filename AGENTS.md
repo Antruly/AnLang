@@ -16,6 +16,12 @@ implementation (`src/anjson.anl`). Sync the vendored file with
 `scripts/vendor_anjson.sh` instead of editing it by hand; the adapter keeps the
 original `std.json` exported names, signatures and effects.
 
+`lib/std/http1.anl` and `lib/std/http2.anl` are thin adapters over the vendored
+copies of the standalone Antruly/anhttp1 and Antruly/anhttp2 repositories under
+`lib/vendor/anhttp1/` and `lib/vendor/anhttp2/`. Sync them with
+`scripts/vendor_anhttp1.sh` and `scripts/vendor_anhttp2.sh`, then regenerate the
+adapters with `scripts/gen_std_adapter.py`; do not edit the adapters by hand.
+
 ## Rules
 
 - Standard-library functions are safe AnLang: no raw pointers, bounded inputs,

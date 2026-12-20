@@ -18,6 +18,14 @@ Entries are generated from conventional commit subjects.
 
 ### Added
 
+- `std.http1` and `std.http2` standard-library modules as thin adapters over the
+  vendored [Antruly/anhttp1](https://github.com/Antruly/anhttp1)
+  (`lib/vendor/anhttp1/`, `5d8accb12bf9`) and
+  [Antruly/anhttp2](https://github.com/Antruly/anhttp2)
+  (`lib/vendor/anhttp2/`, `1859dd0536f7`) implementations. Sync with
+  `scripts/vendor_anhttp1.sh` / `scripts/vendor_anhttp2.sh`; regenerate the
+  adapters with `scripts/gen_std_adapter.py` (re-exports all non-`main`
+  functions/types with original names, signatures and effects).
 - Official static website in `website/` published to GitHub Pages (`https://antruly.github.io/AnLang/`), with 3D code carousel, AI-led neural field animation, bilingual toggle and same-conditions benchmark charts.
 
 ## [0.1.0] - 2026-12-20
