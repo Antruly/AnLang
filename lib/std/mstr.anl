@@ -14,9 +14,9 @@
   ; buffer and tombstones the slot. Maximum live string capacity is 16 MiB.
   ;
   ; This stage implements pools, slot lifecycle, append/append_byte/
-  ; append_slice/append_range, replace, trim/trim_end, len/capacity,
-  ; clear/reset/reuse and free. slice, view, finish and dup are planned for
-  ; later stages and are not part of this module yet.
+  ; append_slice/append_range, replace, trim/trim_end, slice/view/finish/dup,
+  ; len/capacity, clear/reset/reuse and free. The std.strbuf engine
+  ; unification and benchmark remain planned for stage 11(d2).
 
   (fn max_cap
     (params) (ret u64) (effects)
@@ -573,6 +573,46 @@
       (do (return (const bool false)))
       (do))
     (return (bytes.store_u64_le pool (add so (const u64 16)) ended)))
+
+  (fn slot_data
+    (doc "load the data buffer handle from a resolved live slot offset")
+    (params (pool i64) (so u64)) (ret i64) (effects alloc)
+    (return (cast wrap i64
+      (bytes.load_u64_le pool (add so (const u64 8)) (const u64 0)))))
+
+  (fn slice
+    (doc "copy bytes [start, start+len) as an independent immutable string with safe clamping (start clamps to len, take = min(len, cur_len - clamped_start)); empty range or invalid/stale handle returns \"\"; does not change h or alias its buffer")
+    (params (pool i64) (h u64) (start u64) (len u64)) (ret string)
+    (effects alloc)
+    (let so (call slot_resolve pool h))
+    (if (eq so (const u64 0)) (do (return "")) (do))
+    (let data (call slot_data pool so))
+    (if (le data (const i64 0)) (do (return "")) (do))
+    (return (bytes.slice_to_string data start len)))
+
+  (fn view
+    (doc "zero-copy borrow view of bytes [start, start+len) with safe clamping; valid only until the next mutating or free operation on h, must not escape or be stored long-term; empty range or invalid/stale handle returns \"\"")
+    (params (pool i64) (h u64) (start u64) (len u64)) (ret string)
+    (effects alloc)
+    (let so (call slot_resolve pool h))
+    (if (eq so (const u64 0)) (do (return "")) (do))
+    (let data (call slot_data pool so))
+    (if (le data (const i64 0)) (do (return "")) (do))
+    (return (bytes.as_string data start len)))
+
+  (fn finish
+    (doc "copy the current content as an independent immutable string; does not modify or consume h, and later mutation or free of h does not affect the returned string; invalid/stale handle returns \"\"")
+    (params (pool i64) (h u64)) (ret string) (effects alloc)
+    (let so (call slot_resolve pool h))
+    (if (eq so (const u64 0)) (do (return "")) (do))
+    (let data (call slot_data pool so))
+    (if (le data (const i64 0)) (do (return "")) (do))
+    (return (bytes.to_string data)))
+
+  (fn dup
+    (doc "synonym of finish: copy the current content as an independent immutable string; invalid/stale handle returns \"\"")
+    (params (pool i64) (h u64)) (ret string) (effects alloc)
+    (return (call finish pool h)))
 
   (fn clear_live
     (params (pool i64) (h u64)) (ret bool) (effects alloc)
