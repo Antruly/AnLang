@@ -391,4 +391,15 @@
     (params (base f64) (exp f64)) (ret f64) (effects)
     (return (math.pow base exp)))
 
+  (fn prev_prime_u64
+    (doc "largest prime <= x; returns 0 for x < 2 and 2 for x = 2")
+    (params (x u64)) (ret u64) (effects)
+    (if (lt x (const u64 2)) (do (return (const u64 0))) (do))
+    (if (eq x (const u64 2)) (do (return (const u64 2))) (do))
+    (let n (select (eq (band x (const u64 1)) (const u64 0)) (sub x (const u64 1)) x))
+    (while (const bool true) (do
+      (if (call is_prime_u64 n) (do (return n)) (do))
+      (set n (sub n (const u64 2)))))
+    (return (const u64 0)))
+
 )
