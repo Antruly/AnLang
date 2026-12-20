@@ -1,0 +1,154 @@
+(anl 1
+  (module std.mem)
+
+  (fn max_cap
+    (params) (ret u64) (effects)
+    (return (const u64 16777216)))
+
+  (fn min_cap
+    (params) (ret u64) (effects)
+    (return (const u64 256)))
+
+  (fn header_len
+    (params) (ret u64) (effects)
+    (return (const u64 32)))
+
+  (fn magic
+    (params) (ret u64) (effects)
+    (return (const u64 4705782555407626289)))
+
+  (fn version
+    (params) (ret u64) (effects)
+    (return (const u64 1)))
+
+  (fn valid
+    (params (a i64)) (ret bool) (effects alloc)
+    (if (le a (const i64 0)) (do (return (const bool false))) (do))
+    (let blen (bytes.len a))
+    (if (lt blen (call header_len)) (do (return (const bool false))) (do))
+    (if (gt blen (add (call header_len) (call max_cap)))
+      (do (return (const bool false)))
+      (do))
+    (if (ne (bytes.load_u64_le a (const u64 0) (const u64 0)) (call magic))
+      (do (return (const bool false)))
+      (do))
+    (if (ne (bytes.load_u64_le a (const u64 8) (const u64 0)) (call version))
+      (do (return (const bool false)))
+      (do))
+    (let cap (bytes.load_u64_le a (const u64 16) (const u64 0)))
+    (if (lt cap (call min_cap)) (do (return (const bool false))) (do))
+    (if (gt cap (call max_cap)) (do (return (const bool false))) (do))
+    (if (ne (band cap (sub cap (const u64 1))) (const u64 0))
+      (do (return (const bool false)))
+      (do))
+    (let used (bytes.load_u64_le a (const u64 24)
+      (const u64 18446744073709551615)))
+    (if (gt used cap) (do (return (const bool false))) (do))
+    (let want (add (call header_len) cap))
+    (if (ne blen want) (do (return (const bool false))) (do))
+    (return (const bool true)))
+
+  (fn arena_new
+    (doc "create an arena with payload capacity rounded up to a power of two in [256, 16777216]; 0 selects 256; returns 0 on invalid capacity or allocation failure")
+    (params (initial_cap u64)) (ret i64) (effects alloc)
+    (if (gt initial_cap (call max_cap)) (do (return (const i64 0))) (do))
+    (let c (call min_cap))
+    (while (lt c initial_cap) (do
+      (set c (mul c (const u64 2)))))
+    (let total (add (call header_len) c))
+    (let a (bytes.new total))
+    (if (le a (const i64 0)) (do (return (const i64 0))) (do))
+    (if (not (bytes.set_len a total))
+      (do (bytes.free a) (return (const i64 0)))
+      (do))
+    (let s1 (bytes.store_u64_le a (const u64 0) (call magic)))
+    (let s2 (bytes.store_u64_le a (const u64 8) (call version)))
+    (let s3 (bytes.store_u64_le a (const u64 16) c))
+    (let s4 (bytes.store_u64_le a (const u64 24) (const u64 0)))
+    (if (not (and s1 (and s2 (and s3 s4))))
+      (do (bytes.free a) (return (const i64 0)))
+      (do))
+    (return a))
+
+  (fn arena_alloc
+    (doc "bump-allocate size bytes aligned to align in {1,2,4,8,16}; grows capacity by doubling up to 16777216 bytes; returns the absolute byte offset (>= 32) or 0 on failure without changing used/cap")
+    (params (a i64) (size u64) (align u64)) (ret u64) (effects alloc)
+    (if (not (call valid a)) (do (return (const u64 0))) (do))
+    (if (eq size (const u64 0)) (do (return (const u64 0))) (do))
+    (if (lt align (const u64 1)) (do (return (const u64 0))) (do))
+    (if (gt align (const u64 16)) (do (return (const u64 0))) (do))
+    (if (ne (band align (sub align (const u64 1))) (const u64 0))
+      (do (return (const u64 0)))
+      (do))
+    (let cap (bytes.load_u64_le a (const u64 16) (const u64 0)))
+    (let used (bytes.load_u64_le a (const u64 24) (const u64 0)))
+    (let am1 (sub align (const u64 1)))
+    (if (gt used (sub (const u64 18446744073709551615) am1))
+      (do (return (const u64 0)))
+      (do))
+    (let aligned (band (add used am1)
+      (sub (const u64 18446744073709551615) am1)))
+    (if (gt aligned (sub (const u64 18446744073709551615) size))
+      (do (return (const u64 0)))
+      (do))
+    (let end (add aligned size))
+    (if (gt end (call max_cap)) (do (return (const u64 0))) (do))
+    (if (gt end cap) (do
+      (let ncap cap)
+      (while (lt ncap end) (do
+        (set ncap (mul ncap (const u64 2)))
+        (if (gt ncap (call max_cap))
+          (do (set ncap (call max_cap)))
+          (do))))
+      (if (lt ncap end) (do (return (const u64 0))) (do))
+      (let total (add (call header_len) ncap))
+      (if (not (bytes.reserve a total)) (do (return (const u64 0))) (do))
+      (if (not (bytes.set_len a total)) (do (return (const u64 0))) (do))
+      (if (not (bytes.store_u64_le a (const u64 16) ncap))
+        (do (return (const u64 0)))
+        (do)))
+      (do))
+    (if (not (bytes.store_u64_le a (const u64 24) end))
+      (do (return (const u64 0)))
+      (do))
+    (return (add (call header_len) aligned)))
+
+  (fn arena_reset
+    (doc "set used bytes to 0 while keeping capacity and old data; returns false for an invalid handle")
+    (params (a i64)) (ret bool) (effects alloc)
+    (if (not (call valid a)) (do (return (const bool false))) (do))
+    (return (bytes.store_u64_le a (const u64 24) (const u64 0))))
+
+  (fn arena_used
+    (doc "return the number of used payload bytes; returns 0 for an invalid handle")
+    (params (a i64)) (ret u64) (effects alloc)
+    (if (not (call valid a)) (do (return (const u64 0))) (do))
+    (return (bytes.load_u64_le a (const u64 24) (const u64 0))))
+
+  (fn arena_checkpoint
+    (doc "return the rollback mark 32 + used (32 for an empty arena); returns 0 for an invalid handle")
+    (params (a i64)) (ret u64) (effects alloc)
+    (if (not (call valid a)) (do (return (const u64 0))) (do))
+    (let used (bytes.load_u64_le a (const u64 24) (const u64 0)))
+    (return (add (call header_len) used)))
+
+  (fn arena_restore
+    (doc "roll used back to mark - 32 when 32 <= mark <= 32 + used; returns false for an invalid handle or out-of-range mark without changing used")
+    (params (a i64) (mark u64)) (ret bool) (effects alloc)
+    (if (not (call valid a)) (do (return (const bool false))) (do))
+    (let hdr (call header_len))
+    (if (lt mark hdr) (do (return (const bool false))) (do))
+    (let used (bytes.load_u64_le a (const u64 24) (const u64 0)))
+    (let limit (add hdr used))
+    (if (gt mark limit) (do (return (const bool false))) (do))
+    (return (bytes.store_u64_le a (const u64 24) (sub mark hdr))))
+
+  (fn arena_free
+    (doc "validate the arena header and release its backing bytes buffer; returns false without freeing for invalid, forged, or already-freed handles")
+    (params (a i64)) (ret bool) (effects alloc)
+    (if (not (call valid a)) (do (return (const bool false))) (do))
+    (let poison (bytes.store_u64_le a (const u64 0) (const u64 0)))
+    (let shrink (bytes.set_len a (const u64 0)))
+    (bytes.free a)
+    (return (const bool true)))
+)
