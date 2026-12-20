@@ -66,6 +66,96 @@
     (params) (ret i64) (effects io)
     (return (os.errno)))
 
+  (fn read
+    (doc "single read(2) up to min(max_len, 16 MiB), retrying EINTR; returns empty string on EOF or error (errno preserved)")
+    (params (fd i64) (max_len u64)) (ret string) (effects io)
+    (return (os.read fd max_len)))
+
+  (fn write
+    (doc "write all bytes using write(2), retrying EINTR; returns bytes written so far or -1 on hard error")
+    (params (fd i64) (data string)) (ret i64) (effects io)
+    (return (os.write fd data)))
+
+  (fn file_open_read
+    (doc "open path read-only with O_CLOEXEC; returns fd or -1")
+    (params (path string)) (ret i64) (effects io)
+    (return (os.file_open_read path)))
+
+  (fn file_open_write
+    (doc "open path write-only, create/truncate with mode 0644 and O_CLOEXEC; returns fd or -1")
+    (params (path string)) (ret i64) (effects io)
+    (return (os.file_open_write path)))
+
+  (fn file_open_append
+    (doc "open path write-only, create/append with mode 0644 and O_CLOEXEC; returns fd or -1")
+    (params (path string)) (ret i64) (effects io)
+    (return (os.file_open_append path)))
+
+  (fn seek
+    (doc "lseek(fd, offset, whence); returns new offset or -1")
+    (params (fd i64) (offset i64) (whence u32)) (ret i64) (effects io)
+    (return (os.seek fd offset whence)))
+
+  (fn socket_stream
+    (doc "create non-blocking close-on-exec stream socket in domain; returns fd or -1")
+    (params (domain u32)) (ret i64) (effects io)
+    (return (os.socket_stream domain)))
+
+  (fn socket_dgram
+    (doc "create non-blocking close-on-exec datagram socket in domain; returns fd or -1")
+    (params (domain u32)) (ret i64) (effects io)
+    (return (os.socket_dgram domain)))
+
+  (fn bind_v4
+    (doc "bind socket fd to dotted-quad IPv4 address and port; true on success")
+    (params (fd i64) (ip string) (port u32)) (ret bool) (effects io)
+    (return (os.bind_v4 fd ip port)))
+
+  (fn listen
+    (doc "listen on socket fd with backlog clamped to 0..4096; true on success")
+    (params (fd i64) (backlog u32)) (ret bool) (effects io)
+    (return (os.listen fd backlog)))
+
+  (fn accept
+    (doc "accept4 with SOCK_NONBLOCK and SOCK_CLOEXEC, retrying EINTR; returns new fd or -1")
+    (params (fd i64)) (ret i64) (effects io)
+    (return (os.accept fd)))
+
+  (fn connect_v4
+    (doc "connect socket fd to dotted-quad IPv4 address and port; returns 0 or -1")
+    (params (fd i64) (ip string) (port u32)) (ret i64) (effects io)
+    (return (os.connect_v4 fd ip port)))
+
+  (fn send
+    (doc "send all bytes with MSG_NOSIGNAL on socket fd, retrying EINTR; returns bytes sent or -1")
+    (params (fd i64) (data string)) (ret i64) (effects io)
+    (return (os.send fd data)))
+
+  (fn recv
+    (doc "single recv(2) up to min(max_len, 16 MiB), retrying EINTR; returns empty string on EOF, EAGAIN, or error (errno preserved)")
+    (params (fd i64) (max_len u64)) (ret string) (effects io)
+    (return (os.recv fd max_len)))
+
+  (fn local_port
+    (doc "local IPv4 port in host byte order from getsockname; returns -1 on error")
+    (params (fd i64)) (ret i64) (effects io)
+    (return (os.local_port fd)))
+
+  (fn set_reuseaddr
+    (doc "set SO_REUSEADDR on socket fd; true on success")
+    (params (fd i64)) (ret bool) (effects io)
+    (return (os.set_reuseaddr fd)))
+
+  (fn socket_error
+    (doc "consume pending SO_ERROR from socket fd; returns error number (0 if connected) or -1")
+    (params (fd i64)) (ret i64) (effects io)
+    (return (os.socket_error fd)))
+
+  (fn shutdown
+    (doc "shutdown socket fd (0=read, 1=write, 2=both); true on success")
+    (params (fd i64) (how u32)) (ret bool) (effects io)
+    (return (os.shutdown fd how)))
+
   (fn read_event
     (doc "readable event mask bit")
     (params) (ret u32) (effects)
@@ -79,4 +169,34 @@
   (fn error_event
     (doc "error/hangup event mask bit")
     (params) (ret u32) (effects)
-    (return (const u32 4))))
+    (return (const u32 4)))
+
+  (fn af_unix
+    (doc "AF_UNIX address family")
+    (params) (ret u32) (effects)
+    (return (const u32 1)))
+
+  (fn af_inet
+    (doc "AF_INET address family")
+    (params) (ret u32) (effects)
+    (return (const u32 2)))
+
+  (fn af_inet6
+    (doc "AF_INET6 address family")
+    (params) (ret u32) (effects)
+    (return (const u32 10)))
+
+  (fn shut_read
+    (doc "SHUT_RD shutdown mode")
+    (params) (ret u32) (effects)
+    (return (const u32 0)))
+
+  (fn shut_write
+    (doc "SHUT_WR shutdown mode")
+    (params) (ret u32) (effects)
+    (return (const u32 1)))
+
+  (fn shut_both
+    (doc "SHUT_RDWR shutdown mode")
+    (params) (ret u32) (effects)
+    (return (const u32 2))))

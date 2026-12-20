@@ -1,12 +1,734 @@
 (anl 1
   (module std.errno)
 
-  (fn ok (params) (ret i64) (effects io) (return (const i64 0)))
-  (fn eperm (params) (ret i64) (effects io) (return (const i64 1)))
-  (fn enoent (params) (ret i64) (effects io) (return (const i64 2)))
-  (fn eio (params) (ret i64) (effects io) (return (const i64 5)))
-  (fn ebadf (params) (ret i64) (effects io) (return (const i64 9)))
-  (fn eacces (params) (ret i64) (effects io) (return (const i64 13)))
-  (fn eexist (params) (ret i64) (effects io) (return (const i64 17)))
-  (fn einval (params) (ret i64) (effects io) (return (const i64 22)))
-  (fn enospc (params) (ret i64) (effects io) (return (const i64 28))))
+  (fn ok
+    (doc "OK: success")
+    (params) (ret i64) (effects)
+    (return (const i64 0)))
+
+  (fn eperm
+    (doc "EPERM: operation not permitted")
+    (params) (ret i64) (effects)
+    (return (const i64 1)))
+
+  (fn enoent
+    (doc "ENOENT: no such file or directory")
+    (params) (ret i64) (effects)
+    (return (const i64 2)))
+
+  (fn esrch
+    (doc "ESRCH: no such process")
+    (params) (ret i64) (effects)
+    (return (const i64 3)))
+
+  (fn eintr
+    (doc "EINTR: interrupted system call")
+    (params) (ret i64) (effects)
+    (return (const i64 4)))
+
+  (fn eio
+    (doc "EIO: input/output error")
+    (params) (ret i64) (effects)
+    (return (const i64 5)))
+
+  (fn enxio
+    (doc "ENXIO: no such device or address")
+    (params) (ret i64) (effects)
+    (return (const i64 6)))
+
+  (fn e2big
+    (doc "E2BIG: argument list too long")
+    (params) (ret i64) (effects)
+    (return (const i64 7)))
+
+  (fn enoexec
+    (doc "ENOEXEC: exec format error")
+    (params) (ret i64) (effects)
+    (return (const i64 8)))
+
+  (fn ebadf
+    (doc "EBADF: bad file descriptor")
+    (params) (ret i64) (effects)
+    (return (const i64 9)))
+
+  (fn echild
+    (doc "ECHILD: no child processes")
+    (params) (ret i64) (effects)
+    (return (const i64 10)))
+
+  (fn eagain
+    (doc "EAGAIN: try again")
+    (params) (ret i64) (effects)
+    (return (const i64 11)))
+
+  (fn ewouldblock
+    (doc "EWOULDBLOCK: operation would block (alias of EAGAIN)")
+    (params) (ret i64) (effects)
+    (return (const i64 11)))
+
+  (fn enomem
+    (doc "ENOMEM: out of memory")
+    (params) (ret i64) (effects)
+    (return (const i64 12)))
+
+  (fn eacces
+    (doc "EACCES: permission denied")
+    (params) (ret i64) (effects)
+    (return (const i64 13)))
+
+  (fn efault
+    (doc "EFAULT: bad address")
+    (params) (ret i64) (effects)
+    (return (const i64 14)))
+
+  (fn enotblk
+    (doc "ENOTBLK: block device required")
+    (params) (ret i64) (effects)
+    (return (const i64 15)))
+
+  (fn ebusy
+    (doc "EBUSY: device or resource busy")
+    (params) (ret i64) (effects)
+    (return (const i64 16)))
+
+  (fn eexist
+    (doc "EEXIST: file exists")
+    (params) (ret i64) (effects)
+    (return (const i64 17)))
+
+  (fn exdev
+    (doc "EXDEV: cross-device link")
+    (params) (ret i64) (effects)
+    (return (const i64 18)))
+
+  (fn enodev
+    (doc "ENODEV: no such device")
+    (params) (ret i64) (effects)
+    (return (const i64 19)))
+
+  (fn enotdir
+    (doc "ENOTDIR: not a directory")
+    (params) (ret i64) (effects)
+    (return (const i64 20)))
+
+  (fn eisdir
+    (doc "EISDIR: is a directory")
+    (params) (ret i64) (effects)
+    (return (const i64 21)))
+
+  (fn einval
+    (doc "EINVAL: invalid argument")
+    (params) (ret i64) (effects)
+    (return (const i64 22)))
+
+  (fn enfile
+    (doc "ENFILE: file table overflow")
+    (params) (ret i64) (effects)
+    (return (const i64 23)))
+
+  (fn emfile
+    (doc "EMFILE: too many open files")
+    (params) (ret i64) (effects)
+    (return (const i64 24)))
+
+  (fn enotty
+    (doc "ENOTTY: not a typewriter")
+    (params) (ret i64) (effects)
+    (return (const i64 25)))
+
+  (fn etxtbsy
+    (doc "ETXTBSY: text file busy")
+    (params) (ret i64) (effects)
+    (return (const i64 26)))
+
+  (fn efbig
+    (doc "EFBIG: file too large")
+    (params) (ret i64) (effects)
+    (return (const i64 27)))
+
+  (fn enospc
+    (doc "ENOSPC: no space left on device")
+    (params) (ret i64) (effects)
+    (return (const i64 28)))
+
+  (fn espipe
+    (doc "ESPIPE: illegal seek")
+    (params) (ret i64) (effects)
+    (return (const i64 29)))
+
+  (fn erofs
+    (doc "EROFS: read-only file system")
+    (params) (ret i64) (effects)
+    (return (const i64 30)))
+
+  (fn emlink
+    (doc "EMLINK: too many links")
+    (params) (ret i64) (effects)
+    (return (const i64 31)))
+
+  (fn epipe
+    (doc "EPIPE: broken pipe")
+    (params) (ret i64) (effects)
+    (return (const i64 32)))
+
+  (fn edom
+    (doc "EDOM: math argument out of domain")
+    (params) (ret i64) (effects)
+    (return (const i64 33)))
+
+  (fn erange
+    (doc "ERANGE: math result not representable")
+    (params) (ret i64) (effects)
+    (return (const i64 34)))
+
+  (fn edeadlk
+    (doc "EDEADLK: resource deadlock would occur")
+    (params) (ret i64) (effects)
+    (return (const i64 35)))
+
+  (fn edeadlock
+    (doc "EDEADLOCK: resource deadlock (alias of EDEADLK)")
+    (params) (ret i64) (effects)
+    (return (const i64 35)))
+
+  (fn enametoolong
+    (doc "ENAMETOOLONG: file name too long")
+    (params) (ret i64) (effects)
+    (return (const i64 36)))
+
+  (fn enolck
+    (doc "ENOLCK: no record locks available")
+    (params) (ret i64) (effects)
+    (return (const i64 37)))
+
+  (fn enosys
+    (doc "ENOSYS: function not implemented")
+    (params) (ret i64) (effects)
+    (return (const i64 38)))
+
+  (fn enotempty
+    (doc "ENOTEMPTY: directory not empty")
+    (params) (ret i64) (effects)
+    (return (const i64 39)))
+
+  (fn eloop
+    (doc "ELOOP: too many levels of symbolic links")
+    (params) (ret i64) (effects)
+    (return (const i64 40)))
+
+  (fn enomsg
+    (doc "ENOMSG: no message of desired type")
+    (params) (ret i64) (effects)
+    (return (const i64 42)))
+
+  (fn eidrm
+    (doc "EIDRM: identifier removed")
+    (params) (ret i64) (effects)
+    (return (const i64 43)))
+
+  (fn echrng
+    (doc "ECHRNG: channel number out of range")
+    (params) (ret i64) (effects)
+    (return (const i64 44)))
+
+  (fn el2nsync
+    (doc "EL2NSYNC: level 2 not synchronized")
+    (params) (ret i64) (effects)
+    (return (const i64 45)))
+
+  (fn el3hlt
+    (doc "EL3HLT: level 3 halted")
+    (params) (ret i64) (effects)
+    (return (const i64 46)))
+
+  (fn el3rst
+    (doc "EL3RST: level 3 reset")
+    (params) (ret i64) (effects)
+    (return (const i64 47)))
+
+  (fn elnrng
+    (doc "ELNRNG: link number out of range")
+    (params) (ret i64) (effects)
+    (return (const i64 48)))
+
+  (fn eunatch
+    (doc "EUNATCH: protocol driver not attached")
+    (params) (ret i64) (effects)
+    (return (const i64 49)))
+
+  (fn enocsi
+    (doc "ENOCSI: no CSI structure available")
+    (params) (ret i64) (effects)
+    (return (const i64 50)))
+
+  (fn el2hlt
+    (doc "EL2HLT: level 2 halted")
+    (params) (ret i64) (effects)
+    (return (const i64 51)))
+
+  (fn ebade
+    (doc "EBADE: invalid exchange")
+    (params) (ret i64) (effects)
+    (return (const i64 52)))
+
+  (fn ebadr
+    (doc "EBADR: invalid request descriptor")
+    (params) (ret i64) (effects)
+    (return (const i64 53)))
+
+  (fn exfull
+    (doc "EXFULL: exchange full")
+    (params) (ret i64) (effects)
+    (return (const i64 54)))
+
+  (fn enoano
+    (doc "ENOANO: no anode")
+    (params) (ret i64) (effects)
+    (return (const i64 55)))
+
+  (fn ebadrqc
+    (doc "EBADRQC: invalid request code")
+    (params) (ret i64) (effects)
+    (return (const i64 56)))
+
+  (fn ebadslt
+    (doc "EBADSLT: invalid slot")
+    (params) (ret i64) (effects)
+    (return (const i64 57)))
+
+  (fn ebfont
+    (doc "EBFONT: bad font file format")
+    (params) (ret i64) (effects)
+    (return (const i64 59)))
+
+  (fn enostr
+    (doc "ENOSTR: device not a stream")
+    (params) (ret i64) (effects)
+    (return (const i64 60)))
+
+  (fn enodata
+    (doc "ENODATA: no data available")
+    (params) (ret i64) (effects)
+    (return (const i64 61)))
+
+  (fn etime
+    (doc "ETIME: timer expired")
+    (params) (ret i64) (effects)
+    (return (const i64 62)))
+
+  (fn enosr
+    (doc "ENOSR: out of streams resources")
+    (params) (ret i64) (effects)
+    (return (const i64 63)))
+
+  (fn enonet
+    (doc "ENONET: machine is not on the network")
+    (params) (ret i64) (effects)
+    (return (const i64 64)))
+
+  (fn enopkg
+    (doc "ENOPKG: package not installed")
+    (params) (ret i64) (effects)
+    (return (const i64 65)))
+
+  (fn eremote
+    (doc "EREMOTE: object is remote")
+    (params) (ret i64) (effects)
+    (return (const i64 66)))
+
+  (fn enolink
+    (doc "ENOLINK: link has been severed")
+    (params) (ret i64) (effects)
+    (return (const i64 67)))
+
+  (fn eadv
+    (doc "EADV: advertise error")
+    (params) (ret i64) (effects)
+    (return (const i64 68)))
+
+  (fn esrmnt
+    (doc "ESRMNT: srmount error")
+    (params) (ret i64) (effects)
+    (return (const i64 69)))
+
+  (fn ecomm
+    (doc "ECOMM: communication error on send")
+    (params) (ret i64) (effects)
+    (return (const i64 70)))
+
+  (fn eproto
+    (doc "EPROTO: protocol error")
+    (params) (ret i64) (effects)
+    (return (const i64 71)))
+
+  (fn emultihop
+    (doc "EMULTIHOP: multihop attempted")
+    (params) (ret i64) (effects)
+    (return (const i64 72)))
+
+  (fn edotdot
+    (doc "EDOTDOT: RFS specific error")
+    (params) (ret i64) (effects)
+    (return (const i64 73)))
+
+  (fn ebadmsg
+    (doc "EBADMSG: not a data message")
+    (params) (ret i64) (effects)
+    (return (const i64 74)))
+
+  (fn eoverflow
+    (doc "EOVERFLOW: value too large for defined data type")
+    (params) (ret i64) (effects)
+    (return (const i64 75)))
+
+  (fn enotuniq
+    (doc "ENOTUNIQ: name not unique on network")
+    (params) (ret i64) (effects)
+    (return (const i64 76)))
+
+  (fn ebadfd
+    (doc "EBADFD: file descriptor in bad state")
+    (params) (ret i64) (effects)
+    (return (const i64 77)))
+
+  (fn eremchg
+    (doc "EREMCHG: remote address changed")
+    (params) (ret i64) (effects)
+    (return (const i64 78)))
+
+  (fn elibacc
+    (doc "ELIBACC: cannot access a needed shared library")
+    (params) (ret i64) (effects)
+    (return (const i64 79)))
+
+  (fn elibbad
+    (doc "ELIBBAD: accessing a corrupted shared library")
+    (params) (ret i64) (effects)
+    (return (const i64 80)))
+
+  (fn elibscn
+    (doc "ELIBSCN: .lib section in a.out corrupted")
+    (params) (ret i64) (effects)
+    (return (const i64 81)))
+
+  (fn elibmax
+    (doc "ELIBMAX: attempting to link in too many shared libraries")
+    (params) (ret i64) (effects)
+    (return (const i64 82)))
+
+  (fn elibexec
+    (doc "ELIBEXEC: cannot exec a shared library directly")
+    (params) (ret i64) (effects)
+    (return (const i64 83)))
+
+  (fn eilseq
+    (doc "EILSEQ: illegal byte sequence")
+    (params) (ret i64) (effects)
+    (return (const i64 84)))
+
+  (fn erestart
+    (doc "ERESTART: interrupted system call should be restarted")
+    (params) (ret i64) (effects)
+    (return (const i64 85)))
+
+  (fn estrpipe
+    (doc "ESTRPIPE: streams pipe error")
+    (params) (ret i64) (effects)
+    (return (const i64 86)))
+
+  (fn eusers
+    (doc "EUSERS: too many users")
+    (params) (ret i64) (effects)
+    (return (const i64 87)))
+
+  (fn enotsock
+    (doc "ENOTSOCK: socket operation on non-socket")
+    (params) (ret i64) (effects)
+    (return (const i64 88)))
+
+  (fn edestaddrreq
+    (doc "EDESTADDRREQ: destination address required")
+    (params) (ret i64) (effects)
+    (return (const i64 89)))
+
+  (fn emsgsize
+    (doc "EMSGSIZE: message too long")
+    (params) (ret i64) (effects)
+    (return (const i64 90)))
+
+  (fn eprototype
+    (doc "EPROTOTYPE: protocol wrong type for socket")
+    (params) (ret i64) (effects)
+    (return (const i64 91)))
+
+  (fn enoprotoopt
+    (doc "ENOPROTOOPT: protocol not available")
+    (params) (ret i64) (effects)
+    (return (const i64 92)))
+
+  (fn eprotonosupport
+    (doc "EPROTONOSUPPORT: protocol not supported")
+    (params) (ret i64) (effects)
+    (return (const i64 93)))
+
+  (fn esocktnosupport
+    (doc "ESOCKTNOSUPPORT: socket type not supported")
+    (params) (ret i64) (effects)
+    (return (const i64 94)))
+
+  (fn eopnotsupp
+    (doc "EOPNOTSUPP: operation not supported")
+    (params) (ret i64) (effects)
+    (return (const i64 95)))
+
+  (fn enotsup
+    (doc "ENOTSUP: operation not supported (alias of EOPNOTSUPP)")
+    (params) (ret i64) (effects)
+    (return (const i64 95)))
+
+  (fn epfnosupport
+    (doc "EPFNOSUPPORT: protocol family not supported")
+    (params) (ret i64) (effects)
+    (return (const i64 96)))
+
+  (fn eafnosupport
+    (doc "EAFNOSUPPORT: address family not supported")
+    (params) (ret i64) (effects)
+    (return (const i64 97)))
+
+  (fn eaddrinuse
+    (doc "EADDRINUSE: address already in use")
+    (params) (ret i64) (effects)
+    (return (const i64 98)))
+
+  (fn eaddrnotavail
+    (doc "EADDRNOTAVAIL: cannot assign requested address")
+    (params) (ret i64) (effects)
+    (return (const i64 99)))
+
+  (fn enetdown
+    (doc "ENETDOWN: network is down")
+    (params) (ret i64) (effects)
+    (return (const i64 100)))
+
+  (fn enetunreach
+    (doc "ENETUNREACH: network is unreachable")
+    (params) (ret i64) (effects)
+    (return (const i64 101)))
+
+  (fn enetreset
+    (doc "ENETRESET: network dropped connection on reset")
+    (params) (ret i64) (effects)
+    (return (const i64 102)))
+
+  (fn econnaborted
+    (doc "ECONNABORTED: software caused connection abort")
+    (params) (ret i64) (effects)
+    (return (const i64 103)))
+
+  (fn econnreset
+    (doc "ECONNRESET: connection reset by peer")
+    (params) (ret i64) (effects)
+    (return (const i64 104)))
+
+  (fn enobufs
+    (doc "ENOBUFS: no buffer space available")
+    (params) (ret i64) (effects)
+    (return (const i64 105)))
+
+  (fn eisconn
+    (doc "EISCONN: transport endpoint is already connected")
+    (params) (ret i64) (effects)
+    (return (const i64 106)))
+
+  (fn enotconn
+    (doc "ENOTCONN: transport endpoint is not connected")
+    (params) (ret i64) (effects)
+    (return (const i64 107)))
+
+  (fn eshutdown
+    (doc "ESHUTDOWN: cannot send after transport endpoint shutdown")
+    (params) (ret i64) (effects)
+    (return (const i64 108)))
+
+  (fn etoomanyrefs
+    (doc "ETOOMANYREFS: too many references")
+    (params) (ret i64) (effects)
+    (return (const i64 109)))
+
+  (fn etimedout
+    (doc "ETIMEDOUT: connection timed out")
+    (params) (ret i64) (effects)
+    (return (const i64 110)))
+
+  (fn econnrefused
+    (doc "ECONNREFUSED: connection refused")
+    (params) (ret i64) (effects)
+    (return (const i64 111)))
+
+  (fn ehostdown
+    (doc "EHOSTDOWN: host is down")
+    (params) (ret i64) (effects)
+    (return (const i64 112)))
+
+  (fn ehostunreach
+    (doc "EHOSTUNREACH: no route to host")
+    (params) (ret i64) (effects)
+    (return (const i64 113)))
+
+  (fn ealready
+    (doc "EALREADY: operation already in progress")
+    (params) (ret i64) (effects)
+    (return (const i64 114)))
+
+  (fn einprogress
+    (doc "EINPROGRESS: operation now in progress")
+    (params) (ret i64) (effects)
+    (return (const i64 115)))
+
+  (fn estale
+    (doc "ESTALE: stale file handle")
+    (params) (ret i64) (effects)
+    (return (const i64 116)))
+
+  (fn euclean
+    (doc "EUCLEAN: structure needs cleaning")
+    (params) (ret i64) (effects)
+    (return (const i64 117)))
+
+  (fn efscorrupted
+    (doc "EFSCORRUPTED: filesystem is corrupted (alias of EUCLEAN)")
+    (params) (ret i64) (effects)
+    (return (const i64 117)))
+
+  (fn enotnam
+    (doc "ENOTNAM: not a XENIX named type file")
+    (params) (ret i64) (effects)
+    (return (const i64 118)))
+
+  (fn enavail
+    (doc "ENAVAIL: no XENIX semaphores available")
+    (params) (ret i64) (effects)
+    (return (const i64 119)))
+
+  (fn eisnam
+    (doc "EISNAM: is a named type file")
+    (params) (ret i64) (effects)
+    (return (const i64 120)))
+
+  (fn eremoteio
+    (doc "EREMOTEIO: remote I/O error")
+    (params) (ret i64) (effects)
+    (return (const i64 121)))
+
+  (fn edquot
+    (doc "EDQUOT: quota exceeded")
+    (params) (ret i64) (effects)
+    (return (const i64 122)))
+
+  (fn enomedium
+    (doc "ENOMEDIUM: no medium found")
+    (params) (ret i64) (effects)
+    (return (const i64 123)))
+
+  (fn emediumtype
+    (doc "EMEDIUMTYPE: wrong medium type")
+    (params) (ret i64) (effects)
+    (return (const i64 124)))
+
+  (fn ecanceled
+    (doc "ECANCELED: operation canceled")
+    (params) (ret i64) (effects)
+    (return (const i64 125)))
+
+  (fn enokey
+    (doc "ENOKEY: required key not available")
+    (params) (ret i64) (effects)
+    (return (const i64 126)))
+
+  (fn ekeyexpired
+    (doc "EKEYEXPIRED: key has expired")
+    (params) (ret i64) (effects)
+    (return (const i64 127)))
+
+  (fn ekeyrevoked
+    (doc "EKEYREVOKED: key has been revoked")
+    (params) (ret i64) (effects)
+    (return (const i64 128)))
+
+  (fn ekeyrejected
+    (doc "EKEYREJECTED: key was rejected by service")
+    (params) (ret i64) (effects)
+    (return (const i64 129)))
+
+  (fn eownerdead
+    (doc "EOWNERDEAD: owner died")
+    (params) (ret i64) (effects)
+    (return (const i64 130)))
+
+  (fn enotrecoverable
+    (doc "ENOTRECOVERABLE: state not recoverable")
+    (params) (ret i64) (effects)
+    (return (const i64 131)))
+
+  (fn erfkill
+    (doc "ERFKILL: operation not possible due to RF-kill")
+    (params) (ret i64) (effects)
+    (return (const i64 132)))
+
+  (fn ehwpoison
+    (doc "EHWPOISON: memory page has hardware error")
+    (params) (ret i64) (effects)
+    (return (const i64 133)))
+
+  (fn eftype
+    (doc "EFTYPE: wrong file type for the intended operation")
+    (params) (ret i64) (effects)
+    (return (const i64 134)))
+
+  (fn name
+    (doc "map a POSIX/Linux errno value to its symbolic name; unknown values return UNKNOWN")
+    (params (code i64)) (ret string) (effects)
+    (return
+      (if (eq code (const i64 0)) "OK"
+        (if (eq code (const i64 1)) "EPERM"
+        (if (eq code (const i64 2)) "ENOENT"
+        (if (eq code (const i64 3)) "ESRCH"
+        (if (eq code (const i64 4)) "EINTR"
+        (if (eq code (const i64 5)) "EIO"
+        (if (eq code (const i64 9)) "EBADF"
+        (if (eq code (const i64 11)) "EAGAIN"
+        (if (eq code (const i64 12)) "ENOMEM"
+        (if (eq code (const i64 13)) "EACCES"
+        (if (eq code (const i64 14)) "EFAULT"
+        (if (eq code (const i64 17)) "EEXIST"
+        (if (eq code (const i64 18)) "EXDEV"
+        (if (eq code (const i64 20)) "ENOTDIR"
+        (if (eq code (const i64 21)) "EISDIR"
+        (if (eq code (const i64 22)) "EINVAL"
+        (if (eq code (const i64 28)) "ENOSPC"
+        (if (eq code (const i64 32)) "EPIPE"
+        (if (eq code (const i64 34)) "ERANGE"
+        (if (eq code (const i64 36)) "ENAMETOOLONG"
+        (if (eq code (const i64 38)) "ENOSYS"
+        (if (eq code (const i64 39)) "ENOTEMPTY"
+        (if (eq code (const i64 40)) "ELOOP"
+        (if (eq code (const i64 61)) "ENODATA"
+        (if (eq code (const i64 75)) "EOVERFLOW"
+        (if (eq code (const i64 84)) "EILSEQ"
+        (if (eq code (const i64 88)) "ENOTSOCK"
+        (if (eq code (const i64 92)) "ENOPROTOOPT"
+        (if (eq code (const i64 95)) "EOPNOTSUPP"
+        (if (eq code (const i64 97)) "EAFNOSUPPORT"
+        (if (eq code (const i64 98)) "EADDRINUSE"
+        (if (eq code (const i64 99)) "EADDRNOTAVAIL"
+        (if (eq code (const i64 101)) "ENETUNREACH"
+        (if (eq code (const i64 104)) "ECONNRESET"
+        (if (eq code (const i64 110)) "ETIMEDOUT"
+        (if (eq code (const i64 111)) "ECONNREFUSED"
+        (if (eq code (const i64 113)) "EHOSTUNREACH"
+        (if (eq code (const i64 115)) "EINPROGRESS"
+        (if (eq code (const i64 116)) "ESTALE"
+        (if (eq code (const i64 122)) "EDQUOT"
+        "UNKNOWN"))))))))))))))))))))))))))))))))))))))))))
+)
