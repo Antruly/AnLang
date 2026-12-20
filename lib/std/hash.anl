@@ -544,4 +544,23 @@
     (set h (mul h (const u64 1609587929392839161)))
     (set h (bxor h (shr h (const u64 32))))
     (return h))
+
+  (fn crc16_arc
+    (doc "CRC-16/ARC checksum of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (let n (str.len s))
+    (let crc (const u32 0))
+    (let tbl (array u32
+      (const u32 0) (const u32 52225) (const u32 55297) (const u32 5120) (const u32 61441) (const u32 15360) (const u32 10240) (const u32 58369)
+      (const u32 40961) (const u32 27648) (const u32 30720) (const u32 46081) (const u32 20480) (const u32 39937) (const u32 34817) (const u32 17408)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set crc (bxor crc (cast wrap u32 (str.byte_at s i))))
+          (set crc (bxor (shr crc (const u32 4))
+            (with-index sl (band crc (const u32 15)) r (deref r) (const u32 0))))
+          (set crc (bxor (shr crc (const u32 4))
+            (with-index sl (band crc (const u32 15)) r (deref r) (const u32 0))))))
+        (const unit))))
+    (return (band crc (const u32 65535))))
 )
