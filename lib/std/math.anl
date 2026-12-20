@@ -402,4 +402,21 @@
       (set n (sub n (const u64 2)))))
     (return (const u64 0)))
 
+  (fn div_ceil_u64
+    (doc "unsigned 64-bit ceiling division; returns 0 when b is 0")
+    (params (a u64) (b u64)) (ret u64) (effects)
+    (if (eq b (const u64 0)) (do (return (const u64 0))) (do))
+    (let q (match (div a b) (ok v) v (err) (const u64 0)))
+    (let r (match (rem a b) (ok v) v (err) (const u64 0)))
+    (if (ne r (const u64 0)) (do (set q (add q (const u64 1)))) (do))
+    (return q))
+
+  (fn ceil_sqrt_u64
+    (doc "smallest r with r*r >= x; returns 0 for x = 0")
+    (params (x u64)) (ret u64) (effects)
+    (if (eq x (const u64 0)) (do (return (const u64 0))) (do))
+    (let r (call sqrt_u64 x))
+    (if (eq (mul r r) x) (do (return r)) (do))
+    (return (add r (const u64 1))))
+
 )
