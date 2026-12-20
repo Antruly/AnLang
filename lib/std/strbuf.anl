@@ -1,44 +1,42 @@
 (anl 1
   (module std.strbuf)
 
+  ; std.strbuf: compatibility string builder backed by the shared bytes
+  ; byte-buffer engine (see docs/MUTABLE_STRING.md section 4.3). The public
+  ; names, i64 handles and return semantics are unchanged from the previous
+  ; vec<u32> implementation. Handles carry no generation check; callers must
+  ; not use a handle after free. New code should use std.mstr.
+
   (fn new
     (doc "create a dynamic byte/string builder")
     (params (cap u64)) (ret i64) (effects alloc)
-    (return (vec.new_u32 cap)))
+    (return (bytes.new cap)))
 
   (fn append_byte
     (params (h i64) (b u32)) (ret bool) (effects alloc)
-    (return (vec.push_u32 h b)))
+    (return (bytes.append_u8 h b)))
 
   (fn append
     (doc "append string bytes to builder")
     (params (h i64) (s string)) (ret bool) (effects alloc)
-    (let n (str.len s))
-    (let i (const u64 0))
-    (let b (const u32 0))
-    (let ok (const bool true))
-    (while (and ok (lt i n)) (do
-      (set b (cast wrap u32 (str.byte_at s i)))
-      (set ok (vec.push_u32 h b))
-      (set i (add i (const u64 1)))))
-    (return ok))
+    (return (bytes.append_str h s)))
 
   (fn len
     (params (h i64)) (ret u64) (effects alloc)
-    (return (vec.len_u32 h)))
+    (return (bytes.len h)))
 
   (fn finish
     (params (h i64)) (ret string) (effects alloc)
-    (return (vec.to_string_u32 h)))
+    (return (bytes.to_string h)))
 
   (fn clear
     (params (h i64)) (ret unit) (effects alloc)
-    (vec.clear_u32 h)
+    (let cleared (bytes.truncate h (const u64 0)))
     (return (const unit)))
 
   (fn free
     (params (h i64)) (ret unit) (effects alloc)
-    (vec.free_u32 h)
+    (bytes.free h)
     (return (const unit)))
 
   (fn append_u64
@@ -97,12 +95,7 @@
       (do))
     (let stop end)
     (if (gt stop n) (do (set stop n)) (do))
-    (let i start)
-    (let ok (const bool true))
-    (while (and ok (lt i stop)) (do
-      (set ok (vec.push_u32 h (cast wrap u32 (str.byte_at s i))))
-      (set i (add i (const u64 1)))))
-    (return ok))
+    (return (bytes.append_range h s start stop)))
 
   (fn append_repeat
     (doc "append string repeated times times to builder")
@@ -124,7 +117,7 @@
     (let ok (const bool true))
     (let i (const u64 0))
     (while (and ok (lt i pad)) (do
-      (set ok (vec.push_u32 h (const u32 48)))
+      (set ok (bytes.append_u8 h (const u32 48)))
       (set i (add i (const u64 1)))))
     (if (not ok) (do (return (const bool false))) (do))
     (return (call append h s)))
