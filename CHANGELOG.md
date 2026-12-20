@@ -8,6 +8,14 @@ Entries are generated from conventional commit subjects.
 
 ## [Unreleased]
 
+### Changed
+
+- `std.json` implementation moved to the vendored copy of the standalone
+  [Antruly/anjson](https://github.com/Antruly/anjson) repository at
+  `lib/vendor/anjson/anjson.anl` (synced by `scripts/vendor_anjson.sh`);
+  `lib/std/json.anl` is now a thin forwarding adapter that preserves all exported
+  names, signatures and effects.
+
 ### Added
 
 - Official static website in `website/` published to GitHub Pages (`https://antruly.github.io/AnLang/`), with 3D code carousel, AI-led neural field animation, bilingual toggle and same-conditions benchmark charts.

@@ -4,10 +4,17 @@ The contents of this repository (language design documents, examples and the
 standard library under `lib/std/`) are licensed under the [MIT License](LICENSE).
 Nothing here relicenses third-party components.
 
-## No vendored third-party code
+## Vendored components
 
-This repository does not vendor third-party source code. Standard-library
-modules are written in AnLang and call runtime providers implemented in
+| Component | Location | Licence | Author | Source |
+| --- | --- | --- | --- | --- |
+| anjson (JSON DOM/validator/writer) | `lib/vendor/anjson/anjson.anl` | MIT | Antruly | [Antruly/anjson](https://github.com/Antruly/anjson) |
+
+anjson is maintained as a standalone repository. The standard library vendors
+`src/anjson.anl` (with a file-header commit marker) and re-exports it through
+`lib/std/json.anl` as the `std.json` module. Sync the vendored copy with
+`scripts/vendor_anjson.sh`. Other standard-library modules are written in
+AnLang and call runtime providers implemented in
 [Antruly/AnLangCode](https://github.com/Antruly/AnLangCode).
 
 ## System libraries used through the runtime

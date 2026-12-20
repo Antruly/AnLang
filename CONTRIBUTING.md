@@ -62,7 +62,9 @@ Validate standard-library changes against the full compiler suite
 `make sync-test`) from AnLangCode with this repository's `lib/std` checked out.
 If you add a module or function, update:
 
-- `lib/std/<module>.anl`
+- `lib/std/<module>.anl` (for `std.json`, edit the source in the standalone
+  Antruly/anjson repository and run `scripts/vendor_anjson.sh` to refresh
+  `lib/vendor/anjson/anjson.anl`; `lib/std/json.anl` is a thin adapter)
 - `docs/STDLIB.md` (API listing) and the design doc when the contract changes
 - examples/tests that demonstrate it
 - any synced list checked by `make sync-test` in AnLangCode
