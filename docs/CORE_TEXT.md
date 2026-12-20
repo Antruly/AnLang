@@ -262,6 +262,10 @@ place := $NAME
 | `(simd.splat_u8_32 %x)` | `u8x32` | 把 `u32` 的低 8 位（`x & 0xFF`）广播到全部 32 字节 |
 | `(simd.load_str16 %s %off)` | `u8x16` | 从 `%s`（`string`）的 `u64` 偏移 `%off` 起读取 16 字节；`off + i >= len(s)` 的位置读作 `0`，越界安全且无 UB |
 | `(simd.load_str32 %s %off)` | `u8x32` | 从 `%s`（`string`）的 `u64` 偏移 `%off` 起读取 32 字节；`off + i >= len(s)` 的位置读作 `0`，越界安全且无 UB |
+| `(simd.load_str16_unchecked %s %off)` | `u8x16` | 未检查读取 16 字节：调用者必须保证 `off + 16 <= len(s)`；LLVM 直接生成 `getelementptr` + `load <16 x i8>, align 1`（无越界分支/补零）；越界属未定义行为，解释器仍安全补 0 |
+| `(simd.load_str32_unchecked %s %off)` | `u8x32` | 未检查读取 32 字节：调用者必须保证 `off + 32 <= len(s)`；其余同 `simd.load_str16_unchecked` |
+| `(simd.shr_u8 %v %n)` | 同宽 | 逐字节逻辑右移：结果 `i` = `(v[i] >> n) & 0xFF`；`%n` 为 `u32`，`n >= 8` 时结果为全 0 |
+| `(simd.shl_u8 %v %n)` | 同宽 | 逐字节逻辑左移：结果 `i` = `(v[i] << n) & 0xFF`；`%n` 为 `u32`，`n >= 8` 时结果为全 0 |
 | `(simd.eq %a %b)` | 同宽 | 逐字节相等：真 `0xFF`，假 `0x00` |
 | `(simd.lt %a %b)` | 同宽 | 逐字节无符号 `a < b`：真 `0xFF`，假 `0x00` |
 | `(simd.gt %a %b)` | 同宽 | 逐字节无符号 `a > b`：真 `0xFF`，假 `0x00` |
@@ -272,7 +276,8 @@ place := $NAME
 | `(simd.extract %v %idx)` | `u32` | 取第 `idx` 字节（0..255）；`idx >= 16`（`u8x16`）或 `idx >= 32`（`u8x32`）返回 0 |
 
 - `simd.eq/lt/gt` 在 LLVM 后端生成目标无关的 `<16 x i8>`/`<32 x i8>` 比较并扩展为 `0xFF/0x00`；`simd.movemask` 用 `icmp slt` + `bitcast <16 x i1> to i16` / `<32 x i1> to i32`，在 x86-64 上可优化为 `pcmpeqb`/`pmovmskb`（`--cpu x86-64-v3|native` 时为 `vpcmpeqb`/`vpmovmskb` 的 ymm 形式）。
-- `simd.load_str16`/`simd.load_str32` 在偏移完整落在串内时执行 `load <16 x i8>`/`load <32 x i8>, align 1`，否则逐字节标量拼装并在末尾补 0；解释器与原生后端语义一致。
+- `simd.load_str16`/`simd.load_str32` 在偏移完整落在串内时执行 `load <16 x i8>`/`load <32 x i8>, align 1`，否则逐字节标量拼装并在末尾补 0；解释器与原生后端语义一致。`simd.load_str16_unchecked`/`simd.load_str32_unchecked` 直接发射一条 `load <N x i8>, align 1`，不生成越界分支或补零 helper；x86 上对应 `movdqu`/`vmovdqu`（基线 32 字节拆为两条 16 字节 load）。
+- `simd.shr_u8`/`simd.shl_u8` 在 LLVM 后端把 `%n` 广播为 `<N x i8>`（`n >= 8` 时选择零向量）并生成 `lshr/shl <N x i8>`；解释器逐字节移位，语义与原生一致。
 - `simd.shuffle_u8` 在 `--cpu x86-64-v2`（16 字节）或 `--cpu x86-64-v3|native`（16/32 字节）下使用 `@llvm.x86.ssse3.pshuf.b.128` / `@llvm.x86.avx2.pshuf.b` intrinsic；`--cpu baseline` 下无法保证 SSSE3/AVX2，后端改发等价的标量 IR helper（32 字节拆成两个 16 字节 lane helper），结果一致但较慢；`--cpu x86-64-v2` 的 32 字节 shuffle 由两个 16 字节 `pshufb` 组成。
 - `u8x16`/`u8x32` 值可以 `copy`/`move`/`store` 到局部槽，用于 `let` 绑定；不支持全局变量或结构体/枚举字段。
 
@@ -287,6 +292,10 @@ place := $NAME
 
 - LLVM 后端对 `copy_within_u32` 调用 `@llvm.memmove.p0.p0.i64`（无重叠要求），对 `fill_u32` 使用直接循环；解释器使用 `memmove` 与元素循环，边界与重叠语义和原生后端一致。
 - `vec.new_u32`/`push_u32`/`len_u32`/`get_u32`/`set_u32`/`pop_u32`/`clear_u32`/`reserve_u32`/`capacity_u32`/`shrink_u32`/`swap_u32`/`to_string_u32`/`free_u32` 语义见 `docs/STDLIB.md`。
+
+### 4.11 `bytes` 缓冲原语
+
+`bytes.*` 操作 `i64` 句柄指向的可变字节缓冲（`alloc` 效果；句柄 `<= 0` 视为无效）。新增原语包括 `bytes.get_u8`/`set_u8`（随机单字节读写，越界返回 fallback/`false`）、`bytes.copy_within`（按字节 `memmove` 语义、支持重叠，越界不改，LLVM 调用 `@llvm.memmove.p0.p0.i64`）、`bytes.slice_to_string`（安全截断后复制独立字符串）、`bytes.as_string`（零拷贝视图，仅在下一次修改句柄或 `free` 前有效且不得逃逸）、`bytes.truncate`/`bytes.reserve`（长度截断与容量预留）；签名、边界与效果语义见 `docs/STDLIB.md`。
 
 ## 5. 完整示例
 
