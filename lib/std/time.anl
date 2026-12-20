@@ -785,4 +785,49 @@
     (params (s string)) (ret i64) (effects)
     (return (call parse_rfc2822_or s (const i64 0))))
 
+  (fn format_iso8601_date_or
+    (doc "format Unix seconds as fixed 10-char UTC date YYYY-MM-DD (1970-01-01 through 9999-12-31); returns fallback out of range")
+    (params (t i64) (fallback string)) (ret string) (effects alloc)
+    (if (or (lt t (const i64 0)) (gt t (const i64 253402300799)))
+      (do (return fallback))
+      (do))
+    (let base (call format_iso8601_utc_or t fallback))
+    (let h (call new (const u64 16)))
+    (let ok (const bool true))
+    (let i (const u64 0))
+    (while (and ok (lt i (const u64 10))) (do
+      (set ok (call append_byte h (cast wrap u32 (call byte_at base i))))
+      (set i (add i (const u64 1)))))
+    (let out (call finish h))
+    (call free h)
+    (return out))
+
+  (fn format_iso8601_date
+    (doc "format Unix seconds as fixed 10-char UTC date YYYY-MM-DD; returns empty string out of range")
+    (params (t i64)) (ret string) (effects alloc)
+    (return (call format_iso8601_date_or t "")))
+
+  (fn parse_iso8601_date_or
+    (doc "strictly parse fixed 10-char UTC date YYYY-MM-DD (1970-01-01 through 9999-12-31) to Unix seconds at 00:00:00Z; returns fallback on malformed or invalid input")
+    (params (s string) (fallback i64)) (ret i64) (effects)
+    (if (ne (call length s) (const u64 10)) (do (return fallback)) (do))
+    (if (ne (call byte_at s (const u64 4)) (const u8 45)) (do (return fallback)) (do))
+    (if (ne (call byte_at s (const u64 7)) (const u8 45)) (do (return fallback)) (do))
+    (let year (call parse_fixed_digits s (const u64 0) (const u64 4)))
+    (let month (call parse_fixed_digits s (const u64 5) (const u64 2)))
+    (let day (call parse_fixed_digits s (const u64 8) (const u64 2)))
+    (if (or (lt year (const i64 1970)) (gt year (const i64 9999)))
+      (do (return fallback)) (do))
+    (if (or (lt month (const i64 1)) (gt month (const i64 12)))
+      (do (return fallback)) (do))
+    (let dim (call days_in_month year month))
+    (if (or (lt day (const i64 1)) (gt day dim))
+      (do (return fallback)) (do))
+    (return (call utc_from_parts_or year month day (const i64 0) (const i64 0) (const i64 0) fallback)))
+
+  (fn parse_iso8601_date
+    (doc "strictly parse fixed 10-char UTC date YYYY-MM-DD to Unix seconds at 00:00:00Z; returns 0 on invalid input")
+    (params (s string)) (ret i64) (effects)
+    (return (call parse_iso8601_date_or s (const i64 0))))
+
 )
