@@ -447,6 +447,36 @@
     (params (iocp i64)) (ret bool) (effects io)
     (return (os.iocp_close iocp)))
 
+  (fn iocp_overlapped_recv
+    (doc "iocp_overlapped_recv(iocp i64, fd i64, max_len u64) -> bool (effects io): Windows: submit WSARecv on socket handle fd with a runtime-owned OVERLAPPED/WSABUF/buffer request record and nonzero generation-encoded token (max_len 1..16 MiB, else EINVAL); true when queued or immediately completed (collect via iocp_wait, data via iocp_recv_data); false with errno on validation/submission failure; ENOSYS on non-Windows (Windows real path target platform not verified)")
+    (params (iocp i64) (fd i64) (max_len u64)) (ret bool) (effects io)
+    (return (os.iocp_overlapped_recv iocp fd max_len)))
+
+  (fn iocp_overlapped_send
+    (doc "iocp_overlapped_send(iocp i64, fd i64, data string) -> bool (effects io): Windows: copy data into a runtime-owned request buffer and submit WSASend with a generation-encoded token (empty data sets EINVAL); true when queued or immediately completed; false with errno on validation/submission failure; ENOSYS on non-Windows (Windows real path target platform not verified)")
+    (params (iocp i64) (fd i64) (data string)) (ret bool) (effects io)
+    (return (os.iocp_overlapped_send iocp fd data)))
+
+  (fn iocp_overlapped_accept
+    (doc "iocp_overlapped_accept(iocp i64, listen_fd i64) -> bool (effects io): Windows: submit AcceptEx on listening socket handle listen_fd with a runtime-allocated address buffer and new overlapped socket; on harvest sets SO_UPDATE_ACCEPT_CONTEXT, registers the new socket in the Windows handle table and exposes its AnLang fd via iocp_event_fd; true when queued or immediately completed; false with errno on validation/submission failure; ENOSYS on non-Windows (Windows real path target platform not verified)")
+    (params (iocp i64) (listen_fd i64)) (ret bool) (effects io)
+    (return (os.iocp_overlapped_accept iocp listen_fd)))
+
+  (fn iocp_overlapped_connect
+    (doc "iocp_overlapped_connect(iocp i64, fd i64, ip string, port u32) -> bool (effects io): Windows: parse dotted-quad IPv4/port (port <= 65535, invalid sets EINVAL) and submit ConnectEx on a socket already bound by the caller (kernel WSAEINVAL maps to EINVAL); on harvest sets SO_UPDATE_CONNECT_CONTEXT; true when queued or immediately completed; false with errno on validation/submission failure; ENOSYS on non-Windows (Windows real path target platform not verified)")
+    (params (iocp i64) (fd i64) (ip string) (port u32)) (ret bool) (effects io)
+    (return (os.iocp_overlapped_connect iocp fd ip port)))
+
+  (fn iocp_event_fd
+    (doc "iocp_event_fd(i u64) -> i64 (effects io): AnLang fd of the new socket harvested for accept completion entry i from the last iocp_wait on this thread (nonzero only for a successful accept completion; 0 for other events or out of range); ENOSYS stub returns 0 on non-Windows")
+    (params (i u64)) (ret i64) (effects io)
+    (return (os.iocp_event_fd i)))
+
+  (fn iocp_recv_data
+    (doc "iocp_recv_data(i u64) -> string (effects io): received bytes of recv completion entry i from the last iocp_wait on this thread (length iocp_event_bytes(i); empty string for non-recv events, zero bytes or out of range); the ready-buffer copy is released when the next iocp_wait overwrites the thread-local ready buffer; ENOSYS stub returns empty string on non-Windows")
+    (params (i u64)) (ret string) (effects io)
+    (return (os.iocp_recv_data i)))
+
   (fn read_event
     (doc "readable event mask bit")
     (params) (ret u32) (effects)
