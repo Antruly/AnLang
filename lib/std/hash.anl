@@ -114,4 +114,43 @@
         (const unit))))
     (return (band crc (const u32 65535))))
 
+  (fn crc64_xz
+    (doc "CRC-64/XZ checksum of string bytes")
+    (params (s string)) (ret u64) (effects)
+    (let n (str.len s))
+    (let crc (const u64 18446744073709551615))
+    (let x (const u64 0))
+    (let tbl (array u64
+      (const u64 0) (const u64 9051005139383707209) (const u64 18102010278767414418) (const u64 9704381199536204507) (const u64 7257036000092981153) (const u64 1814259000023245288) (const u64 11493583972846619443) (const u64 16292555063049989498)
+      (const u64 14514072000185962306) (const u64 13040162471224305931) (const u64 3628518000046490576) (const u64 5746791986423309721) (const u64 12527462061959317731) (const u64 15006518869663149738) (const u64 6263731030979658865) (const u64 3131865515489829432)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set x (bxor crc (cast wrap u64 (str.byte_at s i))))
+          (set crc (bxor (shr x (const u64 4))
+            (with-index sl (band x (const u64 15)) r (deref r) (const u64 0))))
+          (set crc (bxor (shr crc (const u64 4))
+            (with-index sl (band crc (const u64 15)) r (deref r) (const u64 0))))))
+        (const unit))))
+    (return (bitnot crc)))
+
+  (fn crc64_ecma
+    (doc "CRC-64/ECMA-182 checksum of string bytes")
+    (params (s string)) (ret u64) (effects)
+    (let n (str.len s))
+    (let crc (const u64 0))
+    (let tbl (array u64
+      (const u64 0) (const u64 4823603603198064275) (const u64 9647207206396128550) (const u64 14344283933443513269) (const u64 5274672035359026399) (const u64 847670339082705484) (const u64 14759040976900489721) (const u64 10241823793177474922)
+      (const u64 10549344070718052798) (const u64 15030250704074698541) (const u64 1695340678165410968) (const u64 6158653484774949387) (const u64 15804726273676621153) (const u64 11071337880091427826) (const u64 6824194888265062471) (const u64 2036903512645398228)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set crc (bxor crc (shl (cast wrap u64 (str.byte_at s i)) (const u64 56))))
+          (set crc (bxor (band (shl crc (const u64 4)) (const u64 18446744073709551615))
+            (with-index sl (band (shr crc (const u64 60)) (const u64 15)) r (deref r) (const u64 0))))
+          (set crc (bxor (band (shl crc (const u64 4)) (const u64 18446744073709551615))
+            (with-index sl (band (shr crc (const u64 60)) (const u64 15)) r (deref r) (const u64 0))))))
+        (const unit))))
+    (return crc))
+
 )
