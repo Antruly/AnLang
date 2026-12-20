@@ -1546,4 +1546,54 @@
     (call free h)
     (return out))
 
+  (fn base64_mime_encode
+    (doc "MIME base64 encode with padding, wrapped at 76 columns with LF")
+    (params (s string)) (ret string) (effects alloc)
+    (let enc (call base64_encode s))
+    (let n (str.len enc))
+    (if (eq n (const u64 0)) (do (return "")) (do))
+    (let h (call new (add (add n (call div_floor n)) (const u64 8))))
+    (let i (const u64 0))
+    (let j (const u64 0))
+    (let lim (const u64 0))
+    (let ok (const bool true))
+    (while (and ok (lt i n)) (do
+      (set lim (add i (const u64 76)))
+      (if (gt lim n) (do (set lim n)) (do))
+      (set j i)
+      (while (and ok (lt j lim)) (do
+        (set ok (call append_byte h (cast wrap u32 (str.byte_at enc j))))
+        (set j (add j (const u64 1)))))
+      (if ok (do (set ok (call append_byte h (const u32 10)))) (do))
+      (set i lim)))
+    (if (not ok) (do
+      (call free h)
+      (return ""))
+      (do))
+    (let out (call finish h))
+    (call free h)
+    (return out))
+
+  (fn base64_mime_decode_or
+    (doc "decode MIME base64 ignoring CR/LF, returning fallback on invalid input")
+    (params (s string) (fallback string)) (ret string) (effects alloc)
+    (let n (str.len s))
+    (let h (call new (add n (const u64 8))))
+    (let i (const u64 0))
+    (let c (const u32 0))
+    (let ok (const bool true))
+    (while (and ok (lt i n)) (do
+      (set c (cast wrap u32 (str.byte_at s i)))
+      (if (and (ne c (const u32 13)) (ne c (const u32 10)))
+        (do (set ok (call append_byte h c)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (if (not ok) (do
+      (call free h)
+      (return fallback))
+      (do))
+    (let t (call finish h))
+    (call free h)
+    (return (call base64_decode_or t fallback)))
+
 )
