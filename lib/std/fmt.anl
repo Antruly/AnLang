@@ -158,4 +158,38 @@
       (set out (str.concat out (str.slice s i (const u64 1))))
       (set i (add i (const u64 1)))))
     (return out))
+
+  (fn radix_u64
+    (doc "minimal lowercase representation in base 2..36; invalid base returns empty string")
+    (params (x u64) (base u64)) (ret string) (effects alloc)
+    (if (lt base (const u64 2)) (do (return "")) (do))
+    (if (gt base (const u64 36)) (do (return "")) (do))
+    (if (eq x (const u64 0)) (do (return "0")) (do))
+    (let digits "0123456789abcdefghijklmnopqrstuvwxyz")
+    (let out "")
+    (let t x)
+    (while (gt t (const u64 0)) (do
+      (let r (match (rem t base)
+               (ok v) v (err) (const u64 0)))
+      (set out (str.concat (str.slice digits r (const u64 1)) out))
+      (set t (match (div t base)
+               (ok v) v (err) (const u64 0)))))
+    (return out))
+
+  (fn radix_u64_upper
+    (doc "minimal uppercase representation in base 2..36; invalid base returns empty string")
+    (params (x u64) (base u64)) (ret string) (effects alloc)
+    (if (lt base (const u64 2)) (do (return "")) (do))
+    (if (gt base (const u64 36)) (do (return "")) (do))
+    (if (eq x (const u64 0)) (do (return "0")) (do))
+    (let digits "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+    (let out "")
+    (let t x)
+    (while (gt t (const u64 0)) (do
+      (let r (match (rem t base)
+               (ok v) v (err) (const u64 0)))
+      (set out (str.concat (str.slice digits r (const u64 1)) out))
+      (set t (match (div t base)
+               (ok v) v (err) (const u64 0)))))
+    (return out))
 )
