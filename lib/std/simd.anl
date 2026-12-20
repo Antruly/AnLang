@@ -129,4 +129,121 @@
           (do (set count (add count (const u64 1))))
           (do))
         (set i (add i (const u64 1)))))
-    (return count)))
+    (return count))
+
+  (fn splat_u8_32
+    (doc "broadcast the low 8 bits of b across 32 bytes (u8x32)")
+    (params (b u32)) (ret u8x32) (effects alloc)
+    (return (simd.splat_u8_32 b)))
+
+  (fn load_str32
+    (doc "load 32 bytes from s at byte offset off with zero padding past the end (u8x32)")
+    (params (s string) (off u64)) (ret u8x32) (effects alloc)
+    (return (simd.load_str32 s off)))
+
+  (fn shuffle_u8_16
+    (doc "byte-table lookup (pshufb); mask bytes with bit 7 set produce zero")
+    (params (v u8x16) (mask u8x16)) (ret u8x16) (effects alloc)
+    (return (simd.shuffle_u8 v mask)))
+
+  (fn shuffle_u8_32
+    (doc "byte-table lookup per 16-byte lane (vpshufb); mask bytes with bit 7 set produce zero")
+    (params (v u8x32) (mask u8x32)) (ret u8x32) (effects alloc)
+    (return (simd.shuffle_u8 v mask)))
+
+  (fn find_byte32
+    (doc "find one byte value at or after from using u8x32 SIMD; returns U64_MAX when not found")
+    (params (s string) (b u32) (from u64)) (ret u64) (effects alloc)
+    (let n (str.len s))
+    (if (ge from n)
+      (do (return (const u64 18446744073709551615)))
+      (do))
+    (let i from)
+    (let target (cast wrap u8 b))
+    (if (ge n (const u64 32))
+      (do
+        (let pat (simd.splat_u8_32 b))
+        (while (le i (sub n (const u64 32)))
+          (do
+            (let block (simd.load_str32 s i))
+            (let cmp (simd.eq block pat))
+            (let mask (simd.movemask cmp))
+            (if (ne mask (const u32 0))
+              (do
+                (let bit (cast wrap u64 (call ctz_u32 mask)))
+                (return (add i bit)))
+              (do))
+            (set i (add i (const u64 32))))))
+      (do))
+    (while (lt i n)
+      (do
+        (if (eq (str.byte_at s i) target)
+          (do (return i))
+          (do))
+        (set i (add i (const u64 1)))))
+    (return (const u64 18446744073709551615)))
+
+  (fn count_byte32
+    (doc "count occurrences of one byte value using u8x32 SIMD and a scalar tail")
+    (params (s string) (b u32)) (ret u64) (effects alloc)
+    (let n (str.len s))
+    (let count (const u64 0))
+    (let i (const u64 0))
+    (let target (cast wrap u8 b))
+    (if (ge n (const u64 32))
+      (do
+        (let pat (simd.splat_u8_32 b))
+        (while (le i (sub n (const u64 32)))
+          (do
+            (let block (simd.load_str32 s i))
+            (let cmp (simd.eq block pat))
+            (let mask (simd.movemask cmp))
+            (set count (add count (cast wrap u64 (call popcount_u32 mask))))
+            (set i (add i (const u64 32))))))
+      (do))
+    (while (lt i n)
+      (do
+        (if (eq (str.byte_at s i) target)
+          (do (set count (add count (const u64 1))))
+          (do))
+        (set i (add i (const u64 1)))))
+    (return count))
+
+  (fn find_any32
+    (doc "find the first byte in set at or after from using u8x32 SIMD; returns U64_MAX when not found")
+    (params (s string) (set string) (from u64)) (ret u64) (effects alloc)
+    (let n (str.len s))
+    (let setlen (str.len set))
+    (if (eq setlen (const u64 0))
+      (do (return (const u64 18446744073709551615)))
+      (do))
+    (if (ge from n)
+      (do (return (const u64 18446744073709551615)))
+      (do))
+    (if (gt setlen (const u64 8))
+      (do (return (call scalar_find_any s set from)))
+      (do))
+    (let i from)
+    (if (ge n (const u64 32))
+      (do
+        (while (le i (sub n (const u64 32)))
+          (do
+            (let block (simd.load_str32 s i))
+            (let hit (simd.splat_u8_32 (const u32 0)))
+            (let j (const u64 0))
+            (while (lt j setlen)
+              (do
+                (let sb (cast wrap u32 (str.byte_at set j)))
+                (let pat (simd.splat_u8_32 sb))
+                (let cmp (simd.eq block pat))
+                (set hit (simd.or hit cmp))
+                (set j (add j (const u64 1)))))
+            (let mask (simd.movemask hit))
+            (if (ne mask (const u32 0))
+              (do
+                (let bit (cast wrap u64 (call ctz_u32 mask)))
+                (return (add i bit)))
+              (do))
+            (set i (add i (const u64 32))))))
+      (do))
+    (return (call scalar_find_any s set i))))

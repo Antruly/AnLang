@@ -213,6 +213,16 @@
     (params (h i64)) (ret bool) (effects alloc)
     (return (vec.shrink_u32 h)))
 
+  (fn copy_within
+    (doc "memmove u32 elements within the vector; returns false without writing when out of bounds")
+    (params (h i64) (dst u64) (src u64) (n u64)) (ret bool) (effects alloc)
+    (return (vec.copy_within_u32 h dst src n)))
+
+  (fn fill_range
+    (doc "fill n u32 elements at dst with value; returns false without writing when out of bounds")
+    (params (h i64) (dst u64) (value u32) (n u64)) (ret bool) (effects alloc)
+    (return (vec.fill_u32 h dst value n)))
+
   (fn lower_bound
     (doc "first index with element >= key in ascending u32 vector; returns len if none")
     (params (h i64) (key u32)) (ret u64) (effects alloc)
