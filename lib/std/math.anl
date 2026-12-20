@@ -121,6 +121,66 @@
       (set e (shr e (const u64 1)))))
     (return result))
 
+  (fn lcm_u64
+    (doc "least common multiple with wrapping multiplication; 0 if either input is 0")
+    (params (a u64) (b u64)) (ret u64) (effects)
+    (if (eq a (const u64 0)) (do (return (const u64 0))) (do))
+    (if (eq b (const u64 0)) (do (return (const u64 0))) (do))
+    (let g (call gcd_u64 a b))
+    (let q (match (div a g) (ok v) v (err) (const u64 0)))
+    (return (mul q b)))
+
+  (fn mod_pow_u64
+    (doc "modular exponentiation without intermediate multiplication overflow")
+    (params (base u64) (exp u64) (mod u64)) (ret u64) (effects)
+    (if (eq mod (const u64 0)) (do (return (const u64 0))) (do))
+    (if (eq mod (const u64 1)) (do (return (const u64 0))) (do))
+    (let result (match (rem (const u64 1) mod) (ok v) v (err) (const u64 0)))
+    (let b (match (rem base mod) (ok v) v (err) (const u64 0)))
+    (let e exp)
+    (let mul_a (const u64 0))
+    (let mul_b (const u64 0))
+    (let mul_r (const u64 0))
+    (let sq_a (const u64 0))
+    (let sq_b (const u64 0))
+    (let sq_r (const u64 0))
+    (while (gt e (const u64 0)) (do
+      (if (eq (band e (const u64 1)) (const u64 1))
+        (do
+          (set mul_a result)
+          (set mul_b b)
+          (set mul_r (const u64 0))
+          (while (gt mul_b (const u64 0)) (do
+            (if (eq (band mul_b (const u64 1)) (const u64 1))
+              (do
+                (if (ge mul_a (sub mod mul_r))
+                  (do (set mul_r (sub mul_a (sub mod mul_r))))
+                  (do (set mul_r (add mul_r mul_a)))))
+              (do))
+            (if (ge mul_a (sub mod mul_a))
+              (do (set mul_a (sub mul_a (sub mod mul_a))))
+              (do (set mul_a (add mul_a mul_a))))
+            (set mul_b (shr mul_b (const u64 1)))))
+          (set result mul_r))
+        (do))
+      (set sq_a b)
+      (set sq_b b)
+      (set sq_r (const u64 0))
+      (while (gt sq_b (const u64 0)) (do
+        (if (eq (band sq_b (const u64 1)) (const u64 1))
+          (do
+            (if (ge sq_a (sub mod sq_r))
+              (do (set sq_r (sub sq_a (sub mod sq_r))))
+              (do (set sq_r (add sq_r sq_a)))))
+          (do))
+        (if (ge sq_a (sub mod sq_a))
+          (do (set sq_a (sub sq_a (sub mod sq_a))))
+          (do (set sq_a (add sq_a sq_a))))
+        (set sq_b (shr sq_b (const u64 1)))))
+      (set b sq_r)
+      (set e (shr e (const u64 1)))))
+    (return result))
+
   (fn min_f64
     (params (a f64) (b f64)) (ret f64) (effects)
     (return (select (lt a b) a b)))
@@ -191,6 +251,64 @@
       (set acc (mul acc (cast wrap u64 i)))
       (set i (add i (const u32 1)))))
     (return acc))
+
+  (fn is_prime_u64
+    (doc "deterministic Miller-Rabin primality test for all u64")
+    (params (x u64)) (ret bool) (effects)
+    (if (lt x (const u64 2)) (do (return (const bool false))) (do))
+    (let p (const u64 2))
+    (while (le p (const u64 37)) (do
+      (if (eq (match (rem x p) (ok v) v (err) (const u64 1)) (const u64 0))
+        (do (return (eq x p))) (do))
+      (set p (add p (const u64 1)))))
+    (let d (sub x (const u64 1)))
+    (let s (const u64 0))
+    (while (eq (band d (const u64 1)) (const u64 0)) (do
+      (set d (shr d (const u64 1)))
+      (set s (add s (const u64 1)))))
+    (let xm1 (sub x (const u64 1)))
+    (let a (const u64 0))
+    (let i (const u64 0))
+    (let y (const u64 0))
+    (let j (const u64 0))
+    (let passed (const bool false))
+    (let composite (const bool false))
+    (while (and (not composite) (lt i (const u64 7))) (do
+      (set a
+        (select (eq i (const u64 0)) (const u64 2)
+          (select (eq i (const u64 1)) (const u64 325)
+            (select (eq i (const u64 2)) (const u64 9375)
+              (select (eq i (const u64 3)) (const u64 28178)
+                (select (eq i (const u64 4)) (const u64 450775)
+                  (select (eq i (const u64 5)) (const u64 9780504)
+                    (const u64 1795265022))))))))
+      (if (ne (match (rem a x) (ok v) v (err) (const u64 0)) (const u64 0))
+        (do
+          (set y (call mod_pow_u64 a d x))
+          (if (and (ne y (const u64 1)) (ne y xm1))
+            (do
+              (set passed (const bool false))
+              (set j (const u64 1))
+              (while (and (not passed) (lt j s)) (do
+                (set y (call mod_pow_u64 y (const u64 2) x))
+                (if (eq y xm1) (do (set passed (const bool true))) (do))
+                (set j (add j (const u64 1)))))
+              (if (not passed) (do (set composite (const bool true))) (do)))
+            (do)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (return (not composite)))
+
+  (fn next_prime_u64
+    (doc "smallest prime >= x; returns 2 for x <= 2 and 0 above the largest u64 prime")
+    (params (x u64)) (ret u64) (effects)
+    (if (le x (const u64 2)) (do (return (const u64 2))) (do))
+    (if (gt x (const u64 18446744073709551557)) (do (return (const u64 0))) (do))
+    (let n (select (eq (band x (const u64 1)) (const u64 0)) (add x (const u64 1)) x))
+    (while (const bool true) (do
+      (if (call is_prime_u64 n) (do (return n)) (do))
+      (set n (add n (const u64 2)))))
+    (return (const u64 0)))
 
   (fn round_f64
     (doc "round to nearest integer, half away from zero")
@@ -272,5 +390,16 @@
     (doc "libm pow for f64 base and exponent")
     (params (base f64) (exp f64)) (ret f64) (effects)
     (return (math.pow base exp)))
+
+  (fn prev_prime_u64
+    (doc "largest prime <= x; returns 0 for x < 2 and 2 for x = 2")
+    (params (x u64)) (ret u64) (effects)
+    (if (lt x (const u64 2)) (do (return (const u64 0))) (do))
+    (if (eq x (const u64 2)) (do (return (const u64 2))) (do))
+    (let n (select (eq (band x (const u64 1)) (const u64 0)) (sub x (const u64 1)) x))
+    (while (const bool true) (do
+      (if (call is_prime_u64 n) (do (return n)) (do))
+      (set n (sub n (const u64 2)))))
+    (return (const u64 0)))
 
 )

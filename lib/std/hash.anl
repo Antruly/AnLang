@@ -114,4 +114,605 @@
         (const unit))))
     (return (band crc (const u32 65535))))
 
+  (fn crc64_xz
+    (doc "CRC-64/XZ checksum of string bytes")
+    (params (s string)) (ret u64) (effects)
+    (let n (str.len s))
+    (let crc (const u64 18446744073709551615))
+    (let x (const u64 0))
+    (let tbl (array u64
+      (const u64 0) (const u64 9051005139383707209) (const u64 18102010278767414418) (const u64 9704381199536204507) (const u64 7257036000092981153) (const u64 1814259000023245288) (const u64 11493583972846619443) (const u64 16292555063049989498)
+      (const u64 14514072000185962306) (const u64 13040162471224305931) (const u64 3628518000046490576) (const u64 5746791986423309721) (const u64 12527462061959317731) (const u64 15006518869663149738) (const u64 6263731030979658865) (const u64 3131865515489829432)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set x (bxor crc (cast wrap u64 (str.byte_at s i))))
+          (set crc (bxor (shr x (const u64 4))
+            (with-index sl (band x (const u64 15)) r (deref r) (const u64 0))))
+          (set crc (bxor (shr crc (const u64 4))
+            (with-index sl (band crc (const u64 15)) r (deref r) (const u64 0))))))
+        (const unit))))
+    (return (bitnot crc)))
+
+  (fn crc64_ecma
+    (doc "CRC-64/ECMA-182 checksum of string bytes")
+    (params (s string)) (ret u64) (effects)
+    (let n (str.len s))
+    (let crc (const u64 0))
+    (let tbl (array u64
+      (const u64 0) (const u64 4823603603198064275) (const u64 9647207206396128550) (const u64 14344283933443513269) (const u64 5274672035359026399) (const u64 847670339082705484) (const u64 14759040976900489721) (const u64 10241823793177474922)
+      (const u64 10549344070718052798) (const u64 15030250704074698541) (const u64 1695340678165410968) (const u64 6158653484774949387) (const u64 15804726273676621153) (const u64 11071337880091427826) (const u64 6824194888265062471) (const u64 2036903512645398228)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set crc (bxor crc (shl (cast wrap u64 (str.byte_at s i)) (const u64 56))))
+          (set crc (bxor (band (shl crc (const u64 4)) (const u64 18446744073709551615))
+            (with-index sl (band (shr crc (const u64 60)) (const u64 15)) r (deref r) (const u64 0))))
+          (set crc (bxor (band (shl crc (const u64 4)) (const u64 18446744073709551615))
+            (with-index sl (band (shr crc (const u64 60)) (const u64 15)) r (deref r) (const u64 0))))))
+        (const unit))))
+    (return crc))
+
+  (fn crc32_bzip2
+    (doc "CRC-32/BZIP2 checksum of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (let n (str.len s))
+    (let crc (const u32 4294967295))
+    (let tbl (array u32
+      (const u32 0) (const u32 79764919) (const u32 159529838) (const u32 222504665) (const u32 319059676) (const u32 398814059) (const u32 445009330) (const u32 507990021)
+      (const u32 638119352) (const u32 583659535) (const u32 797628118) (const u32 726387553) (const u32 890018660) (const u32 835552979) (const u32 1015980042) (const u32 944750013)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set crc (bxor crc (shl (cast wrap u32 (str.byte_at s i)) (const u32 24))))
+          (set crc (bxor (band (shl crc (const u32 4)) (const u32 4294967295))
+            (with-index sl (band (shr crc (const u32 28)) (const u32 15)) r (deref r) (const u32 0))))
+          (set crc (bxor (band (shl crc (const u32 4)) (const u32 4294967295))
+            (with-index sl (band (shr crc (const u32 28)) (const u32 15)) r (deref r) (const u32 0))))))
+        (const unit))))
+    (return (bitnot crc)))
+
+  (fn crc32_mpeg2
+    (doc "CRC-32/MPEG-2 checksum of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (let n (str.len s))
+    (let crc (const u32 4294967295))
+    (let tbl (array u32
+      (const u32 0) (const u32 79764919) (const u32 159529838) (const u32 222504665) (const u32 319059676) (const u32 398814059) (const u32 445009330) (const u32 507990021)
+      (const u32 638119352) (const u32 583659535) (const u32 797628118) (const u32 726387553) (const u32 890018660) (const u32 835552979) (const u32 1015980042) (const u32 944750013)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set crc (bxor crc (shl (cast wrap u32 (str.byte_at s i)) (const u32 24))))
+          (set crc (bxor (band (shl crc (const u32 4)) (const u32 4294967295))
+            (with-index sl (band (shr crc (const u32 28)) (const u32 15)) r (deref r) (const u32 0))))
+          (set crc (bxor (band (shl crc (const u32 4)) (const u32 4294967295))
+            (with-index sl (band (shr crc (const u32 28)) (const u32 15)) r (deref r) (const u32 0))))))
+        (const unit))))
+    (return crc))
+
+  (fn crc8_atm
+    (doc "CRC-8/ATM checksum of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (let n (str.len s))
+    (let crc (const u32 0))
+    (let tbl (array u32
+      (const u32 0) (const u32 7) (const u32 14) (const u32 9) (const u32 28) (const u32 27) (const u32 18) (const u32 21)
+      (const u32 56) (const u32 63) (const u32 54) (const u32 49) (const u32 36) (const u32 35) (const u32 42) (const u32 45)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set crc (bxor crc (cast wrap u32 (str.byte_at s i))))
+          (set crc (bxor (band (shl crc (const u32 4)) (const u32 255))
+            (with-index sl (band (shr crc (const u32 4)) (const u32 15)) r (deref r) (const u32 0))))
+          (set crc (bxor (band (shl crc (const u32 4)) (const u32 255))
+            (with-index sl (band (shr crc (const u32 4)) (const u32 15)) r (deref r) (const u32 0))))))
+        (const unit))))
+    (return crc))
+
+  (fn crc8_maxim
+    (doc "CRC-8/MAXIM-DOW checksum of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (let n (str.len s))
+    (let crc (const u32 0))
+    (let tbl (array u32
+      (const u32 0) (const u32 157) (const u32 35) (const u32 190) (const u32 70) (const u32 219) (const u32 101) (const u32 248)
+      (const u32 140) (const u32 17) (const u32 175) (const u32 50) (const u32 202) (const u32 87) (const u32 233) (const u32 116)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set crc (bxor crc (cast wrap u32 (str.byte_at s i))))
+          (set crc (bxor (shr crc (const u32 4))
+            (with-index sl (band crc (const u32 15)) r (deref r) (const u32 0))))
+          (set crc (bxor (shr crc (const u32 4))
+            (with-index sl (band crc (const u32 15)) r (deref r) (const u32 0))))))
+        (const unit))))
+    (return crc))
+
+  (fn murmur3_32
+    (doc "MurmurHash3 x86_32 non-cryptographic hash of string bytes")
+    (params (s string) (seed u32)) (ret u32) (effects)
+    (let n (str.len s))
+    (let h seed)
+    (let i (const u64 0))
+    (let k (const u32 0))
+    (let b (const u32 0))
+    (while (le (add i (const u64 4)) n) (do
+      (set k (cast wrap u32 (str.byte_at s i)))
+      (set b (cast wrap u32 (str.byte_at s (add i (const u64 1)))))
+      (set k (bor k (shl b (const u32 8))))
+      (set b (cast wrap u32 (str.byte_at s (add i (const u64 2)))))
+      (set k (bor k (shl b (const u32 16))))
+      (set b (cast wrap u32 (str.byte_at s (add i (const u64 3)))))
+      (set k (bor k (shl b (const u32 24))))
+      (set k (mul k (const u32 3432918353)))
+      (set k (bor (shl k (const u32 15)) (shr k (const u32 17))))
+      (set k (mul k (const u32 461845907)))
+      (set h (bxor h k))
+      (set h (bor (shl h (const u32 13)) (shr h (const u32 19))))
+      (set h (add (mul h (const u32 5)) (const u32 3864292196)))
+      (set i (add i (const u64 4)))))
+    (let tail (sub n i))
+    (if (gt tail (const u64 0)) (do
+      (set k (cast wrap u32 (str.byte_at s i)))
+      (if (gt tail (const u64 1)) (do
+        (set b (cast wrap u32 (str.byte_at s (add i (const u64 1)))))
+        (set k (bor k (shl b (const u32 8))))) (do))
+      (if (gt tail (const u64 2)) (do
+        (set b (cast wrap u32 (str.byte_at s (add i (const u64 2)))))
+        (set k (bor k (shl b (const u32 16))))) (do))
+      (set k (mul k (const u32 3432918353)))
+      (set k (bor (shl k (const u32 15)) (shr k (const u32 17))))
+      (set k (mul k (const u32 461845907)))
+      (set h (bxor h k))) (do))
+    (set h (bxor h (cast wrap u32 n)))
+    (set h (bxor h (shr h (const u32 16))))
+    (set h (mul h (const u32 2246822507)))
+    (set h (bxor h (shr h (const u32 13))))
+    (set h (mul h (const u32 3266489909)))
+    (set h (bxor h (shr h (const u32 16))))
+    (return h))
+
+  (fn xxhash32
+    (doc "xxHash32 non-cryptographic hash of string bytes")
+    (params (s string) (seed u32)) (ret u32) (effects)
+    (let n64 (str.len s))
+    (let n (cast wrap u32 n64))
+    (let h (const u32 0))
+    (let v1 (const u32 0))
+    (let v2 (const u32 0))
+    (let v3 (const u32 0))
+    (let v4 (const u32 0))
+    (let i (const u64 0))
+    (let k (const u32 0))
+    (let b (const u32 0))
+    (if (ge n (const u32 16)) (do
+      (set v1 (add (add seed (const u32 2654435761)) (const u32 2246822519)))
+      (set v2 (add seed (const u32 2246822519)))
+      (set v3 seed)
+      (set v4 (sub seed (const u32 2654435761)))
+      (while (le (add i (const u64 16)) n64) (do
+        (set k (cast wrap u32 (str.byte_at s i)))
+        (set b (cast wrap u32 (str.byte_at s (add i (const u64 1)))))
+        (set k (bor k (shl b (const u32 8))))
+        (set b (cast wrap u32 (str.byte_at s (add i (const u64 2)))))
+        (set k (bor k (shl b (const u32 16))))
+        (set b (cast wrap u32 (str.byte_at s (add i (const u64 3)))))
+        (set k (bor k (shl b (const u32 24))))
+        (set v1 (add v1 (mul k (const u32 2246822519))))
+        (set v1 (bor (shl v1 (const u32 13)) (shr v1 (const u32 19))))
+        (set v1 (mul v1 (const u32 2654435761)))
+        (set k (cast wrap u32 (str.byte_at s (add i (const u64 4)))))
+        (set b (cast wrap u32 (str.byte_at s (add i (const u64 5)))))
+        (set k (bor k (shl b (const u32 8))))
+        (set b (cast wrap u32 (str.byte_at s (add i (const u64 6)))))
+        (set k (bor k (shl b (const u32 16))))
+        (set b (cast wrap u32 (str.byte_at s (add i (const u64 7)))))
+        (set k (bor k (shl b (const u32 24))))
+        (set v2 (add v2 (mul k (const u32 2246822519))))
+        (set v2 (bor (shl v2 (const u32 13)) (shr v2 (const u32 19))))
+        (set v2 (mul v2 (const u32 2654435761)))
+        (set k (cast wrap u32 (str.byte_at s (add i (const u64 8)))))
+        (set b (cast wrap u32 (str.byte_at s (add i (const u64 9)))))
+        (set k (bor k (shl b (const u32 8))))
+        (set b (cast wrap u32 (str.byte_at s (add i (const u64 10)))))
+        (set k (bor k (shl b (const u32 16))))
+        (set b (cast wrap u32 (str.byte_at s (add i (const u64 11)))))
+        (set k (bor k (shl b (const u32 24))))
+        (set v3 (add v3 (mul k (const u32 2246822519))))
+        (set v3 (bor (shl v3 (const u32 13)) (shr v3 (const u32 19))))
+        (set v3 (mul v3 (const u32 2654435761)))
+        (set k (cast wrap u32 (str.byte_at s (add i (const u64 12)))))
+        (set b (cast wrap u32 (str.byte_at s (add i (const u64 13)))))
+        (set k (bor k (shl b (const u32 8))))
+        (set b (cast wrap u32 (str.byte_at s (add i (const u64 14)))))
+        (set k (bor k (shl b (const u32 16))))
+        (set b (cast wrap u32 (str.byte_at s (add i (const u64 15)))))
+        (set k (bor k (shl b (const u32 24))))
+        (set v4 (add v4 (mul k (const u32 2246822519))))
+        (set v4 (bor (shl v4 (const u32 13)) (shr v4 (const u32 19))))
+        (set v4 (mul v4 (const u32 2654435761)))
+        (set i (add i (const u64 16)))))
+      (set h (add (add (add
+        (bor (shl v1 (const u32 1)) (shr v1 (const u32 31)))
+        (bor (shl v2 (const u32 7)) (shr v2 (const u32 25))))
+        (bor (shl v3 (const u32 12)) (shr v3 (const u32 20))))
+        (bor (shl v4 (const u32 18)) (shr v4 (const u32 14)))))) (do
+      (set h (add seed (const u32 374761393)))))
+    (set h (add h n))
+    (while (le (add i (const u64 4)) n64) (do
+      (set k (cast wrap u32 (str.byte_at s i)))
+      (set b (cast wrap u32 (str.byte_at s (add i (const u64 1)))))
+      (set k (bor k (shl b (const u32 8))))
+      (set b (cast wrap u32 (str.byte_at s (add i (const u64 2)))))
+      (set k (bor k (shl b (const u32 16))))
+      (set b (cast wrap u32 (str.byte_at s (add i (const u64 3)))))
+      (set k (bor k (shl b (const u32 24))))
+      (set h (add h (mul k (const u32 3266489917))))
+      (set h (bor (shl h (const u32 17)) (shr h (const u32 15))))
+      (set h (mul h (const u32 668265263)))
+      (set i (add i (const u64 4)))))
+    (while (lt i n64) (do
+      (set b (cast wrap u32 (str.byte_at s i)))
+      (set h (add h (mul b (const u32 374761393))))
+      (set h (bor (shl h (const u32 11)) (shr h (const u32 21))))
+      (set h (mul h (const u32 2654435761)))
+      (set i (add i (const u64 1)))))
+    (set h (bxor h (shr h (const u32 15))))
+    (set h (mul h (const u32 2246822519)))
+    (set h (bxor h (shr h (const u32 13))))
+    (set h (mul h (const u32 3266489917)))
+    (set h (bxor h (shr h (const u32 16))))
+    (return h))
+
+  (fn siphash24
+    (doc "SipHash-2-4 keyed pseudorandom function of string bytes")
+    (params (s string) (k0 u64) (k1 u64)) (ret u64) (effects)
+    (let n (str.len s))
+    (let i (const u64 0))
+    (let j (const u64 0))
+    (let m (const u64 0))
+    (let b (const u64 0))
+    (let v0 (bxor k0 (const u64 8317987319222330741)))
+    (let v1 (bxor k1 (const u64 7237128888997146477)))
+    (let v2 (bxor k0 (const u64 7816392313619706465)))
+    (let v3 (bxor k1 (const u64 8387220255154660723)))
+    (while (le (add i (const u64 8)) n) (do
+      (set m (const u64 0))
+      (set j (const u64 0))
+      (while (lt j (const u64 8)) (do
+        (set m (bor m (band (shl (cast wrap u64 (str.byte_at s (add i j)))
+          (mul j (const u64 8))) (const u64 18446744073709551615))))
+        (set j (add j (const u64 1)))))
+      (set v3 (bxor v3 m))
+      (for r1 (const u64 0) (const u64 2) (do
+        (set v0 (add v0 v1))
+        (set v1 (bor (band (shl v1 (const u64 13)) (const u64 18446744073709551615))
+          (shr v1 (const u64 51))))
+        (set v1 (bxor v1 v0))
+        (set v0 (bor (band (shl v0 (const u64 32)) (const u64 18446744073709551615))
+          (shr v0 (const u64 32))))
+        (set v2 (add v2 v3))
+        (set v3 (bor (band (shl v3 (const u64 16)) (const u64 18446744073709551615))
+          (shr v3 (const u64 48))))
+        (set v3 (bxor v3 v2))
+        (set v0 (add v0 v3))
+        (set v3 (bor (band (shl v3 (const u64 21)) (const u64 18446744073709551615))
+          (shr v3 (const u64 43))))
+        (set v3 (bxor v3 v0))
+        (set v2 (add v2 v1))
+        (set v1 (bor (band (shl v1 (const u64 17)) (const u64 18446744073709551615))
+          (shr v1 (const u64 47))))
+        (set v1 (bxor v1 v2))
+        (set v2 (bor (band (shl v2 (const u64 32)) (const u64 18446744073709551615))
+          (shr v2 (const u64 32))))))
+      (set v0 (bxor v0 m))
+      (set i (add i (const u64 8)))))
+    (set b (shl (band n (const u64 255)) (const u64 56)))
+    (set j (const u64 0))
+    (while (lt (add i j) n) (do
+      (set b (bor b (band (shl (cast wrap u64 (str.byte_at s (add i j)))
+        (mul j (const u64 8))) (const u64 18446744073709551615))))
+      (set j (add j (const u64 1)))))
+    (set v3 (bxor v3 b))
+    (for r2 (const u64 0) (const u64 2) (do
+      (set v0 (add v0 v1))
+      (set v1 (bor (band (shl v1 (const u64 13)) (const u64 18446744073709551615))
+        (shr v1 (const u64 51))))
+      (set v1 (bxor v1 v0))
+      (set v0 (bor (band (shl v0 (const u64 32)) (const u64 18446744073709551615))
+        (shr v0 (const u64 32))))
+      (set v2 (add v2 v3))
+      (set v3 (bor (band (shl v3 (const u64 16)) (const u64 18446744073709551615))
+        (shr v3 (const u64 48))))
+      (set v3 (bxor v3 v2))
+      (set v0 (add v0 v3))
+      (set v3 (bor (band (shl v3 (const u64 21)) (const u64 18446744073709551615))
+        (shr v3 (const u64 43))))
+      (set v3 (bxor v3 v0))
+      (set v2 (add v2 v1))
+      (set v1 (bor (band (shl v1 (const u64 17)) (const u64 18446744073709551615))
+        (shr v1 (const u64 47))))
+      (set v1 (bxor v1 v2))
+      (set v2 (bor (band (shl v2 (const u64 32)) (const u64 18446744073709551615))
+        (shr v2 (const u64 32))))))
+    (set v0 (bxor v0 b))
+    (set v2 (bxor v2 (const u64 255)))
+    (for r3 (const u64 0) (const u64 4) (do
+      (set v0 (add v0 v1))
+      (set v1 (bor (band (shl v1 (const u64 13)) (const u64 18446744073709551615))
+        (shr v1 (const u64 51))))
+      (set v1 (bxor v1 v0))
+      (set v0 (bor (band (shl v0 (const u64 32)) (const u64 18446744073709551615))
+        (shr v0 (const u64 32))))
+      (set v2 (add v2 v3))
+      (set v3 (bor (band (shl v3 (const u64 16)) (const u64 18446744073709551615))
+        (shr v3 (const u64 48))))
+      (set v3 (bxor v3 v2))
+      (set v0 (add v0 v3))
+      (set v3 (bor (band (shl v3 (const u64 21)) (const u64 18446744073709551615))
+        (shr v3 (const u64 43))))
+      (set v3 (bxor v3 v0))
+      (set v2 (add v2 v1))
+      (set v1 (bor (band (shl v1 (const u64 17)) (const u64 18446744073709551615))
+        (shr v1 (const u64 47))))
+      (set v1 (bxor v1 v2))
+      (set v2 (bor (band (shl v2 (const u64 32)) (const u64 18446744073709551615))
+        (shr v2 (const u64 32))))))
+    (return (bxor (bxor (bxor v0 v1) v2) v3)))
+
+  (private)
+  (fn xxh64_round
+    (params (acc u64) (lane u64)) (ret u64) (effects)
+    (let a (add acc (mul lane (const u64 14029467366897019727))))
+    (set a (add (band (shl a (const u64 31)) (const u64 18446744073709551615))
+      (shr a (const u64 33))))
+    (return (mul a (const u64 11400714785074694791))))
+
+  (private)
+  (fn xxh64_read_u64
+    (params (s string) (at u64)) (ret u64) (effects)
+    (let v (const u64 0))
+    (let j (const u64 0))
+    (while (lt j (const u64 8)) (do
+      (set v (bor v (band (shl (cast wrap u64 (str.byte_at s (add at j)))
+        (mul j (const u64 8))) (const u64 18446744073709551615))))
+      (set j (add j (const u64 1)))))
+    (return v))
+
+  (fn xxhash64
+    (doc "xxHash64 non-cryptographic hash of string bytes")
+    (params (s string) (seed u64)) (ret u64) (effects)
+    (let n (str.len s))
+    (let i (const u64 0))
+    (let h (const u64 0))
+    (let k (const u64 0))
+    (let b (const u64 0))
+    (let v1 (add (add seed (const u64 11400714785074694791)) (const u64 14029467366897019727)))
+    (let v2 (add seed (const u64 14029467366897019727)))
+    (let v3 seed)
+    (let v4 (sub seed (const u64 11400714785074694791)))
+    (if (ge n (const u64 32)) (do
+      (while (le (add i (const u64 32)) n) (do
+        (set v1 (call xxh64_round v1 (call xxh64_read_u64 s i)))
+        (set v2 (call xxh64_round v2 (call xxh64_read_u64 s (add i (const u64 8)))))
+        (set v3 (call xxh64_round v3 (call xxh64_read_u64 s (add i (const u64 16)))))
+        (set v4 (call xxh64_round v4 (call xxh64_read_u64 s (add i (const u64 24)))))
+        (set i (add i (const u64 32)))))
+      (set h (add (add (add
+        (bor (band (shl v1 (const u64 1)) (const u64 18446744073709551615)) (shr v1 (const u64 63)))
+        (bor (band (shl v2 (const u64 7)) (const u64 18446744073709551615)) (shr v2 (const u64 57))))
+        (bor (band (shl v3 (const u64 12)) (const u64 18446744073709551615)) (shr v3 (const u64 52))))
+        (bor (band (shl v4 (const u64 18)) (const u64 18446744073709551615)) (shr v4 (const u64 46)))))
+      (set h (bxor h (call xxh64_round (const u64 0) v1)))
+      (set h (add (mul h (const u64 11400714785074694791)) (const u64 9650029242287828579)))
+      (set h (bxor h (call xxh64_round (const u64 0) v2)))
+      (set h (add (mul h (const u64 11400714785074694791)) (const u64 9650029242287828579)))
+      (set h (bxor h (call xxh64_round (const u64 0) v3)))
+      (set h (add (mul h (const u64 11400714785074694791)) (const u64 9650029242287828579)))
+      (set h (bxor h (call xxh64_round (const u64 0) v4)))
+      (set h (add (mul h (const u64 11400714785074694791)) (const u64 9650029242287828579))))
+      (do
+      (set h (add seed (const u64 2870177450012600261)))))
+    (set h (add h n))
+    (while (le (add i (const u64 8)) n) (do
+      (set k (call xxh64_read_u64 s i))
+      (set k (call xxh64_round (const u64 0) k))
+      (set h (bxor h k))
+      (set h (add (mul (add (band (shl h (const u64 27)) (const u64 18446744073709551615))
+        (shr h (const u64 37))) (const u64 11400714785074694791)) (const u64 9650029242287828579)))
+      (set i (add i (const u64 8)))))
+    (if (le (add i (const u64 4)) n) (do
+      (set k (const u64 0))
+      (set k (bor k (band (shl (cast wrap u64 (str.byte_at s i)) (const u64 0)) (const u64 18446744073709551615))))
+      (set k (bor k (band (shl (cast wrap u64 (str.byte_at s (add i (const u64 1)))) (const u64 8)) (const u64 18446744073709551615))))
+      (set k (bor k (band (shl (cast wrap u64 (str.byte_at s (add i (const u64 2)))) (const u64 16)) (const u64 18446744073709551615))))
+      (set k (bor k (band (shl (cast wrap u64 (str.byte_at s (add i (const u64 3)))) (const u64 24)) (const u64 18446744073709551615))))
+      (set h (bxor h (mul k (const u64 11400714785074694791))))
+      (set h (add (mul (add (band (shl h (const u64 23)) (const u64 18446744073709551615))
+        (shr h (const u64 41))) (const u64 14029467366897019727)) (const u64 1609587929392839161)))
+      (set i (add i (const u64 4)))) (do))
+    (while (lt i n) (do
+      (set b (cast wrap u64 (str.byte_at s i)))
+      (set h (bxor h (mul b (const u64 2870177450012600261))))
+      (set h (mul (add (band (shl h (const u64 11)) (const u64 18446744073709551615))
+        (shr h (const u64 53))) (const u64 11400714785074694791)))
+      (set i (add i (const u64 1)))))
+    (set h (bxor h (shr h (const u64 33))))
+    (set h (mul h (const u64 14029467366897019727)))
+    (set h (bxor h (shr h (const u64 29))))
+    (set h (mul h (const u64 1609587929392839161)))
+    (set h (bxor h (shr h (const u64 32))))
+    (return h))
+
+  (fn crc16_arc
+    (doc "CRC-16/ARC checksum of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (let n (str.len s))
+    (let crc (const u32 0))
+    (let tbl (array u32
+      (const u32 0) (const u32 52225) (const u32 55297) (const u32 5120) (const u32 61441) (const u32 15360) (const u32 10240) (const u32 58369)
+      (const u32 40961) (const u32 27648) (const u32 30720) (const u32 46081) (const u32 20480) (const u32 39937) (const u32 34817) (const u32 17408)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set crc (bxor crc (cast wrap u32 (str.byte_at s i))))
+          (set crc (bxor (shr crc (const u32 4))
+            (with-index sl (band crc (const u32 15)) r (deref r) (const u32 0))))
+          (set crc (bxor (shr crc (const u32 4))
+            (with-index sl (band crc (const u32 15)) r (deref r) (const u32 0))))))
+        (const unit))))
+    (return (band crc (const u32 65535))))
+
+  (fn crc16_modbus
+    (doc "CRC-16/MODBUS checksum of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (let n (str.len s))
+    (let crc (const u32 65535))
+    (let tbl (array u32
+      (const u32 0) (const u32 52225) (const u32 55297) (const u32 5120) (const u32 61441) (const u32 15360) (const u32 10240) (const u32 58369)
+      (const u32 40961) (const u32 27648) (const u32 30720) (const u32 46081) (const u32 20480) (const u32 39937) (const u32 34817) (const u32 17408)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set crc (bxor crc (cast wrap u32 (str.byte_at s i))))
+          (set crc (bxor (shr crc (const u32 4))
+            (with-index sl (band crc (const u32 15)) r (deref r) (const u32 0))))
+          (set crc (bxor (shr crc (const u32 4))
+            (with-index sl (band crc (const u32 15)) r (deref r) (const u32 0))))))
+        (const unit))))
+    (return (band crc (const u32 65535))))
+
+  (fn crc16_x25
+    (doc "CRC-16/X-25 checksum of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (let n (str.len s))
+    (let crc (const u32 65535))
+    (let tbl (array u32
+      (const u32 0) (const u32 4225) (const u32 8450) (const u32 12675) (const u32 16900) (const u32 21125) (const u32 25350) (const u32 29575)
+      (const u32 33800) (const u32 38025) (const u32 42250) (const u32 46475) (const u32 50700) (const u32 54925) (const u32 59150) (const u32 63375)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set crc (bxor crc (cast wrap u32 (str.byte_at s i))))
+          (set crc (bxor (shr crc (const u32 4))
+            (with-index sl (band crc (const u32 15)) r (deref r) (const u32 0))))
+          (set crc (bxor (shr crc (const u32 4))
+            (with-index sl (band crc (const u32 15)) r (deref r) (const u32 0))))))
+        (const unit))))
+    (return (band (bxor crc (const u32 65535)) (const u32 65535))))
+
+  (fn crc16_kermit
+    (doc "CRC-16/KERMIT checksum of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (let n (str.len s))
+    (let crc (const u32 0))
+    (let tbl (array u32
+      (const u32 0) (const u32 4225) (const u32 8450) (const u32 12675) (const u32 16900) (const u32 21125) (const u32 25350) (const u32 29575)
+      (const u32 33800) (const u32 38025) (const u32 42250) (const u32 46475) (const u32 50700) (const u32 54925) (const u32 59150) (const u32 63375)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set crc (bxor crc (cast wrap u32 (str.byte_at s i))))
+          (set crc (bxor (shr crc (const u32 4))
+            (with-index sl (band crc (const u32 15)) r (deref r) (const u32 0))))
+          (set crc (bxor (shr crc (const u32 4))
+            (with-index sl (band crc (const u32 15)) r (deref r) (const u32 0))))))
+        (const unit))))
+    (return (band crc (const u32 65535))))
+
+  (fn crc16_dnp
+    (doc "CRC-16/DNP checksum of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (let n (str.len s))
+    (let crc (const u32 0))
+    (let tbl (array u32
+      (const u32 0) (const u32 45675) (const u32 10671) (const u32 39876) (const u32 21342) (const u32 57653) (const u32 31473) (const u32 51354)
+      (const u32 42684) (const u32 5335) (const u32 36627) (const u32 15736) (const u32 62946) (const u32 18313) (const u32 56397) (const u32 28198)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set crc (bxor crc (cast wrap u32 (str.byte_at s i))))
+          (set crc (bxor (shr crc (const u32 4))
+            (with-index sl (band crc (const u32 15)) r (deref r) (const u32 0))))
+          (set crc (bxor (shr crc (const u32 4))
+            (with-index sl (band crc (const u32 15)) r (deref r) (const u32 0))))))
+        (const unit))))
+    (return (band (bxor crc (const u32 65535)) (const u32 65535))))
+
+  (fn crc16_usb
+    (doc "CRC-16/USB checksum of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (let n (str.len s))
+    (let crc (const u32 65535))
+    (let tbl (array u32
+      (const u32 0) (const u32 52225) (const u32 55297) (const u32 5120) (const u32 61441) (const u32 15360) (const u32 10240) (const u32 58369)
+      (const u32 40961) (const u32 27648) (const u32 30720) (const u32 46081) (const u32 20480) (const u32 39937) (const u32 34817) (const u32 17408)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set crc (bxor crc (cast wrap u32 (str.byte_at s i))))
+          (set crc (bxor (shr crc (const u32 4))
+            (with-index sl (band crc (const u32 15)) r (deref r) (const u32 0))))
+          (set crc (bxor (shr crc (const u32 4))
+            (with-index sl (band crc (const u32 15)) r (deref r) (const u32 0))))))
+        (const unit))))
+    (return (band (bxor crc (const u32 65535)) (const u32 65535))))
+
+  (fn crc16_t10dif
+    (doc "CRC-16/T10-DIF checksum of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (let n (str.len s))
+    (let crc (const u32 0))
+    (let tbl (array u32
+      (const u32 0) (const u32 35767) (const u32 40153) (const u32 5998) (const u32 45573) (const u32 14770) (const u32 11996) (const u32 42347)
+      (const u32 61373) (const u32 25610) (const u32 29540) (const u32 63699) (const u32 23992) (const u32 54799) (const u32 49505) (const u32 19158)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set crc (bxor crc (shl (cast wrap u32 (str.byte_at s i)) (const u32 8))))
+          (set crc (bxor (shl (band crc (const u32 4095)) (const u32 4))
+            (with-index sl (band (shr crc (const u32 12)) (const u32 15)) r (deref r) (const u32 0))))
+          (set crc (bxor (shl (band crc (const u32 4095)) (const u32 4))
+            (with-index sl (band (shr crc (const u32 12)) (const u32 15)) r (deref r) (const u32 0))))))
+        (const unit))))
+    (return (band crc (const u32 65535))))
+
+  (fn crc16_dect_x
+    (doc "CRC-16/DECT-X checksum of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (let n (str.len s))
+    (let crc (const u32 0))
+    (let tbl (array u32
+      (const u32 0) (const u32 1417) (const u32 2834) (const u32 3739) (const u32 5668) (const u32 5037) (const u32 7478) (const u32 6335)
+      (const u32 11336) (const u32 10689) (const u32 10074) (const u32 8915) (const u32 14956) (const u32 16357) (const u32 12670) (const u32 13559)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set crc (bxor crc (shl (cast wrap u32 (str.byte_at s i)) (const u32 8))))
+          (set crc (bxor (shl (band crc (const u32 4095)) (const u32 4))
+            (with-index sl (band (shr crc (const u32 12)) (const u32 15)) r (deref r) (const u32 0))))
+          (set crc (bxor (shl (band crc (const u32 4095)) (const u32 4))
+            (with-index sl (band (shr crc (const u32 12)) (const u32 15)) r (deref r) (const u32 0))))))
+        (const unit))))
+    (return (band crc (const u32 65535))))
+
+  (fn crc16_dect_r
+    (doc "CRC-16/DECT-R checksum of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (let n (str.len s))
+    (let crc (const u32 0))
+    (let tbl (array u32
+      (const u32 0) (const u32 1417) (const u32 2834) (const u32 3739) (const u32 5668) (const u32 5037) (const u32 7478) (const u32 6335)
+      (const u32 11336) (const u32 10689) (const u32 10074) (const u32 8915) (const u32 14956) (const u32 16357) (const u32 12670) (const u32 13559)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set crc (bxor crc (shl (cast wrap u32 (str.byte_at s i)) (const u32 8))))
+          (set crc (bxor (shl (band crc (const u32 4095)) (const u32 4))
+            (with-index sl (band (shr crc (const u32 12)) (const u32 15)) r (deref r) (const u32 0))))
+          (set crc (bxor (shl (band crc (const u32 4095)) (const u32 4))
+            (with-index sl (band (shr crc (const u32 12)) (const u32 15)) r (deref r) (const u32 0))))))
+        (const unit))))
+    (return (band (bxor crc (const u32 1)) (const u32 65535))))
 )

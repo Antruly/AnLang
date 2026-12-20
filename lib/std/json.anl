@@ -621,4 +621,114 @@
     (let out (call finish h))
     (call free h)
     (return out))
+
+  (fn pointer_escape
+    (doc "escape one JSON Pointer reference token per RFC 6901 (~ -> ~0, / -> ~1); other bytes pass through")
+    (params (token string)) (ret string) (effects alloc)
+    (let h (call new (add (str.len token) (const u64 8))))
+    (let n (str.len token))
+    (let i (const u64 0))
+    (let b (const u8 0))
+    (let ok (const bool true))
+    (while (lt i n) (do
+      (set b (str.byte_at token i))
+      (if (eq b (const u8 126)) (do
+        (set ok (call append_byte h (const u32 126)))
+        (set ok (call append_byte h (const u32 48))))
+        (do
+          (if (eq b (const u8 47)) (do
+            (set ok (call append_byte h (const u32 126)))
+            (set ok (call append_byte h (const u32 49))))
+            (do
+              (set ok (call append_byte h (cast wrap u32 b)))))))
+      (set i (add i (const u64 1)))))
+    (let out (call finish h))
+    (call free h)
+    (return out))
+
+  (fn pointer_unescape_or
+    (doc "unescape one RFC 6901 JSON Pointer reference token in one left-to-right pass; NUL, dangling ~, or ~ followed by non 0/1 returns fallback")
+    (params (token string) (fallback string)) (ret string) (effects alloc)
+    (let h (call new (add (str.len token) (const u64 8))))
+    (let n (str.len token))
+    (let i (const u64 0))
+    (let b (const u8 0))
+    (let nb (const u8 0))
+    (let ok (const bool true))
+    (while (and ok (lt i n)) (do
+      (set b (str.byte_at token i))
+      (if (eq b (const u8 0)) (do
+        (set ok (const bool false)))
+        (do
+          (if (eq b (const u8 126)) (do
+            (if (lt (add i (const u64 1)) n) (do
+              (set nb (str.byte_at token (add i (const u64 1))))
+              (if (eq nb (const u8 48)) (do
+                (set ok (call append_byte h (const u32 126)))
+                (set i (add i (const u64 2))))
+                (do
+                  (if (eq nb (const u8 49)) (do
+                    (set ok (call append_byte h (const u32 47)))
+                    (set i (add i (const u64 2))))
+                    (do (set ok (const bool false)))))))
+              (do (set ok (const bool false)))))
+            (do
+              (set ok (call append_byte h (cast wrap u32 b)))
+              (set i (add i (const u64 1)))))))))
+    (let out fallback)
+    (if ok (do
+      (set out (call finish h)))
+      (do))
+    (call free h)
+    (return out))
+
+  (fn pointer_join_or
+    (doc "append an escaped reference token to a valid RFC 6901 JSON Pointer; invalid pointer or NUL in either argument returns fallback")
+    (params (pointer string) (token string) (fallback string)) (ret string) (effects alloc)
+    (let ok (const bool true))
+    (let pn (str.len pointer))
+    (let pi (const u64 0))
+    (let pb (const u8 0))
+    (let pnb (const u8 0))
+    (if (gt pn (const u64 0)) (do
+      (if (ne (str.byte_at pointer (const u64 0)) (const u8 47))
+        (do (set ok (const bool false)))
+        (do)))
+      (do))
+    (while (and ok (lt pi pn)) (do
+      (set pb (str.byte_at pointer pi))
+      (if (eq pb (const u8 0)) (do
+        (set ok (const bool false)))
+        (do
+          (if (eq pb (const u8 126)) (do
+            (if (lt (add pi (const u64 1)) pn) (do
+              (set pnb (str.byte_at pointer (add pi (const u64 1))))
+              (if (eq pnb (const u8 48)) (do
+                (set pi (add pi (const u64 2))))
+                (do
+                  (if (eq pnb (const u8 49)) (do
+                    (set pi (add pi (const u64 2))))
+                    (do (set ok (const bool false)))))))
+              (do (set ok (const bool false)))))
+            (do
+              (set pi (add pi (const u64 1)))))))))
+    (let tn (str.len token))
+    (let ti (const u64 0))
+    (while (and ok (lt ti tn)) (do
+      (if (eq (str.byte_at token ti) (const u8 0))
+        (do (set ok (const bool false)))
+        (do))
+      (set ti (add ti (const u64 1)))))
+    (if (not ok) (do (return fallback)) (do))
+    (let esc (call pointer_escape token))
+    (let h (call new (add (add pn (str.len esc)) (const u64 8))))
+    (let wok (const bool true))
+    (if (gt pn (const u64 0)) (do
+      (set wok (call append h pointer)))
+      (do))
+    (set wok (call append_byte h (const u32 47)))
+    (set wok (call append h esc))
+    (let out (call finish h))
+    (call free h)
+    (return out))
 )
