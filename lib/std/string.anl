@@ -778,4 +778,28 @@
       (do))
     (return (add (cast wrap u64 (sub c (const u8 65))) (const u64 10))))
 
+  (fn strip_prefix_or
+    (doc "strip a byte prefix when present, otherwise return fallback")
+    (params (s string) (prefix string) (fallback string)) (ret string) (effects alloc)
+    (let n (str.len prefix))
+    (if (eq n (const u64 0))
+      (do (return s))
+      (do))
+    (if (call starts_with s prefix)
+      (do (return (str.slice s n (sub (str.len s) n))))
+      (do))
+    (return fallback))
+
+  (fn strip_suffix_or
+    (doc "strip a byte suffix when present, otherwise return fallback")
+    (params (s string) (suffix string) (fallback string)) (ret string) (effects alloc)
+    (let m (str.len suffix))
+    (if (eq m (const u64 0))
+      (do (return s))
+      (do))
+    (if (call ends_with s suffix)
+      (do (return (str.slice s (const u64 0) (sub (str.len s) m))))
+      (do))
+    (return fallback))
+
 )
