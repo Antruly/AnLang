@@ -14,8 +14,8 @@
   ; buffer and tombstones the slot. Maximum live string capacity is 16 MiB.
   ;
   ; This stage implements pools, slot lifecycle, append/append_byte/
-  ; append_slice, len/capacity, clear/reset/reuse and free. replace, trim,
-  ; trim_end, append_range, slice, view, finish and dup are planned for
+  ; append_slice/append_range, replace, trim/trim_end, len/capacity,
+  ; clear/reset/reuse and free. slice, view, finish and dup are planned for
   ; later stages and are not part of this module yet.
 
   (fn max_cap
@@ -372,6 +372,207 @@
     (let stop end)
     (if (gt stop n) (do (set stop n)) (do))
     (return (call append_core pool h s start stop (sub stop start))))
+
+  (fn max_u64
+    (params) (ret u64) (effects)
+    (return (const u64 18446744073709551615)))
+
+  (fn match_at
+    (doc "return true when data[off, off+str.len(s)) matches all bytes of s within limit")
+    (params (data i64) (off u64) (s string) (slen u64) (limit u64)) (ret bool)
+    (effects alloc)
+    (if (gt off limit) (do (return (const bool false))) (do))
+    (if (gt slen (sub limit off))
+      (do (return (const bool false)))
+      (do))
+    (let j (const u64 0))
+    (let eqv (const bool true))
+    (while (and eqv (lt j slen)) (do
+      (let db (bytes.get_u8 data (add off j) (const u32 0)))
+      (if (ne db (cast wrap u32 (str.byte_at s j)))
+        (do (set eqv (const bool false)))
+        (do))
+      (set j (add j (const u64 1)))))
+    (return eqv))
+
+  (fn append_range
+    (doc "append this handle's own bytes [start, end) using the length before the call; start >= len or start >= end is a no-op success, end > len clamps to len; grows once before copying so self-overlap is safe; false on invalid handle or capacity failure")
+    (params (pool i64) (h u64) (start u64) (end u64)) (ret bool)
+    (effects alloc)
+    (let so (call slot_resolve pool h))
+    (if (eq so (const u64 0)) (do (return (const bool false))) (do))
+    (let oldlen (bytes.load_u64_le pool (add so (const u64 16)) (call max_u64)))
+    (if (or (ge start oldlen) (ge start end))
+      (do (return (const bool true)))
+      (do))
+    (let stop end)
+    (if (gt stop oldlen) (do (set stop oldlen)) (do))
+    (let addn (sub stop start))
+    (if (eq addn (const u64 0)) (do (return (const bool true))) (do))
+    (if (gt oldlen (sub (call max_u64) addn))
+      (do (return (const bool false)))
+      (do))
+    (let need (add oldlen addn))
+    (if (gt need (call max_cap)) (do (return (const bool false))) (do))
+    (let data (cast wrap i64
+      (bytes.load_u64_le pool (add so (const u64 8)) (const u64 0))))
+    (let cur (bytes.capacity data))
+    (if (not (call ensure_cap data cur need))
+      (do (return (const bool false)))
+      (do))
+    (if (not (bytes.set_len data need))
+      (do (return (const bool false)))
+      (do))
+    (if (not (bytes.copy_within data oldlen start addn)) (do
+      (let rolled (bytes.set_len data oldlen))
+      (return (const bool false)))
+      (do))
+    (let w (bytes.store_u64_le pool (add so (const u64 16)) need))
+    (if (not w) (do
+      (let rolled2 (bytes.set_len data oldlen))
+      (return (const bool false)))
+      (do))
+    (return (const bool true)))
+
+  (fn replace
+    (doc "replace every non-overlapping left-to-right occurrence of from with to; empty from is a no-op success; computes the result in a new buffer and swaps it in only after the whole result is written, so from/to may safely live in the old buffer; returns false and leaves the original content, length and capacity unchanged on invalid handle, checked-length overflow, over 16 MiB cap or allocation failure")
+    (params (pool i64) (h u64) (from string) (to string)) (ret bool)
+    (effects alloc)
+    (let so (call slot_resolve pool h))
+    (if (eq so (const u64 0)) (do (return (const bool false))) (do))
+    (let flen (str.len from))
+    (if (eq flen (const u64 0)) (do (return (const bool true))) (do))
+    (let tlen (str.len to))
+    (let oldlen (bytes.load_u64_le pool (add so (const u64 16)) (call max_u64)))
+    (let olddata (cast wrap i64
+      (bytes.load_u64_le pool (add so (const u64 8)) (const u64 0))))
+    (if (le olddata (const i64 0)) (do (return (const bool false))) (do))
+    ; pass 1: count output length with checked addition
+    (let newlen oldlen)
+    (let found (const bool false))
+    (let ok (const bool true))
+    (let i (const u64 0))
+    (while (and ok (lt i oldlen)) (do
+      (if (call match_at olddata i from flen oldlen)
+        (do
+          (set found (const bool true))
+          (if (gt tlen flen)
+            (do
+              (let delta (sub tlen flen))
+              (if (gt newlen (sub (call max_u64) delta))
+                (do (set ok (const bool false)))
+                (do (set newlen (add newlen delta)))))
+            (do
+              (if (lt tlen flen)
+                (do (set newlen (sub newlen (sub flen tlen))))
+                (do))))
+          (if ok
+            (do (set i (add i flen)))
+            (do)))
+        (do
+          (set i (add i (const u64 1)))))))
+    (if (not ok) (do (return (const bool false))) (do))
+    (if (not found) (do (return (const bool true))) (do))
+    (if (gt newlen (call max_cap)) (do (return (const bool false))) (do))
+    ; pass 2: write into a fresh buffer while the old buffer is still alive
+    (let alloc_cap newlen)
+    (if (lt alloc_cap (call min_data_cap))
+      (do (set alloc_cap (call min_data_cap)))
+      (do))
+    (let newdata (bytes.new alloc_cap))
+    (if (le newdata (const i64 0)) (do (return (const bool false))) (do))
+    (set i (const u64 0))
+    (set ok (const bool true))
+    (while (and ok (lt i oldlen)) (do
+      (if (call match_at olddata i from flen oldlen)
+        (do
+          (if (gt tlen (const u64 0))
+            (do
+              (if (not (bytes.append_range newdata to (const u64 0) tlen))
+                (do (set ok (const bool false)))
+                (do)))
+            (do))
+          (if ok
+            (do (set i (add i flen)))
+            (do)))
+        (do
+          (let b (bytes.get_u8 olddata i (const u32 0)))
+          (if (not (bytes.append_u8 newdata b))
+            (do (set ok (const bool false)))
+            (do (set i (add i (const u64 1)))))))))
+    (if (not ok) (do (bytes.free newdata) (return (const bool false))) (do))
+    (if (ne (bytes.len newdata) newlen) (do
+      (bytes.free newdata)
+      (return (const bool false)))
+      (do))
+    (let w1 (bytes.store_u64_le pool (add so (const u64 8))
+      (cast wrap u64 newdata)))
+    (let w2 (bytes.store_u64_le pool (add so (const u64 16)) newlen))
+    (if (not (and w1 w2)) (do
+      (let restore_data (bytes.store_u64_le pool (add so (const u64 8))
+        (cast wrap u64 olddata)))
+      (let restore_len (bytes.store_u64_le pool (add so (const u64 16)) oldlen))
+      (bytes.free newdata)
+      (return (const bool false)))
+      (do))
+    (bytes.free olddata)
+    (return (const bool true)))
+
+  (fn trim
+    (doc "remove leading and trailing bytes <= 0x20 (byte-wise, not UTF-8 aware), shifting the kept range to offset 0 and shortening the logical length while keeping capacity; handle stays live; no leading/trailing whitespace is a no-op success; false on invalid handle")
+    (params (pool i64) (h u64)) (ret bool) (effects alloc)
+    (let so (call slot_resolve pool h))
+    (if (eq so (const u64 0)) (do (return (const bool false))) (do))
+    (let oldlen (bytes.load_u64_le pool (add so (const u64 16))
+      (call max_u64)))
+    (if (eq oldlen (const u64 0)) (do (return (const bool true))) (do))
+    (let data (cast wrap i64
+      (bytes.load_u64_le pool (add so (const u64 8)) (const u64 0))))
+    (if (le data (const i64 0)) (do (return (const bool false))) (do))
+    (let start (const u64 0))
+    (while (and (lt start oldlen)
+                (le (bytes.get_u8 data start (const u32 0)) (const u32 32))) (do
+      (set start (add start (const u64 1)))))
+    (let end oldlen)
+    (while (and (gt end start)
+                (le (bytes.get_u8 data (sub end (const u64 1)) (const u32 0))
+                    (const u32 32))) (do
+      (set end (sub end (const u64 1)))))
+    (let n (sub end start))
+    (if (and (eq start (const u64 0)) (eq n oldlen))
+      (do (return (const bool true)))
+      (do))
+    (if (and (gt start (const u64 0)) (gt n (const u64 0))) (do
+      (if (not (bytes.copy_within data (const u64 0) start n))
+        (do (return (const bool false)))
+        (do)))
+      (do))
+    (if (not (bytes.set_len data n))
+      (do (return (const bool false)))
+      (do))
+    (return (bytes.store_u64_le pool (add so (const u64 16)) n)))
+
+  (fn trim_end
+    (doc "remove trailing bytes <= 0x20 (byte-wise, not UTF-8 aware) by shortening the logical length while keeping capacity; handle stays live; no trailing whitespace is a no-op success; false on invalid handle")
+    (params (pool i64) (h u64)) (ret bool) (effects alloc)
+    (let so (call slot_resolve pool h))
+    (if (eq so (const u64 0)) (do (return (const bool false))) (do))
+    (let oldlen (bytes.load_u64_le pool (add so (const u64 16))
+      (call max_u64)))
+    (if (eq oldlen (const u64 0)) (do (return (const bool true))) (do))
+    (let data (cast wrap i64
+      (bytes.load_u64_le pool (add so (const u64 8)) (const u64 0))))
+    (if (le data (const i64 0)) (do (return (const bool false))) (do))
+    (let ended oldlen)
+    (while (and (gt ended (const u64 0))
+                (le (bytes.get_u8 data (sub ended (const u64 1)) (const u32 0))
+                    (const u32 32))) (do
+      (set ended (sub ended (const u64 1)))))
+    (if (eq ended oldlen) (do (return (const bool true))) (do))
+    (if (not (bytes.set_len data ended))
+      (do (return (const bool false)))
+      (do))
+    (return (bytes.store_u64_le pool (add so (const u64 16)) ended)))
 
   (fn clear_live
     (params (pool i64) (h u64)) (ret bool) (effects alloc)
