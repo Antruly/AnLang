@@ -2,7 +2,7 @@
   (module std.async)
 
   (fn new
-    (doc "create an async platform event loop (epoll on Linux); returns handle or 0")
+    (doc "create an async platform event loop (Linux epoll default, optional io_uring provider); returns handle or 0")
     (params) (ret i64) (effects io alloc)
     (return (async.new)))
 
