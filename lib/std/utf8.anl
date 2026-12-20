@@ -1,7 +1,7 @@
 (anl 1
   (module std.utf8)
 
-  (import "strbuf.anl" (only (new sb_new) (append_byte sb_byte) (finish sb_finish) (free sb_free)))
+  (import "strbuf.anl" (only (new sb_new) (append_byte sb_byte) (append sb_append) (finish sb_finish) (free sb_free)))
 
   (fn char_count
     (doc "count UTF-8 codepoints (non-continuation bytes)")
@@ -189,4 +189,77 @@
     (let a (call char_offset s start))
     (let b (call char_offset s (add start count)))
     (return (str.slice s a (sub b a))))
+
+  (fn utf16le_encode
+    (doc "encode UTF-8 string to UTF-16LE bytes; invalid UTF-8 decodes as U+FFFD")
+    (params (s string)) (ret string) (effects alloc)
+    (let n (str.len s))
+    (let h (call sb_new (add (mul n (const u64 2)) (const u64 8))))
+    (let i (const u64 0))
+    (let cp (const u32 0))
+    (let v (const u32 0))
+    (let hi (const u32 0))
+    (let lo (const u32 0))
+    (let ok (const bool true))
+    (while (lt i n) (do
+      (set cp (call codepoint_at s i))
+      (if (lt cp (const u32 65536))
+        (do
+          (set ok (call sb_byte h (band cp (const u32 255))))
+          (set ok (call sb_byte h (band (shr cp (const u32 8)) (const u32 255)))))
+        (do
+          (set v (sub cp (const u32 65536)))
+          (set hi (add (const u32 55296) (shr v (const u32 10))))
+          (set lo (add (const u32 56320) (band v (const u32 1023))))
+          (set ok (call sb_byte h (band hi (const u32 255))))
+          (set ok (call sb_byte h (band (shr hi (const u32 8)) (const u32 255))))
+          (set ok (call sb_byte h (band lo (const u32 255))))
+          (set ok (call sb_byte h (band (shr lo (const u32 8)) (const u32 255))))))
+      (set i (call next_index s i))))
+    (let out (call sb_finish h))
+    (call sb_free h)
+    (return out))
+
+  (fn utf16le_decode_or
+    (doc "decode strict UTF-16LE bytes to UTF-8, returning fallback on invalid input")
+    (params (s string) (fallback string)) (ret string) (effects alloc)
+    (let n (str.len s))
+    (if (ne (band n (const u64 1)) (const u64 0)) (do (return fallback)) (do))
+    (let h (call sb_new (add n (const u64 8))))
+    (let i (const u64 0))
+    (let ok (const bool true))
+    (let u (const u32 0))
+    (let u2 (const u32 0))
+    (let cp (const u32 0))
+    (while (and ok (lt i n)) (do
+      (set u (add (cast wrap u32 (str.byte_at s i))
+                  (shl (cast wrap u32 (str.byte_at s (add i (const u64 1)))) (const u32 8))))
+      (set cp (const u32 0))
+      (if (and (ge u (const u32 55296)) (le u (const u32 56319)))
+        (do
+          (if (ge (add i (const u64 2)) n)
+            (do (set ok (const bool false)))
+            (do
+              (set u2 (add (cast wrap u32 (str.byte_at s (add i (const u64 2))))
+                           (shl (cast wrap u32 (str.byte_at s (add i (const u64 3)))) (const u32 8))))
+              (if (and (ge u2 (const u32 56320)) (le u2 (const u32 57343)))
+                (do
+                  (set cp (add (const u32 65536)
+                               (add (shl (sub u (const u32 55296)) (const u32 10))
+                                    (sub u2 (const u32 56320)))))
+                  (set i (add i (const u64 4))))
+                (do (set ok (const bool false)))))))
+        (do
+          (if (and (ge u (const u32 56320)) (le u (const u32 57343)))
+            (do (set ok (const bool false)))
+            (do
+              (set cp u)
+              (set i (add i (const u64 2)))))))
+      (if ok
+        (do (set ok (call sb_append h (call encode_codepoint cp))))
+        (do))))
+    (if (not ok) (do (call sb_free h) (return fallback)) (do))
+    (let out (call sb_finish h))
+    (call sb_free h)
+    (return out))
 )
