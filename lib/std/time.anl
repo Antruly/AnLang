@@ -520,4 +520,109 @@
     (params (s string)) (ret i64) (effects)
     (return (call parse_http_date_or s (const i64 0))))
 
+  (fn iso_days_in_year
+    (params (year i64)) (ret i64) (effects)
+    (if (call is_leap_year year)
+      (do (return (const i64 366)))
+      (do))
+    (return (const i64 365)))
+
+  (fn iso_year_from_days
+    (params (days i64)) (ret i64) (effects)
+    (let z (add days (const i64 719468)))
+    (let era (call div_trunc z (const i64 146097)))
+    (let doe (sub z (mul era (const i64 146097))))
+    (let yoe_num
+      (sub (add (sub doe (call div_trunc doe (const i64 1460)))
+                (call div_trunc doe (const i64 36524)))
+           (call div_trunc doe (const i64 146096))))
+    (let yoe (call div_trunc yoe_num (const i64 365)))
+    (let year (add yoe (mul era (const i64 400))))
+    (let doy
+      (sub doe
+        (add (add (mul (const i64 365) yoe) (call div_trunc yoe (const i64 4)))
+             (sub (const i64 0) (call div_trunc yoe (const i64 100))))))
+    (let mp (call div_trunc (add (mul (const i64 5) doy) (const i64 2)) (const i64 153)))
+    (let month (const i64 0))
+    (if (lt mp (const i64 10))
+      (do (set month (add mp (const i64 3))))
+      (do (set month (sub mp (const i64 9)))))
+    (if (le month (const i64 2))
+      (do (set year (add year (const i64 1))))
+      (do))
+    (return year))
+
+  (fn iso_weekday_from_days
+    (params (days i64)) (ret i64) (effects)
+    (let r (match (rem (add days (const i64 3)) (const i64 7)) (ok v) v (err) (const i64 0)))
+    (return (add r (const i64 1))))
+
+  (fn iso_weeks_in_year
+    (params (year i64)) (ret i64) (effects)
+    (let jan1 (call utc_from_parts year (const i64 1) (const i64 1) (const i64 0) (const i64 0) (const i64 0)))
+    (let days (call div_trunc jan1 (const i64 86400)))
+    (let wd (call iso_weekday_from_days days))
+    (if (eq wd (const i64 4))
+      (do (return (const i64 53)))
+      (do))
+    (if (and (eq wd (const i64 3)) (call is_leap_year year))
+      (do (return (const i64 53)))
+      (do))
+    (return (const i64 52)))
+
+  (fn iso_thursday_doy
+    (params (doy i64) (weekday i64)) (ret i64) (effects)
+    (return (add doy (sub (const i64 4) weekday))))
+
+  (fn iso_week_components_ok
+    (params (unix_s i64)) (ret bool) (effects)
+    (return (and (ge unix_s (const i64 0)) (le unix_s (const i64 253402300799)))))
+
+  (fn iso_weekday
+    (doc "return ISO 8601 weekday (1=Monday..7=Sunday) for UTC date of Unix seconds; returns 0 out of range")
+    (params (unix_s i64)) (ret i64) (effects)
+    (if (not (call iso_week_components_ok unix_s))
+      (do (return (const i64 0)))
+      (do))
+    (let days (call div_trunc unix_s (const i64 86400)))
+    (return (call iso_weekday_from_days days)))
+
+  (fn iso_week_year
+    (doc "return ISO 8601 week-numbering year for UTC date of Unix seconds; returns 0 out of range")
+    (params (unix_s i64)) (ret i64) (effects)
+    (if (not (call iso_week_components_ok unix_s))
+      (do (return (const i64 0)))
+      (do))
+    (let days (call div_trunc unix_s (const i64 86400)))
+    (let year (call iso_year_from_days days))
+    (let jan1 (call utc_from_parts year (const i64 1) (const i64 1) (const i64 0) (const i64 0) (const i64 0)))
+    (let doy (add (sub days (call div_trunc jan1 (const i64 86400))) (const i64 1)))
+    (let th (call iso_thursday_doy doy (call iso_weekday_from_days days)))
+    (if (lt th (const i64 1))
+      (do (return (sub year (const i64 1))))
+      (do))
+    (if (gt th (call iso_days_in_year year))
+      (do (return (add year (const i64 1))))
+      (do))
+    (return year))
+
+  (fn iso_week_number
+    (doc "return ISO 8601 week number (1..53) for UTC date of Unix seconds; returns 0 out of range")
+    (params (unix_s i64)) (ret i64) (effects)
+    (if (not (call iso_week_components_ok unix_s))
+      (do (return (const i64 0)))
+      (do))
+    (let days (call div_trunc unix_s (const i64 86400)))
+    (let year (call iso_year_from_days days))
+    (let jan1 (call utc_from_parts year (const i64 1) (const i64 1) (const i64 0) (const i64 0) (const i64 0)))
+    (let doy (add (sub days (call div_trunc jan1 (const i64 86400))) (const i64 1)))
+    (let th (call iso_thursday_doy doy (call iso_weekday_from_days days)))
+    (if (lt th (const i64 1))
+      (do (return (call iso_weeks_in_year (sub year (const i64 1)))))
+      (do))
+    (if (gt th (call iso_days_in_year year))
+      (do (return (const i64 1)))
+      (do))
+    (return (add (call div_trunc (sub th (const i64 1)) (const i64 7)) (const i64 1))))
+
 )
