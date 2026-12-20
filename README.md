@@ -90,7 +90,8 @@ providers.
 
 - **Core:** `io`, `fmt`, `string`, `strbuf`, `array`, `vec`, `math`, `bit`, `testing`
 - **Systems:** `fs`, `path`, `process`, `args`, `env`, `time`, `random`, `errno`
-- **Data:** `json` (pure AnLang SIMD DOM + validator), `map`,
+- **Data:** `json` (pure AnLang SIMD DOM + validator, vendored from
+  [Antruly/anjson](https://github.com/Antruly/anjson) and re-exported by a thin adapter), `map`,
   `set`, `hash`, `codec`, `utf8`
 - **Security:** `crypto` (OpenSSL/mbedTLS providers, SHA/HMAC/AES-GCM/PBKDF2/random),
   `tls`

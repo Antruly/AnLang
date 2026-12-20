@@ -10,6 +10,12 @@ library (`lib/std/*.anl`). The compiler toolchain lives in
 [Antruly/AnLangCode](https://github.com/Antruly/AnLangCode) and consumes this
 repository as its `anlang` submodule.
 
+`lib/std/json.anl` is a thin adapter over `lib/vendor/anjson/anjson.anl`, the
+vendored copy of the standalone [Antruly/anjson](https://github.com/Antruly/anjson)
+implementation (`src/anjson.anl`). Sync the vendored file with
+`scripts/vendor_anjson.sh` instead of editing it by hand; the adapter keeps the
+original `std.json` exported names, signatures and effects.
+
 ## Rules
 
 - Standard-library functions are safe AnLang: no raw pointers, bounded inputs,

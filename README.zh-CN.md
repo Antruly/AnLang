@@ -79,7 +79,8 @@ MCP 服务器与 VS Code 扩展 —— 位于
 
 - **核心：** `io`、`fmt`、`string`、`strbuf`、`array`、`vec`、`math`、`bit`、`testing`
 - **系统：** `fs`、`path`、`process`、`args`、`env`、`time`、`random`、`errno`
-- **数据：** `json`（纯 AnLang SIMD DOM + 校验器）、`map`、`set`、`hash`、
+- **数据：** `json`（纯 AnLang SIMD DOM + 校验器，vendored 自
+  [Antruly/anjson](https://github.com/Antruly/anjson)，由薄适配层重新导出）、`map`、`set`、`hash`、
   `codec`、`utf8`
 - **安全：** `crypto`（OpenSSL/mbedTLS provider，SHA/HMAC/AES-GCM/PBKDF2/random）、
   `tls`
