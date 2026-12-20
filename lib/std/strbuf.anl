@@ -59,4 +59,32 @@
     (let ok (call append h s))
     (if (not ok) (do (return (const bool false))) (do))
     (return (call append_byte h (const u32 10))))
+
+  (fn append_bool
+    (doc "append lowercase true or false to builder")
+    (params (h i64) (b bool)) (ret bool) (effects alloc)
+    (if b
+      (do (return (call append h "true")))
+      (do (return (call append h "false")))))
+
+  (fn append_hex_u64
+    (doc "append lowercase hexadecimal u64 without prefix or leading zeros")
+    (params (h i64) (x u64)) (ret bool) (effects alloc)
+    (if (eq x (const u64 0))
+      (do (return (call append_byte h (const u32 48))))
+      (do))
+    (let k (const u64 0))
+    (let ok (const bool true))
+    (let started (const bool false))
+    (while (and ok (lt k (const u64 16))) (do
+      (let shift (sub (const u64 60) (mul k (const u64 4))))
+      (let d (cast wrap u32 (band (shr x shift) (const u64 15))))
+      (if (or started (ne d (const u32 0))) (do
+        (set started (const bool true))
+        (if (lt d (const u32 10))
+          (do (set ok (call append_byte h (add d (const u32 48)))))
+          (do (set ok (call append_byte h (add d (const u32 87)))))))
+        (do))
+      (set k (add k (const u64 1)))))
+    (return ok))
 )
