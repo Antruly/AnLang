@@ -23,6 +23,7 @@
 - `prev_prime_u64`（不大于 x 的最大素数，x < 2 返回 0，x = 2 返回 2；u64 最大值返回 18446744073709551557）
 - `div_ceil_u64(a, b)`：无符号 64 位向上取整除法 `ceil(a / b)`，`b = 0` 返回 0（不触发错误）
 - `ceil_sqrt_u64(x)`：不小于 `sqrt(x)` 的最小整数（最小 `r` 使 `r*r >= x`），`x = 0` 返回 0，u64 最大值返回 4294967296
+- `nth_root_u64(x, n u32)`：整数 n 次方根下取整（满足 `r^n <= x` 的最大 `r`，即 `floor(x^(1/n))`，防 u64 溢出；`n = 0` 返回 0、`n = 1` 返回 `x`）
 - `clamp_u64`
 - `min_f64`、`max_f64`、`abs_f64`、`clamp_f64`
 - `gcd_u64`
@@ -168,6 +169,8 @@
 - `.anl` 内建 `(eprint x)` / `(eprintln x)`；
 - `str.from_u64_hex` 与 `std.string.format_hex_u64(x)`：原生十六进制格式化（小写）；
 - `std.fmt`: `decimal_u64`、`decimal_i64`、`hex_u64`、`boolean`。
+- `std.fmt`: `binary_u64(x)`、`octal_u64(x)`、`binary_u64_padded(x, width)`：最小二进制/八进制表示（`x = 0` 返回 `0`），`binary_u64_padded` 左侧补 `0` 到 width（不截断）。
+- `std.fmt`: `grouped_u64(x)`、`grouped_i64(x)`：十进制表示每 3 位从右插入逗号分组（如 `1234567` → `1,234,567`），负数保留 `-` 且符号不参与分组。
 
 ## `std.fs` 与 `stdin`（文件 I/O）
 
@@ -226,6 +229,10 @@ Core 内建：`file.open/read/write/flush/close/seek/read_all/write_all/append_a
 - `remove_at(h, idx, fallback) -> u32`（交换删除，越界返回 fallback）；
 - `clear(h)`（长度归零）；
 - `free(h)`：释放数据与句柄；
+- `lower_bound(h, key u32) -> u64`（升序向量中第一个 >= key 的下标，均小于 key 或空向量返回 len）；
+- `upper_bound(h, key u32) -> u64`（升序向量中第一个 > key 的下标，均不大于 key 或空向量返回 len）；
+- `count_equal(h, key u32) -> u64`（升序向量中等于 key 的元素个数）；
+- `index_of(h, val u32) -> u64`（线性查找首次出现的下标，未找到返回 len）；`last_or(h, fallback u32) -> u32`（末元素，空向量返回 fallback）；`remove_first(h, val u32) -> bool`（删除首次匹配并保持剩余元素相对顺序，不存在返回 false）；
 - 对应 Core 内建 `vec.new_u32/push_u32/len_u32/get_u32/set_u32/pop_u32/clear_u32/reserve_u32/free_u32`，需要 `alloc` 效果，解释器与原生行为一致。
 
 - 紧凑字节缓冲 Core 内建（供 `std.json` 写入路径等热路径使用，解释器与原生行为一致）：`bytes.new(cap u64) -> i64`（容量不足自动增长，底层数据按字符串跟踪并在程序退出时统一释放）、`bytes.append_u8(h, b u32) -> bool`、`bytes.append2_u8(h, a, b u32) -> bool`、`bytes.append_str(h, s string) -> bool`、`bytes.append_range(h, s, start, end) -> bool`、`bytes.append_range_u8(h, s, start, end, b) -> bool`、`bytes.append_range2_u8(h, s, start, end, a, b) -> bool`（后三者对 `[start, end)` 做安全截断，空区间仅追加尾部字节）、`bytes.len(h) -> u64`、`bytes.to_string(h) -> string`（独立副本）、`bytes.take_string(h) -> string`（零拷贝转移缓冲所有权，之后不得再写入该句柄）、`bytes.free(h)`；均需要 `alloc` 效果。
@@ -236,6 +243,9 @@ Core 内建：`file.open/read/write/flush/close/seek/read_all/write_all/append_a
 - `append(h, s string) -> bool`（逐字节追加，失败返回 false）；
 - `append_byte(h, b u32) -> bool`；
 - `append_u64(h, x u64) -> bool`、`append_i64(h, x i64) -> bool`、`append_line(h, s) -> bool`（追加字符串并换行）；
+- `append_bool(h, b bool) -> bool`：追加小写 `true` 或 `false`；
+- `append_hex_u64(h, x u64) -> bool`：追加小写十六进制（无 `0x` 前缀、无前导零，0 为 `0`）；
+- `append_slice(h, s, start, end) -> bool`（追加 `s` 的 `[start, end)` 字节，越界按规则截断/空操作）、`append_repeat(h, s, times) -> bool`（重复追加 `times` 次）、`append_u64_padded(h, x, width) -> bool`（十进制左侧补 `0` 到 width，不截断）。
 - `len(h) -> u64`；
 - `finish(h) -> string`（Core `vec.to_string_u32`，独立字符串副本）；
 - `clear(h)`、`free(h)`；
@@ -248,7 +258,7 @@ Core 内建：`file.open/read/write/flush/close/seek/read_all/write_all/append_a
 - `contains(h, val) -> bool`；
 - `remove(h, val) -> bool`（末尾交换删除）；
 - `len(h) -> u64`、`clear(h)`、`free(h)`；
-- 集合运算：`is_subset(h, other)`、`equals(a, b)`、`union_into(dst, src)`、`intersection_into(dst, src)`、`union_new(a, b)`、`intersection_new(a, b)`、`difference_into(dst, other)`；
+- 集合运算：`is_subset(h, other)`、`equals(a, b)`、`union_into(dst, src)`、`intersection_into(dst, src)`、`union_new(a, b)`、`intersection_new(a, b)`、`difference_into(dst, other)`、`symmetric_difference_into(dst, other)`（就地变为 `dst Δ other`，同一句柄时清空）、`symmetric_difference_new(a, b)`、`is_disjoint(a, b)`；
 - 基于开放寻址哈希表实现（幂次容量、0.7 装载因子、tombstone 删除、自动扩容、最多 1,048,576 容量），平均 O(1) 查找；需要 `alloc` 效果。
 
 ## `std.map`（动态 `u32 -> u32` 映射，Issue #2）
@@ -260,6 +270,9 @@ Core 内建：`file.open/read/write/flush/close/seek/read_all/write_all/append_a
 - `remove(h, key) -> bool`（末尾交换删除）；
 - `keys(h) -> i64`、`values(h) -> i64`（返回新 `std.vec` 句柄）；
 - `merge_into(dst, src) -> bool`；
+- `set_if_absent(h, key, fallback) -> bool`：仅当 key 不存在时插入 fallback 并返回 true，已存在则不修改并返回 false；
+- `get_or_insert(h, key, fallback) -> u32`：key 存在返回其值，否则插入 fallback 并返回 fallback；
+- `increment(h, key, delta) -> bool`：key 存在时将其值加上 delta（u32 模 2^32 回绕），不存在时插入 delta；返回写入是否成功；
 - `len(h) -> u64`、`clear(h)`、`free(h)`；
 - 基于开放寻址哈希表实现（负载因子 0.7、tombstone、自动扩容、最多 1,048,576 容量），平均 O(1) 查找；`keys/values` 返回新 `std.vec`；需要 `alloc` 效果。
 
@@ -287,8 +300,13 @@ Core 内建：`file.open/read/write/flush/close/seek/read_all/write_all/append_a
 - `crc64_ecma(s string) -> u64`：CRC-64/ECMA-182 校验和（多项式 0x42F0E1EBA9EA3693、初值 0、不反转、xorout 0，空串返回 0）；
 - `crc32_bzip2(s string) -> u32`：CRC-32/BZIP2 校验和（多项式 0x04C11DB7、初值 0xFFFFFFFF、不反转、xorout 0xFFFFFFFF，空串返回 0）；
 - `crc32_mpeg2(s string) -> u32`：CRC-32/MPEG-2 校验和（多项式 0x04C11DB7、初值 0xFFFFFFFF、不反转、xorout 0，空串返回 0xFFFFFFFF）；
+- `crc32_jamcrc(s string) -> u32`：CRC-32/JAMCRC 校验和（反射多项式 0xEDB88320、初值 0xFFFFFFFF、输入输出反转、xorout 0，等价于 `crc32(s) ^ 0xFFFFFFFF`，空串返回 0xFFFFFFFF）；
+- `crc32_posix(s string) -> u32`：CRC-32/POSIX（CKSUM）校验和（多项式 0x04C11DB7、初值 0x00000000、不反转、xorout 0xFFFFFFFF，空串返回 0xFFFFFFFF）；
+- `crc32_xfer(s string) -> u32`：CRC-32/XFER 校验和（多项式 0x000000AF、初值 0x00000000、不反转、xorout 0，空串返回 0）；
 - `crc8_atm(s string) -> u32`：CRC-8/ATM 校验和（多项式 0x07、初值 0x00、不反转、xorout 0x00，空串返回 0）；
 - `crc8_maxim(s string) -> u32`：CRC-8/MAXIM-DOW 校验和（反射多项式 0x8C，初值 0x00、输入输出反转、xorout 0x00，空串返回 0）。
+- `crc8_dvb_s2(s string) -> u32`：CRC-8/DVB-S2 校验和（多项式 0xD5、初值 0x00、不反转、xorout 0x00，空串返回 0）；
+- `crc8_sae_j1850(s string) -> u32`：CRC-8/SAE-J1850 校验和（多项式 0x1D、初值 0xFF、不反转、xorout 0xFF，空串返回 0）；
 - `murmur3_32(s string, seed u32) -> u32`：MurmurHash3 x86_32 非加密哈希（4 字节小端块，seed 为 32 位初值，空串 seed 0 返回 0）；
 - `xxhash32(s string, seed u32) -> u32`：xxHash32 非加密哈希（16 字节步进四 lane 累加，4 字节小端块，剩余字节逐字节混入，seed 为 32 位初值，空串 seed 0 返回 0x02cc5d05）；
 - `siphash24(s string, k0 u64, k1 u64) -> u64`：SipHash-2-4 带密钥伪随机函数（8 字节小端块，尾块含长度字节，k0/k1 为 128 位密钥的两半，空串 k0=0x0706050403020100 k1=0x0f0e0d0c0b0a0908 返回 0x726fdb47dd0e0e31）；
@@ -310,6 +328,8 @@ Core 内建：`file.open/read/write/flush/close/seek/read_all/write_all/append_a
 - `with_extension_or(path, ext, fallback) -> string`：纯词法替换路径最后分量的扩展名（`ext` 为空则去掉扩展名；非空 `ext` 须为 1..16 个 ASCII 字母或数字，否则返回 `fallback`；空路径、含 NUL、路径以 `/` 结尾返回 `fallback`）；
 - `paths_equal(a, b) -> bool`：词法路径等价判断（两侧先经 `normalize_or` 规范化后逐字节比较；空输入或含 NUL 返回 false）；
 - `is_subpath(parent, child) -> bool`：词法路径包含判断（两侧先规范化；相等为 true，根目录包含任意绝对路径，绝对/相对混用为 false，其余要求 `child` 以 `parent + "/"` 为前缀；空输入或含 NUL 返回 false）；
+- `component_count(path) -> u64`：返回路径规范化后的分量个数（根 `/` 与 `.` 为 0，绝对路径不把根算作分量，`..` 计为分量；空输入或含 NUL 返回 0）；
+- `component_part(path, index) -> string`：返回规范化后从 0 开始的第 index 个分量；越界、空输入、含 NUL、`/`、`.` 返回空串；
 
 ## `std.utf8`
 
@@ -326,6 +346,11 @@ Core 内建：`file.open/read/write/flush/close/seek/read_all/write_all/append_a
 - `utf32le_decode_or(s, fallback string) -> string`：严格 UTF-32LE 解码为 UTF-8（输入字节数须为 4 的倍数，拒绝代理项与大于 U+10FFFF 的值，U+0000 正常解码，U+FEFF 作为普通字符保留），非法输入返回 fallback。
 - `utf32be_encode(s string) -> string`：将 UTF-8 字符串按码点编码为 UTF-32BE 字节串（每个码点固定 4 字节大端，补充平面码点直接输出单个 4 字节码点而非代理对，非法 UTF-8 按 U+FFFD 处理，不加 BOM）；
 - `utf32be_decode_or(s, fallback string) -> string`：严格 UTF-32BE 解码为 UTF-8（输入字节数须为 4 的倍数，拒绝代理项与大于 U+10FFFF 的值，U+0000 正常解码，U+FEFF 作为普通字符保留），非法输入返回 fallback。
+- `truncate_bytes(s string, max_bytes u64) -> string`：返回最长前缀且字节数 ≤ max_bytes，不切断合法 UTF-8 多字节序列；非法/截断字节按单字节单元原样保留；
+- `truncate_chars(s string, max_chars u64) -> string`：返回前 max_chars 个码点的前缀（码点不足返回原串）；
+- `is_valid_codepoint(cp u32) -> bool`：判断码点是否为合法 Unicode 标量值（`cp <= 0x10FFFF` 且不在代理区 `0xD800..0xDFFF`）；
+- `is_whitespace(cp u32) -> bool`：按 Unicode `White_Space` 属性判定（25 个码点：`U+0009..U+000D`、`U+0020`、`U+0085`、`U+00A0`、`U+1680`、`U+2000..U+200A`、`U+2028`、`U+2029`、`U+202F`、`U+205F`、`U+3000`；`U+001C..U+001F` 不算空白，非法/代理/越界码点返回 false）；
+- `is_control(cp u32) -> bool`：按 Unicode 通用类别 `Cc` 判定（`U+0000..U+001F` 与 `U+007F..U+009F` 返回 true，代理/越界返回 false）；
 
 ## `std.random`
 
@@ -411,6 +436,8 @@ DOM 读 API：
 - `z85_decode_or(s, fallback) -> string`：严格 Z85 解码（长度须为 5 的倍数，字母表外字符或 5 字符组数值超过 32 位返回 fallback；输出 4 字节大端；输入为空返回空串）；
 - `base36_encode(s) -> string`：Base36 编码（字母表 `0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ`，输入按大端无符号大整数转换，每个前导 `0x00` 字节输出一个前导 `'0'`，空串输出空串）；
 - `base36_decode_or(s, fallback) -> string`：严格 Base36 解码（仅接受 `0-9A-Za-z`，大小写等价；每个前导 `'0'` 输出一个 `0x00` 字节，其余按大端大整数转为无多余前导零的字节串；空串返回空串；非法字符返回 fallback）；
+- `base62_encode(s) -> string`：Base62 编码（字母表 `0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz`，大小写敏感，输入按大端无符号大整数转换，每个前导 `0x00` 字节输出一个前导 `'0'`，空串输出空串）；
+- `base62_decode_or(s, fallback) -> string`：严格 Base62 解码（仅接受上述字母表且大小写敏感；每个前导 `'0'` 输出一个 `0x00` 字节，其余按大端大整数转为无多余前导零的字节串；空串返回空串；非法字符返回 fallback）；
 - `crockford32_encode(s) -> string`：Crockford Base32 编码（字母表 `0123456789ABCDEFGHJKMNPQRSTVWXYZ`，不含 I/L/O/U；输出大写、无填充、无 check symbol；按 MSB-first 位流每 5 位一组，末组右侧补零位；空串输出空串）；
 - `crockford32_decode_or(s, fallback) -> string`：严格 Crockford Base32 解码（大小写不敏感，忽略所有 `-`，`I`/`L` 视为 `1`、`O` 视为 `0`，`U` 与其他字符非法；结尾剩余位须少于 5 位且全为 0，否则返回 `fallback`；输入为空或仅含 `-` 返回空串）；
 - `base32_encode(s) -> string`：RFC 4648 Base32（字母表 `ABCDEFGHIJKLMNOPQRSTUVWXYZ234567`，带 `=` 填充，输出长度为 8 的倍数）；

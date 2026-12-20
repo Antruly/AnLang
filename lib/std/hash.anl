@@ -753,4 +753,85 @@
             (with-index sl (band (shr crc (const u32 12)) (const u32 15)) r (deref r) (const u32 0))))))
         (const unit))))
     (return (band (bxor crc (const u32 65535)) (const u32 65535))))
+
+  (fn crc8_dvb_s2
+    (doc "CRC-8/DVB-S2 checksum of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (let n (str.len s))
+    (let crc (const u32 0))
+    (let tbl (array u32
+      (const u32 0) (const u32 213) (const u32 127) (const u32 170) (const u32 254) (const u32 43) (const u32 129) (const u32 84)
+      (const u32 41) (const u32 252) (const u32 86) (const u32 131) (const u32 215) (const u32 2) (const u32 168) (const u32 125)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set crc (bxor crc (cast wrap u32 (str.byte_at s i))))
+          (set crc (bxor (band (shl crc (const u32 4)) (const u32 255))
+            (with-index sl (band (shr crc (const u32 4)) (const u32 15)) r (deref r) (const u32 0))))
+          (set crc (bxor (band (shl crc (const u32 4)) (const u32 255))
+            (with-index sl (band (shr crc (const u32 4)) (const u32 15)) r (deref r) (const u32 0))))))
+        (const unit))))
+    (return (band crc (const u32 255))))
+
+  (fn crc8_sae_j1850
+    (doc "CRC-8/SAE-J1850 checksum of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (let n (str.len s))
+    (let crc (const u32 255))
+    (let tbl (array u32
+      (const u32 0) (const u32 29) (const u32 58) (const u32 39) (const u32 116) (const u32 105) (const u32 78) (const u32 83)
+      (const u32 232) (const u32 245) (const u32 210) (const u32 207) (const u32 156) (const u32 129) (const u32 166) (const u32 187)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set crc (bxor crc (cast wrap u32 (str.byte_at s i))))
+          (set crc (bxor (band (shl crc (const u32 4)) (const u32 255))
+            (with-index sl (band (shr crc (const u32 4)) (const u32 15)) r (deref r) (const u32 0))))
+          (set crc (bxor (band (shl crc (const u32 4)) (const u32 255))
+            (with-index sl (band (shr crc (const u32 4)) (const u32 15)) r (deref r) (const u32 0))))))
+        (const unit))))
+    (return (band (bxor crc (const u32 255)) (const u32 255))))
+
+  (fn crc32_jamcrc
+    (doc "CRC-32/JAMCRC checksum of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (return (bitnot (call crc32 s))))
+
+  (fn crc32_posix
+    (doc "CRC-32/POSIX (CKSUM) checksum of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (let n (str.len s))
+    (let crc (const u32 0))
+    (let tbl (array u32
+      (const u32 0) (const u32 79764919) (const u32 159529838) (const u32 222504665) (const u32 319059676) (const u32 398814059) (const u32 445009330) (const u32 507990021)
+      (const u32 638119352) (const u32 583659535) (const u32 797628118) (const u32 726387553) (const u32 890018660) (const u32 835552979) (const u32 1015980042) (const u32 944750013)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set crc (bxor crc (shl (cast wrap u32 (str.byte_at s i)) (const u32 24))))
+          (set crc (bxor (band (shl crc (const u32 4)) (const u32 4294967295))
+            (with-index sl (band (shr crc (const u32 28)) (const u32 15)) r (deref r) (const u32 0))))
+          (set crc (bxor (band (shl crc (const u32 4)) (const u32 4294967295))
+            (with-index sl (band (shr crc (const u32 28)) (const u32 15)) r (deref r) (const u32 0))))))
+        (const unit))))
+    (return (bxor crc (const u32 4294967295))))
+
+  (fn crc32_xfer
+    (doc "CRC-32/XFER checksum of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (let n (str.len s))
+    (let crc (const u32 0))
+    (let tbl (array u32
+      (const u32 0) (const u32 175) (const u32 350) (const u32 497) (const u32 700) (const u32 531) (const u32 994) (const u32 845)
+      (const u32 1400) (const u32 1495) (const u32 1062) (const u32 1161) (const u32 1988) (const u32 1899) (const u32 1690) (const u32 1589)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set crc (bxor crc (shl (cast wrap u32 (str.byte_at s i)) (const u32 24))))
+          (set crc (bxor (band (shl crc (const u32 4)) (const u32 4294967295))
+            (with-index sl (band (shr crc (const u32 28)) (const u32 15)) r (deref r) (const u32 0))))
+          (set crc (bxor (band (shl crc (const u32 4)) (const u32 4294967295))
+            (with-index sl (band (shr crc (const u32 28)) (const u32 15)) r (deref r) (const u32 0))))))
+        (const unit))))
+    (return crc))
 )

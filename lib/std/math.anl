@@ -419,4 +419,42 @@
     (if (eq (mul r r) x) (do (return r)) (do))
     (return (add r (const u64 1))))
 
+  (fn nth_root_u64
+    (doc "integer floor n-th root: largest r with r^n <= x; returns 0 for n = 0")
+    (params (x u64) (n u32)) (ret u64) (effects)
+    (if (eq n (const u32 0)) (do (return (const u64 0))) (do))
+    (if (eq x (const u64 0)) (do (return (const u64 0))) (do))
+    (if (eq n (const u32 1)) (do (return x)) (do))
+    (if (lt n (const u32 64)) (do) (do (return (const u64 1))))
+    (let lo (const u64 1))
+    (let hi (call sqrt_u64 x))
+    (let ans (const u64 1))
+    (let done (const bool false))
+    (let mid (const u64 1))
+    (let acc (const u64 1))
+    (let i (const u32 0))
+    (let over (const bool false))
+    (let limit (const u64 0))
+    (while (eq done (const bool false)) (do
+      (if (gt lo hi) (do (set done (const bool true)))
+        (do
+          (set mid (add lo (match (div (sub hi lo) (const u64 2)) (ok v) v (err) (const u64 0))))
+          (set acc (const u64 1))
+          (set i (const u32 0))
+          (set over (const bool false))
+          (while (lt i n) (do
+            (set limit (match (div x mid) (ok v) v (err) (const u64 0)))
+            (if (gt acc limit) (do
+              (set over (const bool true))
+              (set i n))
+              (do
+                (set acc (mul acc mid))
+                (set i (add i (const u32 1)))))))
+          (if over (do
+            (set hi (sub mid (const u64 1))))
+            (do
+              (set ans mid)
+              (set lo (add mid (const u64 1)))))))))
+    (return ans))
+
 )

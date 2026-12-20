@@ -271,4 +271,32 @@
         (if (not ok) (do (set res (const bool false))) (do)))
         (do))
       (set slot (add slot (const u64 1)))))
-    (return res)))
+    (return res))
+
+  (fn set_if_absent
+    (doc "insert fallback only when key is absent")
+    (params (h i64) (key u32) (fallback u32)) (ret bool) (effects alloc)
+    (if (call contains h key)
+      (do (return (const bool false)))
+      (do (return (call set h key fallback)))))
+
+  (fn get_or_insert
+    (doc "return existing value or insert fallback")
+    (params (h i64) (key u32) (fallback u32)) (ret u32) (effects alloc)
+    (if (call contains h key)
+      (do (return (call get_or h key fallback)))
+      (do
+        (let ok (call set h key fallback))
+        (drop ok)
+        (return fallback))))
+
+  (fn increment
+    (doc "add delta to value at key, inserting delta when absent")
+    (params (h i64) (key u32) (delta u32)) (ret bool) (effects alloc)
+    (if (call contains h key)
+      (do
+        (let cur (call get_or h key (const u32 0)))
+        (let next (add cur delta))
+        (return (call set h key next)))
+      (do (return (call set h key delta)))))
+)
