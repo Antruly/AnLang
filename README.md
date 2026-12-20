@@ -90,7 +90,7 @@ providers.
 
 - **Core:** `io`, `fmt`, `string`, `strbuf`, `array`, `vec`, `math`, `bit`, `testing`
 - **Systems:** `fs`, `path`, `process`, `args`, `env`, `time`, `random`, `errno`
-- **Data:** `json` (yyjson-backed safe runtime + pure AnLang validator), `map`,
+- **Data:** `json` (pure AnLang SIMD DOM + validator), `map`,
   `set`, `hash`, `codec`, `utf8`
 - **Security:** `crypto` (OpenSSL/mbedTLS providers, SHA/HMAC/AES-GCM/PBKDF2/random),
   `tls`
