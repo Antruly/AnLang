@@ -593,4 +593,37 @@
     (doc "prefix of at most max_chars codepoints")
     (params (s string) (max_chars u64)) (ret string) (effects alloc)
     (return (call char_slice s (const u64 0) max_chars)))
+
+  (fn is_valid_codepoint
+    (doc "true if cp is a Unicode scalar value")
+    (params (cp u32)) (ret bool) (effects)
+    (if (gt cp (const u32 1114111)) (do (return (const bool false))) (do))
+    (if (and (ge cp (const u32 55296)) (le cp (const u32 57343)))
+      (do (return (const bool false))) (do))
+    (return (const bool true)))
+
+  (fn is_whitespace
+    (doc "Unicode White_Space property")
+    (params (cp u32)) (ret bool) (effects)
+    (if (and (ge cp (const u32 9)) (le cp (const u32 13)))
+      (do (return (const bool true))) (do))
+    (if (eq cp (const u32 32)) (do (return (const bool true))) (do))
+    (if (eq cp (const u32 133)) (do (return (const bool true))) (do))
+    (if (eq cp (const u32 160)) (do (return (const bool true))) (do))
+    (if (eq cp (const u32 5760)) (do (return (const bool true))) (do))
+    (if (and (ge cp (const u32 8192)) (le cp (const u32 8202)))
+      (do (return (const bool true))) (do))
+    (if (eq cp (const u32 8232)) (do (return (const bool true))) (do))
+    (if (eq cp (const u32 8233)) (do (return (const bool true))) (do))
+    (if (eq cp (const u32 8239)) (do (return (const bool true))) (do))
+    (if (eq cp (const u32 8287)) (do (return (const bool true))) (do))
+    (return (eq cp (const u32 12288))))
+
+  (fn is_control
+    (doc "Unicode general category Cc")
+    (params (cp u32)) (ret bool) (effects)
+    (if (le cp (const u32 31)) (do (return (const bool true))) (do))
+    (if (and (ge cp (const u32 127)) (le cp (const u32 159)))
+      (do (return (const bool true))) (do))
+    (return (const bool false)))
 )
