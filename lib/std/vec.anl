@@ -171,4 +171,42 @@
   (fn shrink_to_fit
     (doc "shrink buffer capacity to at least current length (min 4)")
     (params (h i64)) (ret bool) (effects alloc)
-    (return (vec.shrink_u32 h))))
+    (return (vec.shrink_u32 h)))
+
+  (fn lower_bound
+    (doc "first index with element >= key in ascending u32 vector; returns len if none")
+    (params (h i64) (key u32)) (ret u64) (effects alloc)
+    (let lo (const u64 0))
+    (let hi (call len h))
+    (let mid (const u64 0))
+    (let v (const u32 0))
+    (while (lt lo hi) (do
+      (set mid (match (div (add lo hi) (const u64 2)) (ok m) m (err) lo))
+      (set v (call get_or h mid (const u32 0)))
+      (if (lt v key)
+        (do (set lo (add mid (const u64 1))))
+        (do (set hi mid)))))
+    (return lo))
+
+  (fn upper_bound
+    (doc "first index with element > key in ascending u32 vector; returns len if none")
+    (params (h i64) (key u32)) (ret u64) (effects alloc)
+    (let lo (const u64 0))
+    (let hi (call len h))
+    (let mid (const u64 0))
+    (let v (const u32 0))
+    (while (lt lo hi) (do
+      (set mid (match (div (add lo hi) (const u64 2)) (ok m) m (err) lo))
+      (set v (call get_or h mid (const u32 0)))
+      (if (gt v key)
+        (do (set hi mid))
+        (do (set lo (add mid (const u64 1)))))))
+    (return lo))
+
+  (fn count_equal
+    (doc "count elements equal to key in ascending u32 vector")
+    (params (h i64) (key u32)) (ret u64) (effects alloc)
+    (let lb (call lower_bound h key))
+    (let ub (call upper_bound h key))
+    (return (sub ub lb)))
+)
