@@ -1,0 +1,32 @@
+(anl 1
+  (module std.thread)
+
+  (fn spawn
+    (doc "spawn a task worker with a u64 argument; returns a thread handle or 0")
+    (params (f (fn (params u64) (ret u64) (effects task))) (arg u64))
+    (ret i64) (effects alloc task)
+    (return (thread.spawn f arg)))
+
+  (fn spawn_alloc
+    (doc "spawn an alloc task worker with a u64 argument; returns a thread handle or 0")
+    (params (f (fn (params u64) (ret u64) (effects alloc task))) (arg u64))
+    (ret i64) (effects alloc task)
+    (return (thread.spawn f arg)))
+
+  (fn spawn_io
+    (doc "spawn an io task worker with a u64 argument; returns a thread handle or 0")
+    (params (f (fn (params u64) (ret u64) (effects io task))) (arg u64))
+    (ret i64) (effects io alloc task)
+    (return (thread.spawn f arg)))
+
+  (fn spawn_io_alloc
+    (doc "spawn an io alloc task worker with a u64 argument; returns a thread handle or 0")
+    (params (f (fn (params u64) (ret u64) (effects io alloc task))) (arg u64))
+    (ret i64) (effects io alloc task)
+    (return (thread.spawn f arg)))
+
+  (fn join
+    (doc "wait for a thread and return its u64 result, consuming the handle")
+    (params (h i64)) (ret u64) (effects task)
+    (return (thread.join h)))
+)
