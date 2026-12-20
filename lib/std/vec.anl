@@ -35,46 +35,6 @@
     (params (h i64) (cap u64)) (ret bool) (effects alloc)
     (return (vec.reserve_u32 h cap)))
 
-  (fn append2
-    (doc "append two u32 values in one batch")
-    (params (h i64) (a u32) (b u32)) (ret bool) (effects alloc)
-    (return (vec.append_u32_2 h a b)))
-
-  (fn pop2
-    (doc "pop two u32 values packed as low/high halves of i64")
-    (params (h i64)) (ret i64) (effects alloc)
-    (return (vec.pop_u32_2 h)))
-
-  (fn set3
-    (doc "overwrite three consecutive u32 elements at index")
-    (params (h i64) (idx u64) (a u32) (b u32) (c u32)) (ret bool) (effects alloc)
-    (return (vec.set_u32_3 h idx a b c)))
-
-  (fn append5
-    (doc "append five u32 values in one batch")
-    (params (h i64) (a u32) (b u32) (c u32) (d u32) (e u32)) (ret bool) (effects alloc)
-    (return (vec.append_u32_5 h a b c d e)))
-
-  (fn set2
-    (doc "overwrite two consecutive u32 elements at index")
-    (params (h i64) (idx u64) (a u32) (b u32)) (ret bool) (effects alloc)
-    (return (vec.set_u32_2 h idx a b)))
-
-  (fn append_str
-    (doc "append string bytes as u32 elements in one batch")
-    (params (h i64) (s string)) (ret bool) (effects alloc)
-    (return (vec.append_str_u32 h s)))
-
-  (fn append6
-    (doc "append six u32 values in one batch")
-    (params (h i64) (a u32) (b u32) (c u32) (d u32) (e u32) (f u32)) (ret bool) (effects alloc)
-    (return (vec.append_u32_6 h a b c d e f)))
-
-  (fn slice_to_string
-    (doc "copy a clamped range of u32 byte elements into a new string")
-    (params (h i64) (start u64) (len u64)) (ret string) (effects alloc)
-    (return (vec.slice_to_string_u32 h start len)))
-
   (fn free
     (params (h i64)) (ret unit) (effects alloc)
     (vec.free_u32 h)
