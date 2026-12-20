@@ -1118,4 +1118,133 @@
     (call free h)
     (return out))
 
+  (fn qp_upper_hex_value
+    (params (c u32)) (ret i64) (effects alloc)
+    (if (and (ge c (const u32 48)) (le c (const u32 57)))
+      (do (return (cast wrap i64 (sub c (const u32 48))))) (do))
+    (if (and (ge c (const u32 65)) (le c (const u32 70)))
+      (do (return (cast wrap i64 (add (sub c (const u32 65)) (const u32 10))))) (do))
+    (return (const i64 -1)))
+
+  (fn quoted_printable_encode
+    (doc "RFC 2045 quoted-printable encode bytes")
+    (params (s string)) (ret string) (effects alloc)
+    (let n (str.len s))
+    (if (eq n (const u64 0)) (do (return "")) (do))
+    (let h (call new (add (mul n (const u64 3)) (const u64 8))))
+    (let i (const u64 0))
+    (let col (const u64 0))
+    (let ok (const bool true))
+    (let c (const u32 0))
+    (let nxt (const u32 0))
+    (let lit (const bool false))
+    (let tlen (const u64 0))
+    (while (and ok (lt i n)) (do
+      (set c (cast wrap u32 (str.byte_at s i)))
+      (if (and (eq c (const u32 13))
+               (and (lt (add i (const u64 1)) n)
+                    (eq (cast wrap u32 (str.byte_at s (add i (const u64 1)))) (const u32 10))))
+        (do
+          (set ok (call append_byte h (const u32 13)))
+          (set ok (and ok (call append_byte h (const u32 10))))
+          (set col (const u64 0))
+          (set i (add i (const u64 2))))
+        (do
+          (if (eq c (const u32 10))
+            (do
+              (set ok (call append_byte h (const u32 13)))
+              (set ok (and ok (call append_byte h (const u32 10))))
+              (set col (const u64 0))
+              (set i (add i (const u64 1))))
+            (do
+              (set lit (const bool false))
+              (if (and (and (ge c (const u32 33)) (le c (const u32 126))) (not (eq c (const u32 61))))
+                (do (set lit (const bool true))) (do))
+              (if (or (eq c (const u32 32)) (eq c (const u32 9)))
+                (do
+                  (if (lt (add i (const u64 1)) n)
+                    (do
+                      (set nxt (cast wrap u32 (str.byte_at s (add i (const u64 1)))))
+                      (if (eq nxt (const u32 10))
+                        (do)
+                        (do
+                          (if (eq nxt (const u32 13))
+                            (do
+                              (if (and (lt (add i (const u64 2)) n)
+                                       (eq (cast wrap u32 (str.byte_at s (add i (const u64 2)))) (const u32 10)))
+                                (do)
+                                (do (set lit (const bool true)))))
+                            (do (set lit (const bool true)))))))
+                    (do)))
+                (do))
+              (if lit (do (set tlen (const u64 1))) (do (set tlen (const u64 3))))
+              (if (and (gt col (const u64 0)) (gt (add col tlen) (const u64 75)))
+                (do
+                  (set ok (and ok (call append_byte h (const u32 61))))
+                  (set ok (and ok (call append_byte h (const u32 13))))
+                  (set ok (and ok (call append_byte h (const u32 10))))
+                  (set col (const u64 0)))
+                (do))
+              (if lit
+                (do
+                  (set ok (and ok (call append_byte h c)))
+                  (set col (add col (const u64 1)))
+                  (set i (add i (const u64 1))))
+                (do
+                  (set ok (and ok (call append_byte h (const u32 61))))
+                  (set ok (and ok (call append_byte h (call hex_upper (shr c (const u32 4))))))
+                  (set ok (and ok (call append_byte h (call hex_upper (band c (const u32 15))))))
+                  (set col (add col (const u64 3)))
+                  (set i (add i (const u64 1)))))))))))
+    (if (not ok) (do (call free h) (return "")) (do))
+    (let out (call finish h))
+    (call free h)
+    (return out))
+
+  (fn quoted_printable_decode_or
+    (doc "strict RFC 2045 quoted-printable decode, returning fallback on invalid input")
+    (params (s string) (fallback string)) (ret string) (effects alloc)
+    (let n (str.len s))
+    (if (eq n (const u64 0)) (do (return "")) (do))
+    (let h (call new (add n (const u64 8))))
+    (let i (const u64 0))
+    (let ok (const bool true))
+    (let c (const u32 0))
+    (let nxt (const u32 0))
+    (let d1 (const i64 0))
+    (let d2 (const i64 0))
+    (while (and ok (lt i n)) (do
+      (set c (cast wrap u32 (str.byte_at s i)))
+      (if (eq c (const u32 61))
+        (do
+          (if (lt (add i (const u64 1)) n)
+            (do
+              (set nxt (cast wrap u32 (str.byte_at s (add i (const u64 1)))))
+              (if (eq nxt (const u32 10))
+                (do (set i (add i (const u64 2))))
+                (do
+                  (if (and (eq nxt (const u32 13))
+                           (and (lt (add i (const u64 2)) n)
+                                (eq (cast wrap u32 (str.byte_at s (add i (const u64 2)))) (const u32 10))))
+                    (do (set i (add i (const u64 3))))
+                    (do
+                      (if (lt (add i (const u64 2)) n)
+                        (do
+                          (set d1 (call qp_upper_hex_value nxt))
+                          (set d2 (call qp_upper_hex_value (cast wrap u32 (str.byte_at s (add i (const u64 2))))))
+                          (if (or (lt d1 (const i64 0)) (lt d2 (const i64 0)))
+                            (do (set ok (const bool false)))
+                            (do
+                              (set ok (and ok (call append_byte h (cast wrap u32 (add (mul (cast wrap u64 d1) (const u64 16)) (cast wrap u64 d2))))))
+                              (set i (add i (const u64 3))))))
+                        (do (set ok (const bool false)))))))))
+            (do (set ok (const bool false)))))
+        (do
+          (set ok (and ok (call append_byte h c)))
+          (set i (add i (const u64 1)))))))
+    (if (not ok) (do (call free h) (return fallback)) (do))
+    (let out (call finish h))
+    (call free h)
+    (return out))
+
 )
