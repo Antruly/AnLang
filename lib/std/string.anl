@@ -582,4 +582,87 @@
       (set i (add i (const u64 1)))))
     (return (const bool true)))
 
+  (fn index_of_ignore_case_from
+    (doc "ASCII case-insensitive find at or after start; U64_MAX when not found")
+    (params (s string) (needle string) (start u64)) (ret u64) (effects)
+    (let sl (str.len s))
+    (let ml (str.len needle))
+    (if (eq ml (const u64 0))
+      (do
+        (if (le start sl) (do (return start)) (do))
+        (return (const u64 18446744073709551615)))
+      (do))
+    (if (or (ge start sl) (gt ml sl))
+      (do (return (const u64 18446744073709551615)))
+      (do))
+    (let limit (sub sl ml))
+    (let i start)
+    (let j (const u64 0))
+    (let cs (const u8 0))
+    (let cn (const u8 0))
+    (let matched (const bool true))
+    (let found (const u64 18446744073709551615))
+    (while (and (eq found (const u64 18446744073709551615)) (le i limit)) (do
+      (set matched (const bool true))
+      (set j (const u64 0))
+      (while (and matched (lt j ml)) (do
+        (set cs (str.byte_at s (add i j)))
+        (set cn (str.byte_at needle j))
+        (if (and (ge cs (const u8 65)) (le cs (const u8 90)))
+          (do (set cs (add cs (const u8 32)))) (do))
+        (if (and (ge cn (const u8 65)) (le cn (const u8 90)))
+          (do (set cn (add cn (const u8 32)))) (do))
+        (if (not (eq cs cn)) (do (set matched (const bool false))) (do))
+        (set j (add j (const u64 1)))))
+      (if matched
+        (do (set found i))
+        (do (set i (add i (const u64 1)))))))
+    (return found))
+
+  (fn index_of_ignore_case
+    (doc "ASCII case-insensitive find of first occurrence; U64_MAX when not found")
+    (params (s string) (needle string)) (ret u64) (effects)
+    (return (call index_of_ignore_case_from s needle (const u64 0))))
+
+  (fn contains_ignore_case
+    (doc "ASCII case-insensitive substring test (empty needle is true)")
+    (params (s string) (needle string)) (ret bool) (effects)
+    (return (ne (call index_of_ignore_case s needle)
+                (const u64 18446744073709551615))))
+
+  (fn replace_all_ignore_case
+    (doc "ASCII case-insensitive replace every occurrence of from with to (to inserted verbatim)")
+    (params (s string) (from string) (to string)) (ret string) (effects alloc)
+    (let flen (str.len from))
+    (if (eq flen (const u64 0)) (do (return s)) (do))
+    (let sl (str.len s))
+    (let i (const u64 0))
+    (let j (const u64 0))
+    (let cs (const u8 0))
+    (let cf (const u8 0))
+    (let matched (const bool true))
+    (let out "")
+    (while (lt i sl) (do
+      (set matched (le flen (sub sl i)))
+      (if matched (do
+        (set j (const u64 0))
+        (while (and matched (lt j flen)) (do
+          (set cs (str.byte_at s (add i j)))
+          (set cf (str.byte_at from j))
+          (if (and (ge cs (const u8 65)) (le cs (const u8 90)))
+            (do (set cs (add cs (const u8 32)))) (do))
+          (if (and (ge cf (const u8 65)) (le cf (const u8 90)))
+            (do (set cf (add cf (const u8 32)))) (do))
+          (if (not (eq cs cf)) (do (set matched (const bool false))) (do))
+          (set j (add j (const u64 1))))))
+        (do))
+      (if matched
+        (do
+          (set out (str.concat out to))
+          (set i (add i flen)))
+        (do
+          (set out (str.concat out (str.slice s i (const u64 1))))
+          (set i (add i (const u64 1)))))))
+    (return out))
+
 )
