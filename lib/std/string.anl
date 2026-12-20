@@ -802,4 +802,49 @@
       (do))
     (return fallback))
 
+  (fn parse_u64_radix_or
+    (doc "parse unsigned u64 in base 2..36 or return fallback on invalid input/overflow")
+    (params (s string) (base u64) (fallback u64)) (ret u64) (effects)
+    (if (or (lt base (const u64 2)) (gt base (const u64 36)))
+      (do (return fallback))
+      (do))
+    (let n (str.len s))
+    (if (eq n (const u64 0)) (do (return fallback)) (do))
+    (let umax (const u64 18446744073709551615))
+    (let i (const u64 0))
+    (let acc (const u64 0))
+    (let ok (const bool true))
+    (let c (const u8 0))
+    (let d (const u64 64))
+    (while (and ok (lt i n)) (do
+      (set c (str.byte_at s i))
+      (if (and (ge c (const u8 48)) (le c (const u8 57)))
+        (do (set d (cast wrap u64 (sub c (const u8 48)))))
+        (do
+          (if (and (ge c (const u8 97)) (le c (const u8 122)))
+            (do (set d (add (cast wrap u64 (sub c (const u8 97))) (const u64 10))))
+            (do
+              (if (and (ge c (const u8 65)) (le c (const u8 90)))
+                (do (set d (add (cast wrap u64 (sub c (const u8 65))) (const u64 10))))
+                (do (set ok (const bool false))))))))
+      (if (and ok (ge d base))
+        (do (set ok (const bool false)))
+        (do))
+      (if ok
+        (do
+          (let lim (match (div (sub umax d) base)
+                     (ok v) v
+                     (err) (const u64 0)))
+          (if (gt acc lim)
+            (do (set ok (const bool false)))
+            (do (set acc (add (mul acc base) d)))))
+        (do))
+      (set i (add i (const u64 1)))))
+    (return (select ok acc fallback)))
+
+  (fn parse_u64_radix
+    (doc "parse unsigned u64 in base 2..36, returning 0 on invalid input/overflow")
+    (params (s string) (base u64)) (ret u64) (effects)
+    (return (call parse_u64_radix_or s base (const u64 0))))
+
 )
