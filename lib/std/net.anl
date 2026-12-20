@@ -1,6 +1,8 @@
 (anl 1
   (module std.net)
 
+  (import "strbuf.anl" (only new append_byte append_u64 finish free))
+
   (fn tcp_connect
     (doc "connect TCP client to host:port with timeout_ms; returns handle or 0 on failure")
     (params (host string) (port u32) (timeout_ms i64)) (ret i64) (effects io alloc)
@@ -85,4 +87,188 @@
   (fn udp_recvfrom
     (params (h i64) (max_len u64) (timeout_ms i64)) (ret string) (effects io alloc)
     (return (net.udp_recvfrom_or h max_len timeout_ms "")))
+
+  (private)
+  (fn ipv4_parse_range
+    (params (s string) (end u64)) (ret i64) (effects alloc)
+    (let i (const u64 0))
+    (let part (const u64 0))
+    (let cur (const u64 0))
+    (let dlen (const u64 0))
+    (let acc (const u64 0))
+    (let ok (const bool true))
+    (let b (const u8 0))
+    (let nb (const u8 0))
+    (while (and ok (lt i end)) (do
+      (set b (str.byte_at s i))
+      (if (and (ge b (const u8 48)) (le b (const u8 57)))
+        (do
+          (if (and (eq dlen (const u64 0)) (eq b (const u8 48))) (do
+            (if (lt (add i (const u64 1)) end) (do
+              (set nb (str.byte_at s (add i (const u64 1))))
+              (if (and (ge nb (const u8 48)) (le nb (const u8 57)))
+                (do (set ok (const bool false)))
+                (do)))
+              (do)))
+            (do))
+          (set cur (add (mul cur (const u64 10)) (cast wrap u64 (sub b (const u8 48)))))
+          (set dlen (add dlen (const u64 1)))
+          (if (gt dlen (const u64 3)) (do (set ok (const bool false))) (do))
+          (if (gt cur (const u64 255)) (do (set ok (const bool false))) (do)))
+        (do
+          (if (eq b (const u8 46))
+            (do
+              (if (eq dlen (const u64 0)) (do (set ok (const bool false))) (do))
+              (if (ge part (const u64 3)) (do (set ok (const bool false))) (do))
+              (if ok (do
+                (set acc (add (shl acc (const u64 8)) cur))
+                (set part (add part (const u64 1)))
+                (set cur (const u64 0))
+                (set dlen (const u64 0)))
+                (do)))
+            (do (set ok (const bool false))))))
+      (set i (add i (const u64 1)))))
+    (if ok (do
+      (if (ne part (const u64 3)) (do (set ok (const bool false))) (do))
+      (if (eq dlen (const u64 0)) (do (set ok (const bool false))) (do)))
+      (do))
+    (if ok (do
+      (set acc (add (shl acc (const u64 8)) cur))
+      (return (cast wrap i64 acc)))
+      (do))
+    (return (const i64 -1)))
+
+  (private)
+  (fn cidr_parse_impl
+    (params (cidr string)) (ret i64) (effects alloc)
+    (let n (str.len cidr))
+    (let i (const u64 0))
+    (let slash (const u64 0))
+    (let slashes (const u64 0))
+    (let ok (const bool true))
+    (let b (const u8 0))
+    (let plen (const u64 0))
+    (let pv (const u64 0))
+    (let first (const u8 0))
+    (while (and ok (lt i n)) (do
+      (set b (str.byte_at cidr i))
+      (if (eq b (const u8 47)) (do
+        (set slashes (add slashes (const u64 1)))
+        (if (eq slashes (const u64 1)) (do (set slash i)) (do))
+        (if (gt slashes (const u64 1)) (do (set ok (const bool false))) (do)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (if ok (do
+      (if (ne slashes (const u64 1)) (do (set ok (const bool false))) (do)))
+      (do))
+    (if ok (do
+      (set plen (sub (sub n slash) (const u64 1)))
+      (if (or (eq plen (const u64 0)) (gt plen (const u64 2))) (do (set ok (const bool false))) (do))
+      (if ok (do
+        (set first (str.byte_at cidr (add slash (const u64 1))))
+        (if (and (eq plen (const u64 2)) (eq first (const u8 48))) (do (set ok (const bool false))) (do))
+        (set i (const u64 0))
+        (while (and ok (lt i plen)) (do
+          (set b (str.byte_at cidr (add (add slash (const u64 1)) i)))
+          (if (and (ge b (const u8 48)) (le b (const u8 57)))
+            (do (set pv (add (mul pv (const u64 10)) (cast wrap u64 (sub b (const u8 48))))))
+            (do (set ok (const bool false))))
+          (set i (add i (const u64 1)))))
+        (if ok (do
+          (if (gt pv (const u64 32)) (do (set ok (const bool false))) (do)))
+          (do)))
+        (do)))
+      (do))
+    (if ok (do
+      (let addr (call ipv4_parse_range cidr slash))
+      (if (lt addr (const i64 0)) (do (set ok (const bool false))) (do))
+      (if ok (do
+        (let packed (add (shl (cast wrap u64 addr) (const u64 6)) pv))
+        (return (cast wrap i64 packed)))
+        (do)))
+      (do))
+    (return (const i64 -1)))
+
+  (fn ipv4_is_valid
+    (doc "strictly validate dotted-decimal IPv4 text (no leading zeros, 0..255 per octet)")
+    (params (s string)) (ret bool) (effects alloc)
+    (let v (call ipv4_parse_range s (str.len s)))
+    (return (ge v (const i64 0))))
+
+  (fn ipv4_parse_or
+    (doc "strictly parse dotted-decimal IPv4 into a u32; return fallback when invalid")
+    (params (s string) (fallback u32)) (ret u32) (effects alloc)
+    (let v (call ipv4_parse_range s (str.len s)))
+    (if (lt v (const i64 0)) (do (return fallback)) (do))
+    (return (cast wrap u32 v)))
+
+  (fn ipv4_format
+    (doc "format a u32 as dotted-decimal IPv4 without leading zeros")
+    (params (addr u32)) (ret string) (effects alloc)
+    (let h (call new (const u64 16)))
+    (let ok (const bool true))
+    (set ok (call append_u64 h (cast wrap u64 (band (shr addr (const u32 24)) (const u32 255)))))
+    (set ok (and ok (call append_byte h (const u32 46))))
+    (set ok (and ok (call append_u64 h (cast wrap u64 (band (shr addr (const u32 16)) (const u32 255))))))
+    (set ok (and ok (call append_byte h (const u32 46))))
+    (set ok (and ok (call append_u64 h (cast wrap u64 (band (shr addr (const u32 8)) (const u32 255))))))
+    (set ok (and ok (call append_byte h (const u32 46))))
+    (set ok (and ok (call append_u64 h (cast wrap u64 (band addr (const u32 255))))))
+    (if ok (do
+      (let out (call finish h))
+      (call free h)
+      (return out))
+      (do))
+    (call free h)
+    (return ""))
+
+  (fn cidr_v4_network_or
+    (doc "strictly parse ip/prefix and return the masked network a.b.c.d/prefix; fallback when invalid")
+    (params (cidr string) (fallback string)) (ret string) (effects alloc)
+    (let rv (call cidr_parse_impl cidr))
+    (if (lt rv (const i64 0)) (do (return fallback)) (do))
+    (let bits (cast wrap u64 rv))
+    (let addr (shr bits (const u64 6)))
+    (let pv (band bits (const u64 63)))
+    (let mask (const u64 0))
+    (if (gt pv (const u64 0)) (do
+      (set mask (shl (const u64 4294967295) (sub (const u64 32) pv)))
+      ) (do))
+    (let net (band addr mask))
+    (let h (call new (const u64 20)))
+    (let ok (const bool true))
+    (set ok (call append_u64 h (band (shr net (const u64 24)) (const u64 255))))
+    (set ok (and ok (call append_byte h (const u32 46))))
+    (set ok (and ok (call append_u64 h (band (shr net (const u64 16)) (const u64 255)))))
+    (set ok (and ok (call append_byte h (const u32 46))))
+    (set ok (and ok (call append_u64 h (band (shr net (const u64 8)) (const u64 255)))))
+    (set ok (and ok (call append_byte h (const u32 46))))
+    (set ok (and ok (call append_u64 h (band net (const u64 255)))))
+    (set ok (and ok (call append_byte h (const u32 47))))
+    (set ok (and ok (call append_u64 h pv)))
+    (if ok (do
+      (let out (call finish h))
+      (call free h)
+      (return out))
+      (do))
+    (call free h)
+    (return fallback))
+
+  (fn cidr_v4_contains_or
+    (doc "check whether an IPv4 address lies within ip/prefix; fallback when either input is invalid")
+    (params (cidr string) (ip string) (fallback bool)) (ret bool) (effects alloc)
+    (let rv (call cidr_parse_impl cidr))
+    (if (lt rv (const i64 0)) (do (return fallback)) (do))
+    (let ipv (call ipv4_parse_range ip (str.len ip)))
+    (if (lt ipv (const i64 0)) (do (return fallback)) (do))
+    (let bits (cast wrap u64 rv))
+    (let addr (shr bits (const u64 6)))
+    (let pv (band bits (const u64 63)))
+    (let mask (const u64 0))
+    (if (gt pv (const u64 0)) (do
+      (set mask (shl (const u64 4294967295) (sub (const u64 32) pv)))
+      ) (do))
+    (let ipbits (cast wrap u64 ipv))
+    (return (eq (band ipbits mask) (band addr mask))))
 )
+
