@@ -352,6 +352,101 @@
     (params (handle i64) (fd i64) (ip string) (port u32)) (ret u64) (effects io)
     (return (os.io_uring_prep_connect handle fd ip port)))
 
+  (fn kqueue_create
+    (doc "create a kqueue instance (close-on-exec; kqueue fd hidden); returns opaque nonzero i64 handle or -1 with errno (EMFILE handle table full, ENOSYS on non-BSD platforms)")
+    (params) (ret i64) (effects io)
+    (return (os.kqueue_create)))
+
+  (fn kqueue_close
+    (doc "close kqueue handle and release its table slot; true on success, false with errno EBADF for invalid, stale or repeated close (ENOSYS on non-BSD platforms)")
+    (params (h i64)) (ret bool) (effects io)
+    (return (os.kqueue_close h)))
+
+  (fn kqueue_add
+    (doc "kqueue_add(h i64, fd i64, filter i32, flags u32, fflags u32, data i64, token u64) -> bool (effects io): register or update one filter via a single-element kevent (EVFILT_READ/WRITE/TIMER/USER, flags subset of EV_ADD|EV_ENABLE|EV_DISABLE|EV_ONESHOT|EV_CLEAR|EV_RECEIPT and nonzero, EV_RECEIPT errors checked from receipt, udata=token); true on success, false with errno preserved (EBADF bad/stale handle or negative fd, EINVAL filter/flags; ENOSYS on non-BSD platforms)")
+    (params (h i64) (fd i64) (filter i32) (flags u32) (fflags u32) (data i64) (token u64)) (ret bool) (effects io)
+    (return (os.kqueue_add h fd filter flags fflags data token)))
+
+  (fn kqueue_remove
+    (doc "kqueue_remove(h i64, fd i64, filter i32) -> bool (effects io): delete one filter with EV_DELETE; true on success, false with errno preserved (EBADF bad/stale handle or negative fd, EINVAL unknown filter; ENOSYS on non-BSD platforms)")
+    (params (h i64) (fd i64) (filter i32)) (ret bool) (effects io)
+    (return (os.kqueue_remove h fd filter)))
+
+  (fn kqueue_wait
+    (doc "kqueue_wait(h i64, cap u32, timeout_ms i64) -> i64 (effects io): wait for ready events into the per-thread fixed 64-entry buffer (cap clamped to 64, cap 0 returns 0); timeout_ms -1 blocks, 0 polls, >0 waits that many milliseconds with EINTR retry by remaining monotonic time; returns ready count or -1 with errno preserved (EBADF bad/stale handle, EINVAL timeout < -1; ENOSYS on non-BSD platforms)")
+    (params (h i64) (cap u32) (timeout_ms i64)) (ret i64) (effects io)
+    (return (os.kqueue_wait h cap timeout_ms)))
+
+  (fn kqueue_event_token
+    (doc "token (udata) of ready event index from the last kqueue_wait on this thread; 0 out of range (ENOSYS stub on non-BSD platforms)")
+    (params (i u64)) (ret u64) (effects io)
+    (return (os.kqueue_event_token i)))
+
+  (fn kqueue_event_filter
+    (doc "filter of ready event index from the last kqueue_wait on this thread (e.g. EVFILT_READ=-1); 0 out of range (ENOSYS stub on non-BSD platforms)")
+    (params (i u64)) (ret i32) (effects io)
+    (return (os.kqueue_event_filter i)))
+
+  (fn kqueue_event_flags
+    (doc "flags of ready event index from the last kqueue_wait on this thread (e.g. EV_EOF/EV_ERROR); 0 out of range (ENOSYS stub on non-BSD platforms)")
+    (params (i u64)) (ret u32) (effects io)
+    (return (os.kqueue_event_flags i)))
+
+  (fn kqueue_event_data
+    (doc "data of ready event index from the last kqueue_wait on this thread (bytes available, timer remaining, error code); 0 out of range (ENOSYS stub on non-BSD platforms)")
+    (params (i u64)) (ret i64) (effects io)
+    (return (os.kqueue_event_data i)))
+
+  (fn kqueue_timer_set
+    (doc "kqueue_timer_set(h i64, token u64, timeout_ms i64, interval_ms i64) -> bool (effects io): register EVFILT_TIMER with ident=token, fflags=NOTE_MSECONDS plus NOTE_ONESHOT when interval_ms == 0 or NOTE_PERIODIC otherwise, data=timeout_ms, udata=token; true on success, false with errno preserved (EBADF bad/stale handle, EINVAL negative timeout/interval; ENOSYS on non-BSD platforms)")
+    (params (h i64) (token u64) (timeout_ms i64) (interval_ms i64)) (ret bool) (effects io)
+    (return (os.kqueue_timer_set h token timeout_ms interval_ms)))
+
+  (fn kqueue_user_trigger
+    (doc "kqueue_user_trigger(h i64, token u64) -> bool (effects io): register/trigger EVFILT_USER with ident=token, fflags=NOTE_TRIGGER, udata=token; true on success, false with errno preserved (EBADF bad/stale handle; ENOSYS on non-BSD platforms)")
+    (params (h i64) (token u64)) (ret bool) (effects io)
+    (return (os.kqueue_user_trigger h token)))
+
+  (fn iocp_create
+    (doc "iocp_create(concurrency u32) -> i64 (effects io): create a Windows I/O completion port via CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, concurrency) (concurrency 0 uses the default); returns an opaque nonzero i64 handle from the bounded 64-slot generation handle table or -1 with errno (EMFILE table full, mapped GetLastError on failure; ENOSYS on non-Windows)")
+    (params (concurrency u32)) (ret i64) (effects io)
+    (return (os.iocp_create concurrency)))
+
+  (fn iocp_associate
+    (doc "iocp_associate(iocp i64, handle i64, key u64) -> bool (effects io): associate an AnLang socket/file handle (resolved through the runtime handle table, never a raw HANDLE) with the completion port using completion key key via CreateIoCompletionPort(handle, port, key, 0); true on success, false with errno preserved (EBADF invalid/stale iocp or handle, mapped GetLastError on failure; ENOSYS on non-Windows)")
+    (params (iocp i64) (handle i64) (key u64)) (ret bool) (effects io)
+    (return (os.iocp_associate iocp handle key)))
+
+  (fn iocp_wait
+    (doc "iocp_wait(iocp i64, timeout_ms i64) -> i64 (effects io): wait for completions into the per-thread fixed 64-entry buffer via GetQueuedCompletionStatusEx; timeout_ms -1 blocks, 0 polls, >0 waits that many ms (< -1 sets EINVAL); returns completion count (>0), 0 on timeout, or -1 with errno (EBADF invalid/stale iocp, mapped GetLastError/WSA error; ENOSYS on non-Windows); overlapped I/O operations are not yet implemented")
+    (params (iocp i64) (timeout_ms i64)) (ret i64) (effects io)
+    (return (os.iocp_wait iocp timeout_ms)))
+
+  (fn iocp_event_key
+    (doc "iocp_event_key(i u64) -> u64 (effects io): completion key of entry i from the last iocp_wait on this thread; 0 when out of range (ENOSYS stub on non-Windows)")
+    (params (i u64)) (ret u64) (effects io)
+    (return (os.iocp_event_key i)))
+
+  (fn iocp_event_bytes
+    (doc "iocp_event_bytes(i u64) -> u64 (effects io): transferred byte count of entry i from the last iocp_wait on this thread; 0 when out of range (ENOSYS stub on non-Windows)")
+    (params (i u64)) (ret u64) (effects io)
+    (return (os.iocp_event_bytes i)))
+
+  (fn iocp_event_status
+    (doc "iocp_event_status(i u64) -> u64 (effects io): completion status of entry i from the last iocp_wait on this thread as mapped AnLang errno (0 = success, positive mapped errno like ECANCELED/EBADF/EIO); 0 when out of range (ENOSYS stub on non-Windows)")
+    (params (i u64)) (ret u64) (effects io)
+    (return (os.iocp_event_status i)))
+
+  (fn iocp_event_token
+    (doc "iocp_event_token(i u64) -> u64 (effects io): runtime-assigned request token of entry i from the last iocp_wait on this thread (0 for foreign completions until overlapped I/O operations are implemented); 0 when out of range (ENOSYS stub on non-Windows)")
+    (params (i u64)) (ret u64) (effects io)
+    (return (os.iocp_event_token i)))
+
+  (fn iocp_close
+    (doc "iocp_close(iocp i64) -> bool (effects io): close the completion port handle only via CloseHandle (associated socket/file handles are NOT closed); true on success, false with errno EBADF for invalid/stale/repeated close or mapped CloseHandle error; invalidates the slot and bumps its generation (ENOSYS on non-Windows)")
+    (params (iocp i64)) (ret bool) (effects io)
+    (return (os.iocp_close iocp)))
+
   (fn read_event
     (doc "readable event mask bit")
     (params) (ret u32) (effects)
