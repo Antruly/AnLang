@@ -464,4 +464,23 @@
       (set cur (call get_or h i (const u32 0)))
       (if (eq prev cur) (do (return (const bool false))) (do))))
     (return (const bool true)))
+
+  (fn binary_search
+    (doc "first index equal to key in ascending u32 vector; returns -1 when absent")
+    (params (h i64) (key u32)) (ret i64) (effects alloc)
+    (let idx (call lower_bound h key))
+    (let n (call len h))
+    (if (lt idx n) (do
+      (let v (call get_or h idx (const u32 0)))
+      (if (eq v key)
+        (do (return (cast wrap i64 idx)))
+        (do)))
+      (do))
+    (return (const i64 -1)))
+
+  (fn insert_sorted
+    (doc "insert value at lower_bound position keeping ascending order; returns false on allocation failure")
+    (params (h i64) (val u32)) (ret bool) (effects alloc)
+    (let idx (call lower_bound h val))
+    (return (call insert h idx val)))
 )
