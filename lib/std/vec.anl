@@ -304,4 +304,45 @@
     (set popped (call pop h))
     (drop popped)
     (return (const bool true)))
+
+  (fn swap
+    (doc "swap elements at indices i and j; returns false when either is out of range")
+    (params (h i64) (i u64) (j u64)) (ret bool) (effects alloc)
+    (let n (call len h))
+    (if (ge i n) (do (return (const bool false))) (do))
+    (if (ge j n) (do (return (const bool false))) (do))
+    (if (eq i j) (do (return (const bool true))) (do))
+    (let a (call get_or h i (const u32 0)))
+    (let b (call get_or h j (const u32 0)))
+    (let o1 (call set h i b))
+    (let o2 (call set h j a))
+    (drop o1)
+    (drop o2)
+    (return (const bool true)))
+
+  (fn extend
+    (doc "append all elements of other to h in order; self-extend appends a snapshot once")
+    (params (h i64) (other i64)) (ret bool) (effects alloc)
+    (let m (call len other))
+    (if (eq m (const u64 0)) (do (return (const bool true))) (do))
+    (let v (const u32 0))
+    (let ok (const bool true))
+    (for i (const u64 0) m (do
+      (set v (call get_or other i (const u32 0)))
+      (set ok (call push h v))
+      (if (not ok) (do (return (const bool false))) (do))))
+    (return (const bool true)))
+
+  (fn is_sorted
+    (doc "return true when elements are in non-descending order")
+    (params (h i64)) (ret bool) (effects alloc)
+    (let n (call len h))
+    (if (lt n (const u64 2)) (do (return (const bool true))) (do))
+    (let prev (const u32 0))
+    (let cur (const u32 0))
+    (for i (const u64 1) n (do
+      (set prev (call get_or h (sub i (const u64 1)) (const u32 0)))
+      (set cur (call get_or h i (const u32 0)))
+      (if (gt prev cur) (do (return (const bool false))) (do))))
+    (return (const bool true)))
 )
