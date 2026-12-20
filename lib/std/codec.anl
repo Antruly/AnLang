@@ -2046,4 +2046,78 @@
     (call free h)
     (return out))
 
+  (fn zbase32_char
+    (params (v u32)) (ret u32) (effects alloc)
+    (return (cast wrap u32 (str.byte_at "ybndrfg8ejkmcpqxot1uwisza345h769" (cast wrap u64 v)))))
+
+  (fn zbase32_value
+    (params (c u8)) (ret i64) (effects alloc)
+    (let i (const u64 0))
+    (while (lt i (const u64 32)) (do
+      (if (eq c (str.byte_at "ybndrfg8ejkmcpqxot1uwisza345h769" i))
+        (do (return (cast wrap i64 i)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (return (const i64 -1)))
+
+  (fn zbase32_encode
+    (doc "RFC 6188 z-base-32 encode (lowercase, no padding, no line breaks)")
+    (params (s string)) (ret string) (effects alloc)
+    (let n (str.len s))
+    (let h (call new (add (mul n (const u64 2)) (const u64 8))))
+    (let acc (const u64 0))
+    (let bits (const u64 0))
+    (let ok (const bool true))
+    (for i (const u64 0) n (do
+      (set acc (bor (shl acc (const u64 8)) (cast wrap u64 (str.byte_at s i))))
+      (set bits (add bits (const u64 8)))
+      (while (and ok (ge bits (const u64 5))) (do
+        (set bits (sub bits (const u64 5)))
+        (set ok (call append_byte h (call zbase32_char (cast wrap u32 (band (shr acc bits) (const u64 31))))))
+        (if (gt bits (const u64 0))
+          (do (set acc (band acc (sub (shl (const u64 1) bits) (const u64 1)))))
+          (do (set acc (const u64 0))))))))
+    (if (and ok (gt bits (const u64 0))) (do
+      (set ok (call append_byte h (call zbase32_char (cast wrap u32 (band (shl acc (sub (const u64 5) bits)) (const u64 31)))))))
+      (do))
+    (let out (call finish h))
+    (call free h)
+    (return out))
+
+  (fn zbase32_decode_or
+    (doc "strict RFC 6188 z-base-32 decode (lowercase alphabet only), returning fallback on invalid input")
+    (params (s string) (fallback string)) (ret string) (effects alloc)
+    (let n (str.len s))
+    (let h (call new (add n (const u64 8))))
+    (let i (const u64 0))
+    (let c (const u8 0))
+    (let v (const i64 0))
+    (let acc (const u64 0))
+    (let bits (const u64 0))
+    (let ok (const bool true))
+    (while (and ok (lt i n)) (do
+      (set c (str.byte_at s i))
+      (set v (call zbase32_value c))
+      (if (lt v (const i64 0))
+        (do (set ok (const bool false)))
+        (do
+          (set acc (bor (shl acc (const u64 5)) (cast wrap u64 v)))
+          (set bits (add bits (const u64 5)))
+          (if (ge bits (const u64 8)) (do
+            (set bits (sub bits (const u64 8)))
+            (set ok (call append_byte h (cast wrap u32 (band (shr acc bits) (const u64 255)))))
+            (if (gt bits (const u64 0))
+              (do (set acc (band acc (sub (shl (const u64 1) bits) (const u64 1)))))
+              (do (set acc (const u64 0)))))
+            (do))))
+      (set i (add i (const u64 1)))))
+    (if ok (do
+      (if (ge bits (const u64 5)) (do (set ok (const bool false))) (do))
+      (if (and ok (and (ne bits (const u64 0)) (ne acc (const u64 0)))) (do (set ok (const bool false))) (do)))
+      (do))
+    (if (not ok) (do (call free h) (return fallback)) (do))
+    (let out (call finish h))
+    (call free h)
+    (return out))
+
 )
