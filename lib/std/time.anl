@@ -907,4 +907,47 @@
     (params (s string)) (ret i64) (effects)
     (return (call parse_iso_week_date_or s (const i64 0))))
 
+  (fn format_time_of_day_or
+    (doc "format time of day as fixed 8-char HH:MM:SS (hour 0..23, minute 0..59, second 0..59); returns fallback out of range")
+    (params (hour u32) (minute u32) (second u32) (fallback string)) (ret string) (effects alloc)
+    (if (or (gt hour (const u32 23)) (or (gt minute (const u32 59)) (gt second (const u32 59))))
+      (do (return fallback))
+      (do))
+    (let h (call new (const u64 16)))
+    (let ok (call append_two_digits h (cast wrap i64 hour)))
+    (if ok (do (set ok (call append_byte h (const u32 58)))) (do))
+    (if ok (do (set ok (call append_two_digits h (cast wrap i64 minute)))) (do))
+    (if ok (do (set ok (call append_byte h (const u32 58)))) (do))
+    (if ok (do (set ok (call append_two_digits h (cast wrap i64 second)))) (do))
+    (let out (call finish h))
+    (call free h)
+    (return out))
+
+  (fn format_time_of_day
+    (doc "format time of day as fixed 8-char HH:MM:SS; returns empty string out of range")
+    (params (hour u32) (minute u32) (second u32)) (ret string) (effects alloc)
+    (return (call format_time_of_day_or hour minute second "")))
+
+  (fn parse_time_of_day_or
+    (doc "strictly parse fixed 8-char HH:MM:SS (hour 0..23, minute 0..59, second 0..59) to seconds since midnight; returns fallback on malformed or out-of-range input")
+    (params (s string) (fallback i64)) (ret i64) (effects)
+    (if (ne (call length s) (const u64 8)) (do (return fallback)) (do))
+    (if (ne (call byte_at s (const u64 2)) (const u8 58)) (do (return fallback)) (do))
+    (if (ne (call byte_at s (const u64 5)) (const u8 58)) (do (return fallback)) (do))
+    (let hour (call parse_fixed_digits s (const u64 0) (const u64 2)))
+    (let minute (call parse_fixed_digits s (const u64 3) (const u64 2)))
+    (let second (call parse_fixed_digits s (const u64 6) (const u64 2)))
+    (if (or (lt hour (const i64 0)) (gt hour (const i64 23)))
+      (do (return fallback)) (do))
+    (if (or (lt minute (const i64 0)) (gt minute (const i64 59)))
+      (do (return fallback)) (do))
+    (if (or (lt second (const i64 0)) (gt second (const i64 59)))
+      (do (return fallback)) (do))
+    (return (add (mul hour (const i64 3600)) (add (mul minute (const i64 60)) second))))
+
+  (fn parse_time_of_day
+    (doc "strictly parse fixed 8-char HH:MM:SS to seconds since midnight; returns 0 on invalid input")
+    (params (s string)) (ret i64) (effects)
+    (return (call parse_time_of_day_or s (const i64 0))))
+
 )
