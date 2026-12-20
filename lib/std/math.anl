@@ -121,6 +121,66 @@
       (set e (shr e (const u64 1)))))
     (return result))
 
+  (fn lcm_u64
+    (doc "least common multiple with wrapping multiplication; 0 if either input is 0")
+    (params (a u64) (b u64)) (ret u64) (effects)
+    (if (eq a (const u64 0)) (do (return (const u64 0))) (do))
+    (if (eq b (const u64 0)) (do (return (const u64 0))) (do))
+    (let g (call gcd_u64 a b))
+    (let q (match (div a g) (ok v) v (err) (const u64 0)))
+    (return (mul q b)))
+
+  (fn mod_pow_u64
+    (doc "modular exponentiation without intermediate multiplication overflow")
+    (params (base u64) (exp u64) (mod u64)) (ret u64) (effects)
+    (if (eq mod (const u64 0)) (do (return (const u64 0))) (do))
+    (if (eq mod (const u64 1)) (do (return (const u64 0))) (do))
+    (let result (match (rem (const u64 1) mod) (ok v) v (err) (const u64 0)))
+    (let b (match (rem base mod) (ok v) v (err) (const u64 0)))
+    (let e exp)
+    (let mul_a (const u64 0))
+    (let mul_b (const u64 0))
+    (let mul_r (const u64 0))
+    (let sq_a (const u64 0))
+    (let sq_b (const u64 0))
+    (let sq_r (const u64 0))
+    (while (gt e (const u64 0)) (do
+      (if (eq (band e (const u64 1)) (const u64 1))
+        (do
+          (set mul_a result)
+          (set mul_b b)
+          (set mul_r (const u64 0))
+          (while (gt mul_b (const u64 0)) (do
+            (if (eq (band mul_b (const u64 1)) (const u64 1))
+              (do
+                (if (ge mul_a (sub mod mul_r))
+                  (do (set mul_r (sub mul_a (sub mod mul_r))))
+                  (do (set mul_r (add mul_r mul_a)))))
+              (do))
+            (if (ge mul_a (sub mod mul_a))
+              (do (set mul_a (sub mul_a (sub mod mul_a))))
+              (do (set mul_a (add mul_a mul_a))))
+            (set mul_b (shr mul_b (const u64 1)))))
+          (set result mul_r))
+        (do))
+      (set sq_a b)
+      (set sq_b b)
+      (set sq_r (const u64 0))
+      (while (gt sq_b (const u64 0)) (do
+        (if (eq (band sq_b (const u64 1)) (const u64 1))
+          (do
+            (if (ge sq_a (sub mod sq_r))
+              (do (set sq_r (sub sq_a (sub mod sq_r))))
+              (do (set sq_r (add sq_r sq_a)))))
+          (do))
+        (if (ge sq_a (sub mod sq_a))
+          (do (set sq_a (sub sq_a (sub mod sq_a))))
+          (do (set sq_a (add sq_a sq_a))))
+        (set sq_b (shr sq_b (const u64 1)))))
+      (set b sq_r)
+      (set e (shr e (const u64 1)))))
+    (return result))
+
   (fn min_f64
     (params (a f64) (b f64)) (ret f64) (effects)
     (return (select (lt a b) a b)))
