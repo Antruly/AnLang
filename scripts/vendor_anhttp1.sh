@@ -30,6 +30,7 @@ for name in "${files[@]}"; do
   } > "$tmp"
   chmod 0644 "$tmp"
   mv "$tmp" "$dest/$name"
+  chmod 0644 "$dest/$name"
   trap - EXIT
 done
 # anhttp1/src/sha256.anl imports "bit.anl" relative to its source directory

@@ -30,6 +30,7 @@ for name in "${files[@]}"; do
   } > "$tmp"
   chmod 0644 "$tmp"
   mv "$tmp" "$dest/$name"
+  chmod 0644 "$dest/$name"
   trap - EXIT
 done
 echo "vendor_anhttp2: synced ${#files[@]} files @ $(git -C "$repo" rev-parse --short=12 HEAD) -> $dest"

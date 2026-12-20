@@ -11,6 +11,8 @@ Nothing here relicenses third-party components.
 | anjson (JSON DOM/validator/writer) | `lib/vendor/anjson/anjson.anl` | MIT | Antruly | [Antruly/anjson](https://github.com/Antruly/anjson) |
 | anhttp1 (HTTP/1.1 parser and chunked decoder) | `lib/vendor/anhttp1/` | MIT | Antruly | [Antruly/anhttp1](https://github.com/Antruly/anhttp1) |
 | anhttp2 (HTTP/2 frames, HPACK and connection) | `lib/vendor/anhttp2/` | MIT | Antruly | [Antruly/anhttp2](https://github.com/Antruly/anhttp2) |
+| anhttp3 (HTTP/3 frames, QPACK, Huffman and connection) | `lib/vendor/anhttp3/` | MIT | Antruly | [Antruly/anhttp3](https://github.com/Antruly/anhttp3) |
+| angrpc (gRPC framing and protobuf codec) | `lib/vendor/angrpc/` | MIT | Antruly | [Antruly/angrpc](https://github.com/Antruly/angrpc) |
 
 anjson is maintained as a standalone repository. The standard library vendors
 `src/anjson.anl` (with a file-header commit marker) and re-exports it through
@@ -19,12 +21,15 @@ anjson is maintained as a standalone repository. The standard library vendors
 AnLang and call runtime providers implemented in
 [Antruly/AnLangCode](https://github.com/Antruly/AnLangCode).
 
-`std.http1` and `std.http2` are thin adapters over the vendored copies of
-`Antruly/anhttp1/src/*.anl` and `Antruly/anhttp2/src/*.anl` (with per-file
-commit markers; `lib/vendor/anhttp1/bit.anl` forwards to `std.bit` for the
-upstream `sha256.anl` import). Sync them with `scripts/vendor_anhttp1.sh` and
-`scripts/vendor_anhttp2.sh`; regenerate the adapters with
-`scripts/gen_std_adapter.py`.
+`std.http1`, `std.http2`, `std.http3` and `std.grpc` are thin adapters over the
+vendored copies of `Antruly/anhttp1/src/*.anl`, `Antruly/anhttp2/src/*.anl`,
+`Antruly/anhttp3/src/*.anl` and `Antruly/angrpc/src/*.anl` (with per-file commit
+markers; `lib/vendor/anhttp1/bit.anl` forwards to `std.bit` for the upstream
+`sha256.anl` import, and `lib/vendor/angrpc/zlib.anl` / `utf8.anl` forward to
+`std.zlib` / `std.utf8` for the upstream imports). Sync them with
+`scripts/vendor_anhttp1.sh`, `scripts/vendor_anhttp2.sh`,
+`scripts/vendor_anhttp3.sh` and `scripts/vendor_angrpc.sh`; regenerate the
+adapters with `scripts/gen_std_adapter.py`.
 
 ## System libraries used through the runtime
 

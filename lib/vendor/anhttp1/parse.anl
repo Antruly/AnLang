@@ -1,4 +1,4 @@
-; vendored from Antruly/anhttp1 @ 5d8accb12bf99191f936727075ea1242cb986f39: src/parse.anl
+; vendored from Antruly/anhttp1 @ bf7e02891e86760166d4c721ec513e48a7d0f4bf: src/parse.anl
 (anl 1
   (module anhttp1.parse)
 
@@ -766,8 +766,9 @@
     (params (buf string) (p u64) (n u64))
     (ret u64)
     (effects alloc)
-    ;; Scans continuation blocks after the first 32 bytes.  Returns the
-    ;; absolute stop position, or n when no safe stop exists.
+    ;; Scans continuation blocks after the first 32 bytes.  The CR mask drives
+    ;; the returned position; the value-stop mask validates that no earlier
+    ;; stop byte exists.  Any mismatch returns n so the caller falls back.
     ;; Every returned stop satisfies stop + 2 <= n.
     (let q (add p (const u64 32)))
     (let safe (sub n (const u64 33)))
@@ -778,28 +779,30 @@
         (let sm0 (call mask32_value_stop y0))
         (if (ne cr0 (const u32 0))
           (do
-            (let k0 (bit.ctz_u32 cr0))
-            (let s0 (bit.ctz_u32 sm0))
-            (if (eq s0 k0)
-              (do (return (add q (cast wrap u64 k0))))
-              (do (return (add q (cast wrap u64 s0))))))
+            (let k0 (cast wrap u32 (bit.ctz_u32 cr0)))
+            (let lowm (sub (shl (const u32 1) k0) (const u32 1)))
+            (if (ne (band sm0 lowm) (const u32 0))
+              (do (return n))
+              (do))
+            (return (add q (cast wrap u64 k0))))
           (do
             (if (ne sm0 (const u32 0))
-              (do (return (add q (cast wrap u64 (bit.ctz_u32 sm0)))))
+              (do (return n))
               (do))))
         (let y1 (simd.load_str32_unchecked buf (add q (const u64 32))))
         (let cr1 (call mask32_cr y1))
         (let sm1 (call mask32_value_stop y1))
         (if (ne cr1 (const u32 0))
           (do
-            (let k1 (bit.ctz_u32 cr1))
-            (let s1 (bit.ctz_u32 sm1))
-            (if (eq s1 k1)
-              (do (return (add (add q (const u64 32)) (cast wrap u64 k1))))
-              (do (return (add (add q (const u64 32)) (cast wrap u64 s1))))))
+            (let k1 (cast wrap u32 (bit.ctz_u32 cr1)))
+            (let lowm1 (sub (shl (const u32 1) k1) (const u32 1)))
+            (if (ne (band sm1 lowm1) (const u32 0))
+              (do (return n))
+              (do))
+            (return (add (add q (const u64 32)) (cast wrap u64 k1))))
           (do
             (if (ne sm1 (const u32 0))
-              (do (return (add (add q (const u64 32)) (cast wrap u64 (bit.ctz_u32 sm1)))))
+              (do (return n))
               (do))))
         (set q (add q (const u64 64)))))
     (while (le q safe)
@@ -809,14 +812,15 @@
         (let m (call mask32_value_stop y))
         (if (ne cr (const u32 0))
           (do
-            (let kc (bit.ctz_u32 cr))
-            (let sc (bit.ctz_u32 m))
-            (if (eq sc kc)
-              (do (return (add q (cast wrap u64 kc))))
-              (do (return (add q (cast wrap u64 sc))))))
+            (let kc (cast wrap u32 (bit.ctz_u32 cr)))
+            (let lowmc (sub (shl (const u32 1) kc) (const u32 1)))
+            (if (ne (band m lowmc) (const u32 0))
+              (do (return n))
+              (do))
+            (return (add q (cast wrap u64 kc))))
           (do
             (if (ne m (const u32 0))
-              (do (return (add q (cast wrap u64 (bit.ctz_u32 m)))))
+              (do (return n))
               (do))))
         (set q (add q (const u64 32)))))
     (if (and (lt q n) (ge n (const u64 32)))
@@ -1046,113 +1050,104 @@
       (vec.set_u32_unchecked hdrs cnt (cast wrap u32 hno)))
     (drop app_ok)
     (if
-      (ne
-        (band
-          (shl (const u64 1) (band hnl (const u64 63)))
-          (const u64 147472))
-        (const u64 0))
+      (eq hnl (const u64 4))
+      (do
+        (let w
+          (bor (str.load_u32_le_unchecked buf hno) (const u32 538976288)))
+        (if
+          (eq w (const u32 1953722216))
+          (do
+            (if
+              (lt (shr fl (const u64 3)) (const u64 2))
+              (do (set fl (add fl (const u64 8))))
+              (do)))
+          (do)))
       (do
         (if
           (eq hnl (const u64 14))
           (do
-            (if
-              (call name_is_content_length buf hno)
+            (if (call name_is_content_length buf hno)
               (do
                 (let cvo (add hno (add hnl (const u64 1))))
                 (let cvl (sub (sub nextp (const u64 2)) cvo))
                 (let cv0 (call cl_fast buf cvo cvl n))
-                (let cv (const u64 0))
                 (if
                   (eq cv0 (const u64 18446744073709551614))
-                  (do (set cv (call parse_cl_value buf cvo cvl)))
-                  (do (set cv cv0)))
-                (if
-                  (eq cv (const u64 18446744073709551615))
                   (do
                     (return
                       (make slow_fold_out
-                        (field err (const i64 9))
+                        (field err (const i64 100))
                         (field fl fl)
                         (field clv cl_val))))
                   (do
                     (if
-                      (and (ne (band fl (const u64 1)) (const u64 0)) (ne cl_val cv))
+                      (eq cv0 (const u64 18446744073709551615))
                       (do
                         (return
                           (make slow_fold_out
                             (field err (const i64 9))
                             (field fl fl)
                             (field clv cl_val))))
-                      (do (set fl (bor fl (const u64 1))) (set cl_val cv))))))
-              (do)))
-          (do))
-        (if
-          (eq hnl (const u64 17))
-          (do
-            (if
-              (call name_is_transfer_encoding buf hno)
-              (do
-                (let tvo (add hno (add hnl (const u64 1))))
-                (let tvl (sub (sub nextp (const u64 2)) tvo))
-                (let tr (const u64 0))
-                (if
-                  (and (eq tvl (const u64 7)) (call value_is_chunked buf tvo))
-                  (do (set tr (const u64 2)))
-                  (do
-                    (if
-                      (and
-                        (eq tvl (const u64 8))
-                        (and
-                          (eq
-                            (cast wrap u32 (str.byte_at_unchecked buf tvo))
-                            (const u32 32))
-                          (call value_is_chunked buf (add tvo (const u64 1)))))
-                      (do (set tr (const u64 2)))
-                      (do
-                        (set tr (call parse_te_list (str.slice buf tvo tvl)))))))
-                (if
-                  (eq tr (const u64 0))
-                  (do
-                    (return
-                      (make slow_fold_out
-                        (field err (const i64 10))
-                        (field fl fl)
-                        (field clv cl_val))))
-                  (do
-                    (if
-                      (ne (band fl (const u64 4)) (const u64 0))
                       (do
                         (if
-                          (ne tr (const u64 3))
+                          (and (ne (band fl (const u64 1)) (const u64 0)) (ne cl_val cv0))
+                          (do
+                            (return
+                              (make slow_fold_out
+                                (field err (const i64 9))
+                                (field fl fl)
+                                (field clv cl_val))))
+                          (do (set fl (bor fl (const u64 1))) (set cl_val cv0))))))))
+              (do)))
+          (do
+            (if
+              (eq hnl (const u64 17))
+              (do
+                (if (call name_is_transfer_encoding buf hno)
+                  (do
+                    (let tvo (add hno (add hnl (const u64 1))))
+                    (let tvl (sub (sub nextp (const u64 2)) tvo))
+                    (if
+                      (and (eq tvl (const u64 7)) (call value_is_chunked buf tvo))
+                      (do
+                        (if
+                          (ne (band fl (const u64 4)) (const u64 0))
                           (do
                             (return
                               (make slow_fold_out
                                 (field err (const i64 10))
                                 (field fl fl)
                                 (field clv cl_val))))
-                          (do)))
+                          (do
+                            (set fl (bor (bor fl (const u64 2)) (const u64 4))))))
                       (do
-                        (set fl
-                          (bor
-                            (bor fl (const u64 2))
-                            (select (eq tr (const u64 2)) (const u64 4) (const u64 0)))))))))
-              (do)))
-          (do))
-        (if
-          (eq hnl (const u64 4))
-          (do
-            (let w
-              (bor (str.load_u32_le_unchecked buf hno) (const u32 538976288)))
-            (if
-              (eq w (const u32 1953722216))
-              (do
-                (if
-                  (lt (shr fl (const u64 3)) (const u64 2))
-                  (do (set fl (add fl (const u64 8))))
+                        (if
+                          (and
+                            (eq tvl (const u64 8))
+                            (and
+                              (eq
+                                (cast wrap u32 (str.byte_at_unchecked buf tvo))
+                                (const u32 32))
+                              (call value_is_chunked buf (add tvo (const u64 1)))))
+                          (do
+                            (if
+                              (ne (band fl (const u64 4)) (const u64 0))
+                              (do
+                                (return
+                                  (make slow_fold_out
+                                    (field err (const i64 10))
+                                    (field fl fl)
+                                    (field clv cl_val))))
+                              (do
+                                (set fl (bor (bor fl (const u64 2)) (const u64 4))))))
+                          (do
+                            (return
+                              (make slow_fold_out
+                                (field err (const i64 100))
+                                (field fl fl)
+                                (field clv cl_val))))))))
                   (do)))
-              (do)))
-          (do)))
-      (do))
+              (do))))))
     (return
       (make slow_fold_out
         (field err (const i64 0))
@@ -1460,25 +1455,65 @@
         (if
           (eq km (const u64 5))
           (do
+            (let hno5 (get st hno))
             (let cf
-              (call fast_fold_candidate buf hdrs cnt fl cl_val
-                (get st hno)
+              (call fast_fold_candidate buf hdrs cnt fl cl_val hno5
                 (get st hnl)
                 (get st nextp)
                 n))
             (let cerr (get cf err))
             (if
-              (ne cerr (const i64 0))
+              (eq cerr (const i64 100))
               (do
                 (drop cf)
-                (return
-                  (call finish_hb_len hdrs (const i64 2) (const u64 0) cnt cerr fl cl_val)))
+                (let oh5 (call slow_header_line buf hno5))
+                (let hk5 (get oh5 kind))
+                (if
+                  (ne hk5 (const i64 1))
+                  (do
+                    (let hnext5 (get oh5 next))
+                    (drop oh5)
+                    (if
+                      (eq hk5 (const i64 4))
+                      (do
+                        (return
+                          (call finish_hb_len hdrs (const i64 1) hnext5 cnt (const i64 0) fl cl_val)))
+                      (do))
+                    (return
+                      (call finish_hb_len hdrs hk5 (const u64 0) cnt (const i64 0) fl cl_val)))
+                  (do))
+                (let hnext5b (get oh5 next))
+                (let hno5b (get oh5 noff))
+                (let hnl5b (get oh5 nlen))
+                (drop oh5)
+                (let sf5
+                  (call slow_header_fold buf hdrs cnt fl cl_val hno5b hnl5b hnext5b n))
+                (let serr5 (get sf5 err))
+                (if
+                  (ne serr5 (const i64 0))
+                  (do
+                    (drop sf5)
+                    (return
+                      (call finish_hb_len hdrs (const i64 2) (const u64 0) cnt serr5 fl cl_val)))
+                  (do
+                    (set fl (get sf5 fl))
+                    (set cl_val (get sf5 clv))
+                    (drop sf5)
+                    (set cnt (add cnt (const u64 1)))
+                    (set p hnext5b))))
               (do
-                (set fl (get cf fl))
-                (set cl_val (get cf clv))
-                (drop cf)
-                (set cnt (add cnt (const u64 1)))
-                (set p (get st nextp)))))
+                (if
+                  (ne cerr (const i64 0))
+                  (do
+                    (drop cf)
+                    (return
+                      (call finish_hb_len hdrs (const i64 2) (const u64 0) cnt cerr fl cl_val)))
+                  (do
+                    (set fl (get cf fl))
+                    (set cl_val (get cf clv))
+                    (drop cf)
+                    (set cnt (add cnt (const u64 1)))
+                    (set p (get st nextp)))))))
           (do))
         (drop st)))
     (return
@@ -2136,19 +2171,18 @@
                                 (let fvpos (add ftend (const u64 1)))
                                 (if (le (add fvpos (const u64 10)) n)
                                   (do
-                                    (let wv (str.load_u64_le_unchecked buf fvpos))
-                                    (let crw (str.load_u16_le_unchecked buf (add fvpos (const u64 8))))
-                                    (let c7 (cast wrap u32 (shr wv (const u64 56))))
-                                    (let vd (sub c7 (const u32 48)))
-                                    (if (and (and (eq (band wv (const u64 72057594037927935))
-                                                      (const u64 13001928209617992))
-                                                  (le vd (const u32 9)))
-                                             (eq crw (const u32 2573)))
+                                    (let wv (str.load_u64_le_unchecked buf (add fvpos (const u64 2))))
+                                    (let vdiff (sub wv (const u64 724288090028331092)))
+                                    (let vq (shr vdiff (const u64 40)))
+                                    (if (and
+                                          (eq (str.load_u16_le_unchecked buf fvpos) (const u32 21576))
+                                          (and (le vq (const u64 9))
+                                               (eq (shl vq (const u64 40)) vdiff)))
                                       (do
                                         (set me (add s fmlen))
                                         (set t ftpos)
                                         (set te ftend)
-                                        (set ver (cast wrap u64 vd))
+                                        (set ver vq)
                                         (set hstart (add fvpos (const u64 8)))
                                         (set fast_ok (const bool true)))
                                       (do)))

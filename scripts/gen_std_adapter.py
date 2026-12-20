@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Generate thin std.http1 / std.http2 adapters over the vendored protocol libraries.
+"""Generate thin std adapters over the vendored protocol libraries.
 
-Reads the vendored Antruly/anhttp1 and Antruly/anhttp2 sources under
-lib/vendor/, extracts every top-level function and type (excluding main.anl),
-and writes:
+Reads the vendored Antruly/anhttp1, Antruly/anhttp2, Antruly/anhttp3 and
+Antruly/angrpc sources under lib/vendor/, extracts every top-level function
+and type (excluding main.anl), and writes:
   lib/std/http1.anl  (module std.http1)
   lib/std/http2.anl  (module std.http2)
+  lib/std/http3.anl  (module std.http3)
+  lib/std/grpc.anl   (module std.grpc)
 
 Adapter rules:
   * every vendor function is imported under an internal alias `v_<module>_<name>`
@@ -406,7 +408,10 @@ def emit_adapter(std_module: str, proto: str, spec_title: str, mods: list[Module
 
     out.append(')')
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text('\n'.join(out) + '\n', encoding='utf-8')
+    # Write latin-1 so raw bytes inside string literals (for example the
+    # static tables in anhttp3/src/tables.anl) round-trip unchanged from the
+    # latin-1-decoded source text.  Pure-ASCII adapters are byte-identical.
+    out_path.write_text('\n'.join(out) + '\n', encoding='latin-1')
     return len(functions), len(types)
 
 
@@ -436,57 +441,102 @@ def emit_markdown(proto: str, spec_title: str, mods: list[ModuleDef]) -> str:
     return '\n'.join(lines)
 
 
+LIBS = {
+    'http1': {
+        'proto': 'anhttp1',
+        'module': 'std.http1',
+        'title': 'HTTP/1.1',
+        'stems': ['model', 'scan', 'parse', 'chunked', 'stream', 'sha256', 'api'],
+        'intro': (
+            '基于 vendored 自 [Antruly/anhttp1](https://github.com/Antruly/anhttp1) 的实现'
+            '（`lib/vendor/anhttp1/`，由 `scripts/vendor_anhttp1.sh` 同步；薄适配层 '
+            '`lib/std/http1.anl` 由 `scripts/gen_std_adapter.py` 生成）。导出函数/类型/常量保持 '
+            'vendor 模块原名、签名与 effects；`parse_result`、`parse_options`、`chunked_result` '
+            '等结构体在适配层重声明并在调用边界转换。'),
+    },
+    'http2': {
+        'proto': 'anhttp2',
+        'module': 'std.http2',
+        'title': 'HTTP/2',
+        'stems': ['model', 'tables', 'huffman', 'hpack', 'frame', 'http', 'conn', 'util'],
+        'intro': (
+            '基于 vendored 自 [Antruly/anhttp2](https://github.com/Antruly/anhttp2) 的实现'
+            '（`lib/vendor/anhttp2/`，由 `scripts/vendor_anhttp2.sh` 同步；薄适配层 '
+            '`lib/std/http2.anl` 由 `scripts/gen_std_adapter.py` 生成）。导出函数/类型/常量保持 '
+            'vendor 模块原名、签名与 effects；`frame_view`、`hpack_result`、`feed_result` '
+            '等结构体在适配层重声明并在调用边界转换。'),
+    },
+    'http3': {
+        'proto': 'anhttp3',
+        'module': 'std.http3',
+        'title': 'HTTP/3',
+        'stems': ['api', 'conn', 'frame', 'http', 'huffman', 'model', 'qpack_common',
+                  'qpack_dec', 'qpack_enc', 'stream', 'tables', 'util'],
+        'intro': (
+            '基于 vendored 自 [Antruly/anhttp3](https://github.com/Antruly/anhttp3) 的实现'
+            '（`lib/vendor/anhttp3/`，由 `scripts/vendor_anhttp3.sh` 同步；薄适配层 '
+            '`lib/std/http3.anl` 由 `scripts/gen_std_adapter.py` 生成）。导出函数/类型/常量保持 '
+            'vendor 模块原名、签名与 effects；`conn_config`、`h3_frame`、`qpack_result`、'
+            '`h3_recv_result` 等结构体在适配层重声明并在调用边界转换。'),
+    },
+    'grpc': {
+        'proto': 'angrpc',
+        'module': 'std.grpc',
+        'title': 'gRPC',
+        'stems': ['api', 'float_bits', 'grpc_call', 'grpc_frame', 'grpc_headers', 'grpc_meta',
+                  'grpc_status', 'hex', 'model', 'pb', 'schema', 'wire'],
+        'intro': (
+            '基于 vendored 自 [Antruly/angrpc](https://github.com/Antruly/angrpc) 的实现'
+            '（`lib/vendor/angrpc/`，由 `scripts/vendor_angrpc.sh` 同步；薄适配层 '
+            '`lib/std/grpc.anl` 由 `scripts/gen_std_adapter.py` 生成）。导出函数/类型/常量保持 '
+            'vendor 模块原名、签名与 effects；`grpc_status_result`、`pb_decode_result`、'
+            '`pb_field_info`、`grpc_meta_entry` 等结构体在适配层重声明并在调用边界转换。'
+            'gRPC 压缩转发到 `std.zlib`，UTF-8 校验转发到 `std.utf8`（`lib/vendor/angrpc/` '
+            '中的兼容 shim）。'),
+    },
+}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--root', default=str(pathlib.Path(__file__).resolve().parents[1]),
                     help='AnLang repository root (default: parent of scripts/)')
+    ap.add_argument('--lib', action='append', choices=list(LIBS), dest='libs',
+                    help='restrict to one library (repeatable; default: all)')
     ap.add_argument('--markdown', action='store_true',
                     help='print Markdown API summary instead of writing adapters')
     args = ap.parse_args()
     root = pathlib.Path(args.root)
+    selected = args.libs or list(LIBS)
 
-    http1_files = ['model', 'scan', 'parse', 'chunked', 'stream', 'sha256', 'api']
-    http2_files = ['model', 'tables', 'huffman', 'hpack', 'frame', 'http', 'conn', 'util']
-
-    def load(proto, stems):
+    loaded = {}
+    for key in selected:
+        spec = LIBS[key]
         mods = []
-        for stem in stems:
-            path = root / 'lib' / 'vendor' / proto / f'{stem}.anl'
+        for stem in spec['stems']:
+            path = root / 'lib' / 'vendor' / spec['proto'] / f'{stem}.anl'
             if not path.exists():
                 raise SystemExit(f'missing vendored source: {path}')
             mods.append(parse_module(path, stem))
-        return mods
-
-    http1 = load('anhttp1', http1_files)
-    http2 = load('anhttp2', http2_files)
+        loaded[key] = mods
 
     if args.markdown:
-        print('## `std.http1`（HTTP/1.1）')
-        print()
-        print('基于 vendored 自 [Antruly/anhttp1](https://github.com/Antruly/anhttp1) 的实现'
-              '（`lib/vendor/anhttp1/`，由 `scripts/vendor_anhttp1.sh` 同步；薄适配层 '
-              '`lib/std/http1.anl` 由 `scripts/gen_std_adapter.py` 生成）。导出函数/类型/常量保持 '
-              'vendor 模块原名、签名与 effects；`parse_result`、`parse_options`、`chunked_result` '
-              '等结构体在适配层重声明并在调用边界转换。')
-        print()
-        print(emit_markdown('anhttp1', 'HTTP/1.1', http1))
-        print('## `std.http2`（HTTP/2）')
-        print()
-        print('基于 vendored 自 [Antruly/anhttp2](https://github.com/Antruly/anhttp2) 的实现'
-              '（`lib/vendor/anhttp2/`，由 `scripts/vendor_anhttp2.sh` 同步；薄适配层 '
-              '`lib/std/http2.anl` 由 `scripts/gen_std_adapter.py` 生成）。导出函数/类型/常量保持 '
-              'vendor 模块原名、签名与 effects；`frame_view`、`hpack_result`、`feed_result` '
-              '等结构体在适配层重声明并在调用边界转换。')
-        print()
-        print(emit_markdown('anhttp2', 'HTTP/2', http2))
+        for key in selected:
+            spec = LIBS[key]
+            print(f"## `{spec['module']}`（{spec['title']}）")
+            print()
+            print(spec['intro'])
+            print()
+            print(emit_markdown(spec['proto'], spec['title'], loaded[key]))
         return
 
-    n1 = emit_adapter('std.http1', 'anhttp1', 'HTTP/1.1', http1,
-                      root / 'lib' / 'std' / 'http1.anl')
-    n2 = emit_adapter('std.http2', 'anhttp2', 'HTTP/2', http2,
-                      root / 'lib' / 'std' / 'http2.anl')
-    print(f'gen_std_adapter: std.http1 {n1[0]} functions, {n1[1]} types; '
-          f'std.http2 {n2[0]} functions, {n2[1]} types')
+    parts = []
+    for key in selected:
+        spec = LIBS[key]
+        nfn, nty = emit_adapter(spec['module'], spec['proto'], spec['title'],
+                                loaded[key], root / 'lib' / 'std' / f'{key}.anl')
+        parts.append(f"{spec['module']} {nfn} functions, {nty} types")
+    print('gen_std_adapter: ' + '; '.join(parts))
 
 
 if __name__ == '__main__':

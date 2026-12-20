@@ -16,11 +16,14 @@ implementation (`src/anjson.anl`). Sync the vendored file with
 `scripts/vendor_anjson.sh` instead of editing it by hand; the adapter keeps the
 original `std.json` exported names, signatures and effects.
 
-`lib/std/http1.anl` and `lib/std/http2.anl` are thin adapters over the vendored
-copies of the standalone Antruly/anhttp1 and Antruly/anhttp2 repositories under
-`lib/vendor/anhttp1/` and `lib/vendor/anhttp2/`. Sync them with
-`scripts/vendor_anhttp1.sh` and `scripts/vendor_anhttp2.sh`, then regenerate the
-adapters with `scripts/gen_std_adapter.py`; do not edit the adapters by hand.
+`lib/std/http1.anl`, `lib/std/http2.anl`, `lib/std/http3.anl` and
+`lib/std/grpc.anl` are thin adapters over the vendored copies of the standalone
+Antruly/anhttp1, Antruly/anhttp2, Antruly/anhttp3 and Antruly/angrpc repositories
+under `lib/vendor/anhttp1/`, `lib/vendor/anhttp2/`, `lib/vendor/anhttp3/` and
+`lib/vendor/angrpc/`. Sync them with `scripts/vendor_anhttp1.sh`,
+`scripts/vendor_anhttp2.sh`, `scripts/vendor_anhttp3.sh` and
+`scripts/vendor_angrpc.sh`, then regenerate the adapters with
+`scripts/gen_std_adapter.py`; do not edit the adapters by hand.
 
 ## Rules
 

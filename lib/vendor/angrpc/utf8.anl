@@ -1,0 +1,15 @@
+(anl 1
+  (module angrpc.utf8)
+
+  ; Compatibility shim for angrpc/src/pb.anl and grpc_status.anl, which import
+  ; "utf8.anl" relative to their source directory (resolved via
+  ; ANLANG_INCLUDE_PATH in the standalone angrpc repository). Inside
+  ; lib/vendor/angrpc this forwards to std.utf8 so std.grpc resolves without
+  ; extra include paths.
+
+  (import "../../std/utf8.anl" (only (valid std_valid)))
+
+  (fn valid
+    (params (s string)) (ret bool) (effects)
+    (return (call std_valid s)))
+)
