@@ -211,4 +211,14 @@
   (fn shrink_to_fit
     (doc "shrink buffer capacity to at least current length (min 4)")
     (params (h i64)) (ret bool) (effects alloc)
-    (return (vec.shrink_u32 h))))
+    (return (vec.shrink_u32 h)))
+
+  (fn copy_within
+    (doc "memmove u32 elements within the vector; returns false without writing when out of bounds")
+    (params (h i64) (dst u64) (src u64) (n u64)) (ret bool) (effects alloc)
+    (return (vec.copy_within_u32 h dst src n)))
+
+  (fn fill_range
+    (doc "fill n u32 elements at dst with value; returns false without writing when out of bounds")
+    (params (h i64) (dst u64) (value u32) (n u64)) (ret bool) (effects alloc)
+    (return (vec.fill_u32 h dst value n))))
