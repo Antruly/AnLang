@@ -246,4 +246,34 @@
               (do))
             (set i (add i (const u64 32))))))
       (do))
-    (return (call scalar_find_any s set i))))
+    (return (call scalar_find_any s set i)))
+
+  (fn load_str16_unchecked
+    (doc "unchecked 16-byte load from s at off; caller must guarantee off + 16 <= str.len(s)")
+    (params (s string) (off u64)) (ret u8x16) (effects alloc)
+    (return (simd.load_str16_unchecked s off)))
+
+  (fn load_str32_unchecked
+    (doc "unchecked 32-byte load from s at off; caller must guarantee off + 32 <= str.len(s)")
+    (params (s string) (off u64)) (ret u8x32) (effects alloc)
+    (return (simd.load_str32_unchecked s off)))
+
+  (fn shr_u8_16
+    (doc "logical per-byte right shift of u8x16 by n bits (n >= 8 yields zero bytes)")
+    (params (v u8x16) (n u32)) (ret u8x16) (effects alloc)
+    (return (simd.shr_u8 v n)))
+
+  (fn shr_u8_32
+    (doc "logical per-byte right shift of u8x32 by n bits (n >= 8 yields zero bytes)")
+    (params (v u8x32) (n u32)) (ret u8x32) (effects alloc)
+    (return (simd.shr_u8 v n)))
+
+  (fn shl_u8_16
+    (doc "logical per-byte left shift of u8x16 by n bits (n >= 8 yields zero bytes)")
+    (params (v u8x16) (n u32)) (ret u8x16) (effects alloc)
+    (return (simd.shl_u8 v n)))
+
+  (fn shl_u8_32
+    (doc "logical per-byte left shift of u8x32 by n bits (n >= 8 yields zero bytes)")
+    (params (v u8x32) (n u32)) (ret u8x32) (effects alloc)
+    (return (simd.shl_u8 v n))))
