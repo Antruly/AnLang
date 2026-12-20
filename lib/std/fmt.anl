@@ -192,4 +192,21 @@
       (set t (match (div t base)
                (ok v) v (err) (const u64 0)))))
     (return out))
+
+  (fn radix_i64
+    (doc "signed minimal lowercase representation in base 2..36; invalid base returns empty string")
+    (params (x i64) (base u64)) (ret string) (effects alloc)
+    (if (lt base (const u64 2)) (do (return "")) (do))
+    (if (gt base (const u64 36)) (do (return "")) (do))
+    (if (ge x (const i64 0)) (do
+      (return (call radix_u64 (cast wrap u64 x) base))) (do))
+    (let mag (sub (const u64 0) (cast wrap u64 x)))
+    (return (str.concat "-" (call radix_u64 mag base))))
+
+  (fn radix_i64_or
+    (doc "signed minimal lowercase representation in base 2..36; invalid base returns fallback")
+    (params (x i64) (base u64) (fallback string)) (ret string) (effects alloc)
+    (if (lt base (const u64 2)) (do (return fallback)) (do))
+    (if (gt base (const u64 36)) (do (return fallback)) (do))
+    (return (call radix_i64 x base)))
 )
