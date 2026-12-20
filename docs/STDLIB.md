@@ -77,6 +77,8 @@
 - `replace_all_ignore_case(s string, from string, to string) -> string`（ASCII 大小写不敏感替换所有出现，`from` 为空时返回原串，`to` 原样插入）
 - `rfind(s string, needle string, start u64) -> u64`（向后查找，未找到返回 U64_MAX）
 - `byte_at(s string, idx u64) -> u8`（越界安全返回 0）
+- `pin(s string) -> i64`、`pinned(id i64) -> string`、`unpin(id i64)`：通用字符串引用原语（对应 Core `str.pin/str.pinned/str.unpin`）；`pin` 保存 `s` 的不透明引用 id（不复制字节；AnLang 字符串生命周期覆盖整个程序），`pinned` 取回原字符串引用，`unpin` 归还 id 以便复用；id 在 `unpin` 后不得再次使用
+- 底层 Core 字符串扫描原语（供 `std.json` 原生 DOM 等内部热路径使用，解释器与原生行为一致）：`str.load_u32_le/str.load_u64_le(s, pos)` 小端读取 4/8 字节，越界返回 0；`str.find_special(s, from, c1, c2, lo, hi)` 返回首个等于 `c1`/`c2` 或 `< lo`/`> hi` 的字节下标，未找到返回 `U64_MAX`（`str.find_special_slow` 为同语义纯标量版本）；`str.parse_digits8(s, pos)` 从 `pos` 解析最多 8 位十进制数字，返回 `(value << 4) | digit_count`，无数字返回 0；`str.scan_quoted(s, from, quote, esc, lo, hi)` 返回首个 `quote` 位置 + 1（正值），或首个 `esc`/越界字节位置 + 1 的负值，未命中返回 0
 - `parse_u64(s)` / `parse_u64_or(s, fallback)`（十进制解析，失败返回 0/fallback）
 - `replace_first(s, from, to)`（只替换首次出现）
 - ASCII 字符谓词：`is_digit(c u8)`、`is_alpha`、`is_alnum`、`is_space`、`is_upper`、`is_lower`
@@ -120,7 +122,7 @@
 - `splat_u8_32(b u32) -> u8x32`：把 `b & 0xFF` 广播到 32 字节（Core `simd.splat_u8_32`）。
 - `load_str32(s string, off u64) -> u8x32`：从 `off` 读取 32 字节，越界位置补 0（Core `simd.load_str32`，越界安全）。
 - `load_str16_unchecked(s string, off u64) -> u8x16`、`load_str32_unchecked(s string, off u64) -> u8x32`：未检查 SIMD 载入（Core `simd.load_str16_unchecked`/`simd.load_str32_unchecked`）。调用者必须保证 `off + 16 <= str.len(s)`（或 `off + 32 <= str.len(s)`）；原生后端直接发射一条对齐无关的 `load <N x i8>, align 1`（x86 上为 `movdqu`/`vmovdqu`），不做越界分支或补零，越界属未定义行为；解释器仍安全地按越界补 0 处理。合法偏移下结果与 `load_str16`/`load_str32` 完全一致。
-- `shr_u8_16(v u8x16, n u32) -> u8x16`、`shr_u8_32(v u8x32, n u32) -> u8x32`：逐字节逻辑右移（Core `simd.shr_u8`）；每个字节独立移入 0，`n` 可为运行时值或常量，`n >= 8` 时所有字节结果为 0。原生后端生成 `lshr <N x i8> %v, splat(n)` 并在 `n >= 8` 时选择零向量；解释器逐字节实现。
+- `shr_u8_16(v u8x16, n u32) -> u8x16`、`shr_u8_32(v u8x32, n u32) -> u8x32`：逐字节逻辑右移（Core `simd.shr_u8`）；每个字节独立移入 0，`n` 可为运行时值或常量，`n >= 8` 时所有字节结果为 0。原生后端生成 `lshr <N x i8> %v, splat(n)` 并在 `n >= 8` 时选择零向量（x86 降为 16 位移位加掩码）；解释器逐字节实现。
 - `shl_u8_16(v u8x16, n u32) -> u8x16`、`shl_u8_32(v u8x32, n u32) -> u8x32`：逐字节逻辑左移（Core `simd.shl_u8`），语义同 `shr_u8_*`；可与 `simd.shuffle_u8`、`simd.and` 组合做 nibble 查表分类（`lo = shuffle(tbl_lo, and(v, 0x0F))`、`hi = shuffle(tbl_hi, shr_u8(v, 4))`）。
 - `shuffle_u8_16(v u8x16, mask u8x16) -> u8x16`、`shuffle_u8_32(v u8x32, mask u8x32) -> u8x32`：按字节查表（`pshufb`/AVX2 `vpshufb`，32 字节按两个 128 位 lane 独立查表）；`mask` 字节最高位为 1 时输出 0，否则输出 `v` 对应 lane 内 `mask & 15` 位置的字节（Core `simd.shuffle_u8`）。基线 `--cpu baseline` 构建会降级为等价的标量 IR helper；`x86-64-v2` 使用 SSE3 `pshufb`，`x86-64-v3`/`native` 使用 AVX2 `vpshufb`。
 - `find_byte32(s string, b u32, from u64) -> u64`、`count_byte32(s string, b u32) -> u64`、`find_any32(s string, set string, from u64) -> u64`：`u8x32` 版本的按字节查找/计数，块大小 32 字节，尾部走标量；返回值语义与 `find_byte`/`count_byte`/`find_any` 一致。
@@ -242,6 +244,14 @@ Core 内建：`file.open/read/write/flush/close/seek/read_all/write_all/append_a
 - `remove_at(h, idx, fallback) -> u32`（交换删除，越界返回 fallback）；
 - `clear(h)`（长度归零）；
 - `free(h)`：释放数据与句柄；
+- `append_str(h i64, s string) -> bool`（一次调用批量追加字符串的全部字节，每个字节占一个 u32 元素；Core `vec.append_str_u32`）；
+- `slice_to_string(h i64, start u64, len u64) -> string`（把 `u32` 字节元素的安全截断区间复制为新字符串；Core `vec.slice_to_string_u32`）；
+- `append6(h, a,b,c,d,e,f u32) -> bool`（单次调用追加 6 个 u32；Core `vec.append_u32_6`）；
+- `append2(h, a,b u32) -> bool`（单次调用追加 2 个 u32；Core `vec.append_u32_2`）；
+- `pop2(h) -> i64`（弹出末尾 2 个 u32，打包为低 32 位=前一个元素、高 32 位=后一个元素；长度不足 2 返回 0；Core `vec.pop_u32_2`）；
+- `set3(h, idx u64, a,b,c u32) -> bool`（要求 `idx + 3 <= len`，一次写入 3 个连续 u32；Core `vec.set_u32_3`）；
+- `append5(h, a,b,c,d,e u32) -> bool`（单次调用追加 5 个 u32；Core `vec.append_u32_5`）；
+- `set2(h, idx u64, a,b u32) -> bool`（要求 `idx + 2 <= len`，一次写入 2 个连续 u32；Core `vec.set_u32_2`）；
 - `copy_within(h, dst u64, src u64, n u64) -> bool`：在 `u32` 向量内做 `memmove` 语义的区间拷贝（支持重叠，`dst == src` 为无操作）；按元素下标检查 `dst + n <= len` 且 `src + n <= len`（`n == 0` 时要求 `dst <= len`、`src <= len`），越界返回 `false` 且不修改数据；对应 Core `vec.copy_within_u32`（原生后端调用 LLVM `llvm.memmove`）。
 - `fill_range(h, dst u64, value u32, n u64) -> bool`：把从 `dst` 开始的 `n` 个元素设为 `value`；要求 `dst + n <= len`，越界返回 `false` 且不修改数据；对应 Core `vec.fill_u32`。
 - `lower_bound(h, key u32) -> u64`（升序向量中第一个 >= key 的下标，均小于 key 或空向量返回 len）；
@@ -250,9 +260,9 @@ Core 内建：`file.open/read/write/flush/close/seek/read_all/write_all/append_a
 - `index_of(h, val u32) -> u64`（线性查找首次出现的下标，未找到返回 len）；`last_or(h, fallback u32) -> u32`（末元素，空向量返回 fallback）；`remove_first(h, val u32) -> bool`（删除首次匹配并保持剩余元素相对顺序，不存在返回 false）；
 - `swap(h, i, j) -> bool`（交换下标 i 与 j 的元素；任一下标越界返回 false 且不修改，i == j 且合法时无操作返回 true）；`extend(h, other) -> bool`（把 other 的全部元素按顺序追加到 h；h 与 other 为同一句柄时只追加原长度快照的元素一次，原子数翻倍；空 other 无操作返回 true；任一 push 失败返回 false 并保留已追加前缀）；`is_sorted(h) -> bool`（判断是否非降序排列，空向量与单元素返回 true）；
 - `rotate_left(h, k) -> unit`（原地左旋 k 位，k 按 len 取模；空向量/单元素无操作）；`rotate_right(h, k) -> unit`（原地右旋 k 位，k 按 len 取模；空向量/单元素无操作）；
-- 对应 Core 内建 `vec.new_u32/push_u32/len_u32/get_u32/set_u32/pop_u32/clear_u32/reserve_u32/free_u32/copy_within_u32/fill_u32`，需要 `alloc` 效果，解释器与原生行为一致。
+- 对应 Core 内建 `vec.new_u32/push_u32/len_u32/get_u32/set_u32/pop_u32/clear_u32/reserve_u32/capacity_u32/shrink_u32/swap_u32/to_string_u32/free_u32/append_str_u32/slice_to_string_u32/append_u32_6/append_u32_2/append_u32_5/append_u32_4/pop_u32_2/set_u32_3/set_u32_2/replace_u32_2/write_u32_5/exchange_u32_2/set_len_u32/copy_within_u32/fill_u32`，需要 `alloc` 效果，解释器与原生行为一致（其中 `replace_u32_2/exchange_u32_2` 返回被覆盖的两个旧值打包为低/高 32 位 i64，失败返回 0；`exchange_u32_2` 按容量检查；`write_u32_5` 只保证容量并按索引写入、不修改长度，`set_len_u32` 在容量内设置长度）。
 
-- 紧凑字节缓冲 Core 内建（供 `std.json` 写入路径等热路径使用，解释器与原生行为一致）：`bytes.new(cap u64) -> i64`（容量不足自动增长，底层数据按字符串跟踪并在程序退出时统一释放）、`bytes.append_u8(h, b u32) -> bool`、`bytes.append2_u8(h, a, b u32) -> bool`、`bytes.append_str(h, s string) -> bool`、`bytes.append_range(h, s, start, end) -> bool`、`bytes.append_range_u8(h, s, start, end, b) -> bool`、`bytes.append_range2_u8(h, s, start, end, a, b) -> bool`（后三者对 `[start, end)` 做安全截断，空区间仅追加尾部字节）、`bytes.get_u8(h, idx u64, fallback u32) -> u32`（`idx >= len` 或无效句柄返回 fallback）、`bytes.set_u8(h, idx u64, v u32) -> bool`（只写入 `v & 0xFF`；越界或无效句柄返回 `false` 且不修改）、`bytes.copy_within(h, dst u64, src u64, n u64) -> bool`（按字节 `memmove` 语义，允许重叠；`dst == src` 无操作；要求 `dst <= len`、`src <= len`、`n <= len - src`、`n <= len - dst`，`n == 0` 且 `dst`/`src <= len` 返回 `true`；越界返回 `false` 且不修改；原生后端调用 `@llvm.memmove.p0.p0.i64`）、`bytes.slice_to_string(h, start u64, len u64) -> string`（对 `[start, start+len)` 做安全截断并复制为独立字符串，空区间或无效句柄返回 `""`）、`bytes.as_string(h, start u64, len u64) -> string`（零拷贝视图，直接指向缓冲内部并做同样安全截断；仅在下一次修改该 bytes 句柄（含扩容/`reserve`）或 `free` 之前有效，不得逃逸或长期保存）、`bytes.truncate(h, newlen u64) -> bool`（`newlen <= len` 时把长度设为 `newlen` 并返回 `true`，否则返回 `false` 且不修改）、`bytes.reserve(h, cap u64) -> bool`（确保容量至少为 `cap`，已足够时不收缩并返回 `true`，保留现有长度与内容；无效句柄/溢出/分配失败返回 `false`）、`bytes.len(h) -> u64`、`bytes.to_string(h) -> string`（独立副本）、`bytes.take_string(h) -> string`（零拷贝转移缓冲所有权，之后不得再写入该句柄）、`bytes.free(h)`；均需要 `alloc` 效果。
+- 紧凑字节缓冲 Core 内建（供 `std.json` 写入路径等热路径使用，解释器与原生行为一致）：`bytes.new(cap u64) -> i64`（容量不足自动增长，底层数据按字符串跟踪并在程序退出时统一释放）、`bytes.append_u8(h, b u32) -> bool`、`bytes.append2_u8(h, a, b u32) -> bool`、`bytes.append_str(h, s string) -> bool`、`bytes.append_range(h, s, start, end) -> bool`、`bytes.append_range_u8(h, s, start, end, b) -> bool`、`bytes.append_range2_u8(h, s, start, end, a, b) -> bool`（后三者对 `[start, end)` 做安全截断，空区间仅追加尾部字节）、`bytes.get_u8(h, idx u64, fallback u32) -> u32`（`idx >= len` 或无效句柄返回 fallback）、`bytes.set_u8(h, idx u64, v u32) -> bool`（只写入 `v & 0xFF`；越界或无效句柄返回 `false` 且不修改）、`bytes.copy_within(h, dst u64, src u64, n u64) -> bool`（按字节 `memmove` 语义，允许重叠；`dst == src` 无操作；要求 `dst <= len`、`src <= len`、`n <= len - src`、`n <= len - dst`，`n == 0` 且 `dst`/`src <= len` 返回 `true`；越界返回 `false` 且不修改；原生后端调用 `@llvm.memmove.p0.p0.i64`）、`bytes.slice_to_string(h, start u64, len u64) -> string`（对 `[start, start+len)` 做安全截断并复制为独立字符串，空区间或无效句柄返回 `""`）、`bytes.as_string(h, start u64, len u64) -> string`（零拷贝视图，直接指向缓冲内部并做同样安全截断；仅在下一次修改该 bytes 句柄（含扩容/`reserve`）或 `free` 之前有效，不得逃逸或长期保存）、`bytes.truncate(h, newlen u64) -> bool`（`newlen <= len` 时把长度设为 `newlen` 并返回 `true`，否则返回 `false` 且不修改）、`bytes.reserve(h, cap u64) -> bool`（确保容量至少为 `cap`，已足够时不收缩并返回 `true`，保留现有长度与内容；无效句柄/溢出/分配失败返回 `false`）、`bytes.xor_pattern(h, off u64, len u64, pat string) -> bool`（对 `[off, off+len)` 原地执行 `h[off+i] ^= pat[i % str.len(pat)]`；要求 `off <= len(h)` 且 `len <= len(h) - off`（防溢出），否则返回 `false` 且不修改；`len == 0` 或空图案为无操作并返回 `true`；原生后端对 `str.len(pat)` 为 1/4/16 时使用 32 字节向量循环（`<32 x i8>`，AVX2 下为 `vpxor`/`vxorps %ymm`），其余图案走标量循环；解释器逐字节执行）、`bytes.copy_from_str(h, dst u64, s string, start u64, end u64) -> bool`（把 `s[start:end)` 覆盖写到 `h` 的 `dst` 起；`end = min(end, str.len(s))`、`start = min(start, end)` 安全截断，`n = end - start`；要求 `dst <= len(h)` 且 `n <= len(h) - dst`，否则返回 `false` 不写入；`n == 0` 且 `dst <= len(h)` 返回 `true`；原生后端调用 `llvm.memmove`）、`bytes.load_u64_le(h, off u64, default u64) -> u64`（从 `off` 读 8 字节小端；`off + 8 > len(h)` 或无效句柄返回 `default`）、`bytes.store_u64_le(h, off u64, v u64) -> bool`（向 `off` 写入 8 字节小端；`off + 8 > len(h)` 或无效句柄返回 `false` 且不修改）、`bytes.len(h) -> u64`、`bytes.to_string(h) -> string`（独立副本）、`bytes.take_string(h) -> string`（零拷贝转移缓冲所有权，之后不得再写入该句柄）、`bytes.free(h)`；均需要 `alloc` 效果。
 
 ## `std.strbuf`（动态字符串构建器，Issue #2）
 
@@ -612,6 +622,30 @@ DOM 读 API：
   - `timer_new(delay_ms, interval_ms)`、`timer_read(h)`、`timer_close(h)`：Linux timerfd 定时器，可注册到同一 epoll loop；
 - 平台 provider 键为 `async`（Linux 默认 `epoll`，后续可替换为 `kqueue`/IOCP/`io_uring`）；
 - 协程方向采用 AnLang 自研无栈协程，本模块提供其调度所需的平台就绪事件原语。
+
+## `std.os`
+
+平台无关的低层事件循环系统调用原语（Linux 实现基于 epoll/eventfd；非 Linux 平台安全返回 `-1`/`false`/0 并设置 `ENOSYS`）。所有原语均不分配（仅运行时每线程固定 64 项就绪缓冲），需要 `io` 效果，并安全处理无效 fd：
+
+- `epoll_create() -> i64`：`epoll_create1(EPOLL_CLOEXEC)`，成功返回 epoll fd，失败返回 `-1`；
+- `epoll_add(epfd i64, fd i64, events u32, token u64) -> bool`：注册 `fd` 并关联 `token`（`EPOLL_CTL_ADD`）；成功返回 `true`；
+- `epoll_mod(epfd i64, fd i64, events u32, token u64) -> bool`：更新已注册 `fd` 的事件掩码与 `token`（`EPOLL_CTL_MOD`）；成功返回 `true`；
+- `epoll_del(epfd i64, fd i64) -> bool`：注销 `fd`（`EPOLL_CTL_DEL`）；成功返回 `true`；
+- `epoll_wait(epfd i64, timeout_ms i64) -> i64`：`timeout_ms` 为 `-1` 时阻塞直到事件、`0` 轮询、`>0` 等待给定毫秒；遇 `EINTR` 自动重试；返回就绪事件数（`>= 0`）或 `-1`；每次最多在运行时线程局部缓冲中保存 64 个就绪事件；
+- `epoll_event_token(i u64) -> u64`：返回本线程最近一次 `epoll_wait` 的第 `i` 个就绪事件关联的 `token`，越界返回 `0`；
+- `epoll_event_events(i u64) -> u32`：返回第 `i` 个就绪事件的映射事件掩码，越界返回 `0`；
+- `eventfd_create() -> i64`：`eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC)`，成功返回 fd，失败返回 `-1`；
+- `eventfd_signal(fd i64, value u64) -> bool`：以非阻塞方式向 eventfd 写入 8 字节计数值；`fd < 0`、`value == 0` 或写入失败返回 `false`；
+- `eventfd_drain(fd i64) -> u64`：非阻塞读取 eventfd 累计计数值；`EAGAIN`、错误或负 fd 返回 `0`；
+- `fd_close(fd i64) -> bool`：`close(fd)`；`fd < 0` 或关闭失败返回 `false`；
+- `fd_set_nonblock(fd i64) -> bool`：`fcntl` 读取 `F_GETFL` 后设置 `O_NONBLOCK`；失败返回 `false`；
+- `errno() -> i64`：返回当前线程 `errno` 值；
+- 常量函数：`read_event() -> u32`（1）、`write_event() -> u32`（2）、`error_event() -> u32`（4）。
+
+事件掩码语义（始终为水平触发 level-triggered）：
+
+- 输入 `events` 位：`1` = 可读（映射为 `EPOLLIN`），`2` = 可写（映射为 `EPOLLOUT`）；其余位忽略；
+- 输出掩码位：`1` = `EPOLLIN`，`2` = `EPOLLOUT`，`4` = `EPOLLERR | EPOLLHUP | EPOLLRDHUP`，其余情况为 `0`（anio 层另增的定时器事件位 `8` 不在此运行时中实现）。
 
 ## `std.coro`
 

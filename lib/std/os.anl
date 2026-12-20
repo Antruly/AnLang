@@ -1,0 +1,82 @@
+(anl 1
+  (module std.os)
+
+  (fn epoll_create
+    (doc "create an epoll instance with EPOLL_CLOEXEC; returns fd or -1")
+    (params) (ret i64) (effects io)
+    (return (os.epoll_create)))
+
+  (fn epoll_add
+    (doc "register fd with event mask (1=read, 2=write) and u64 token; true on success")
+    (params (epfd i64) (fd i64) (events u32) (token u64)) (ret bool) (effects io)
+    (return (os.epoll_add epfd fd events token)))
+
+  (fn epoll_mod
+    (doc "update fd event mask and u64 token; true on success")
+    (params (epfd i64) (fd i64) (events u32) (token u64)) (ret bool) (effects io)
+    (return (os.epoll_mod epfd fd events token)))
+
+  (fn epoll_del
+    (doc "unregister fd from epoll instance; true on success")
+    (params (epfd i64) (fd i64)) (ret bool) (effects io)
+    (return (os.epoll_del epfd fd)))
+
+  (fn epoll_wait
+    (doc "wait for ready events (timeout_ms: -1 blocks, 0 polls, >0 waits ms; retries EINTR); returns ready count or -1")
+    (params (epfd i64) (timeout_ms i64)) (ret i64) (effects io)
+    (return (os.epoll_wait epfd timeout_ms)))
+
+  (fn epoll_event_token
+    (doc "u64 token of ready event index from the last wait on this thread; 0 out of range")
+    (params (i u64)) (ret u64) (effects io)
+    (return (os.epoll_event_token i)))
+
+  (fn epoll_event_events
+    (doc "mapped event mask of ready event index (1=read, 2=write, 4=error/hangup); 0 out of range")
+    (params (i u64)) (ret u32) (effects io)
+    (return (os.epoll_event_events i)))
+
+  (fn eventfd_create
+    (doc "create a non-blocking close-on-exec eventfd counter; returns fd or -1")
+    (params) (ret i64) (effects io)
+    (return (os.eventfd_create)))
+
+  (fn eventfd_signal
+    (doc "non-blocking write of u64 counter value; false for fd < 0, value 0, or write failure")
+    (params (fd i64) (value u64)) (ret bool) (effects io)
+    (return (os.eventfd_signal fd value)))
+
+  (fn eventfd_drain
+    (doc "non-blocking read of eventfd counter; returns 0 on EAGAIN or error")
+    (params (fd i64)) (ret u64) (effects io)
+    (return (os.eventfd_drain fd)))
+
+  (fn fd_close
+    (doc "close fd; false on fd < 0 or close error")
+    (params (fd i64)) (ret bool) (effects io)
+    (return (os.fd_close fd)))
+
+  (fn fd_set_nonblock
+    (doc "set O_NONBLOCK flag on fd; false on error")
+    (params (fd i64)) (ret bool) (effects io)
+    (return (os.fd_set_nonblock fd)))
+
+  (fn errno
+    (doc "current thread errno value")
+    (params) (ret i64) (effects io)
+    (return (os.errno)))
+
+  (fn read_event
+    (doc "readable event mask bit")
+    (params) (ret u32) (effects)
+    (return (const u32 1)))
+
+  (fn write_event
+    (doc "writable event mask bit")
+    (params) (ret u32) (effects)
+    (return (const u32 2)))
+
+  (fn error_event
+    (doc "error/hangup event mask bit")
+    (params) (ret u32) (effects)
+    (return (const u32 4))))
