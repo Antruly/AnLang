@@ -157,4 +157,19 @@
       (set r (bor r (band v (const u64 1))))
       (set v (shr v (const u64 1)))))
     (return r))
+
+  (fn gray_encode_u64
+    (doc "binary reflected Gray code encode: x ^ (x >> 1)")
+    (params (x u64)) (ret u64) (effects)
+    (return (bxor x (shr x (const u64 1)))))
+
+  (fn gray_decode_u64
+    (doc "decode a 64-bit binary reflected Gray code value")
+    (params (g u64)) (ret u64) (effects)
+    (let r (const u64 0))
+    (let v g)
+    (for i (const u64 0) (const u64 64) (do
+      (set r (bxor r v))
+      (set v (shr v (const u64 1)))))
+    (return r))
 )
