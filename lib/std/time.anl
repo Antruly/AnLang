@@ -166,6 +166,45 @@
                 (add (mul minute (const i64 60)) second))))
     (return secs))
 
+  (fn utc_from_parts_or
+    (doc "convert Gregorian UTC date-time (1970..9999) to Unix seconds; returns fallback on invalid input")
+    (params (year i64) (month i64) (day i64) (hour i64) (minute i64) (second i64) (fallback i64)) (ret i64) (effects)
+    (if (or (lt year (const i64 1970)) (gt year (const i64 9999)))
+      (do (return fallback)) (do))
+    (if (or (lt month (const i64 1)) (gt month (const i64 12)))
+      (do (return fallback)) (do))
+    (let dim (call days_in_month year month))
+    (if (or (lt day (const i64 1)) (gt day dim))
+      (do (return fallback)) (do))
+    (if (or (lt hour (const i64 0)) (gt hour (const i64 23)))
+      (do (return fallback)) (do))
+    (if (or (lt minute (const i64 0)) (gt minute (const i64 59)))
+      (do (return fallback)) (do))
+    (if (or (lt second (const i64 0)) (gt second (const i64 59)))
+      (do (return fallback)) (do))
+    (let yprev (sub year (const i64 1)))
+    (let leaps_before_year
+      (add (sub (call div_trunc yprev (const i64 4))
+                (call div_trunc yprev (const i64 100)))
+           (call div_trunc yprev (const i64 400))))
+    (let years_since_1970 (sub year (const i64 1970)))
+    (let days_before_year
+      (add (mul years_since_1970 (const i64 365))
+           (sub leaps_before_year (const i64 477))))
+    (let days
+      (add (add days_before_year (call days_before_month year month))
+           (sub day (const i64 1))))
+    (let secs
+      (add (mul days (const i64 86400))
+           (add (mul hour (const i64 3600))
+                (add (mul minute (const i64 60)) second))))
+    (return secs))
+
+  (fn utc_from_parts
+    (doc "convert Gregorian UTC date-time (1970..9999) to Unix seconds; returns 0 on invalid input")
+    (params (year i64) (month i64) (day i64) (hour i64) (minute i64) (second i64)) (ret i64) (effects)
+    (return (call utc_from_parts_or year month day hour minute second (const i64 0))))
+
   (fn parse_iso8601_utc
     (doc "parse strict UTC ISO-8601 YYYY-MM-DDTHH:MM:SSZ to Unix seconds; returns 0 on invalid input")
     (params (text string)) (ret i64) (effects)
