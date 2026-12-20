@@ -29,7 +29,7 @@
       (if (eq b (const u8 9)) (do (set ok (call append_byte h (const u32 92))) (set ok (call append_byte h (const u32 116)))) (do))
       (if (eq b (const u8 8)) (do (set ok (call append_byte h (const u32 92))) (set ok (call append_byte h (const u32 98)))) (do))
       (if (eq b (const u8 12)) (do (set ok (call append_byte h (const u32 92))) (set ok (call append_byte h (const u32 102)))) (do))
-      (if (lt b (const u8 32)) (do (set ok (call append_byte h (const u32 92))) (set ok (call append_byte h (const u32 117))) (set ok (call append_byte h (const u32 48))) (set ok (call append_byte h (const u32 48))) (set ok (call append_byte h (cast wrap u32 (call hex_digit (shr (cast wrap u32 b) (const u32 4))))))) (do))
+      (if (and (lt b (const u8 32)) (and (ne b (const u8 8)) (and (ne b (const u8 9)) (and (ne b (const u8 10)) (and (ne b (const u8 12)) (ne b (const u8 13))))))) (do (set ok (call append_byte h (const u32 92))) (set ok (call append_byte h (const u32 117))) (set ok (call append_byte h (const u32 48))) (set ok (call append_byte h (const u32 48))) (set ok (call append_byte h (cast wrap u32 (call hex_digit (shr (cast wrap u32 b) (const u32 4)))))) (set ok (call append_byte h (cast wrap u32 (call hex_digit (band (cast wrap u32 b) (const u32 15))))))) (do))
       (if (and (ge b (const u8 32)) (and (ne b (const u8 34)) (ne b (const u8 92)))) (do (set ok (call append_byte h (cast wrap u32 b)))) (do))))
     (let out (call finish h))
     (call free h)
@@ -43,6 +43,146 @@
     (let esc (call escape s))
     (set ok (call append h esc))
     (set ok (call append_byte h (const u32 34)))
+    (let out (call finish h))
+    (call free h)
+    (return out))
+
+  (fn json_hex_value
+    (params (c u8)) (ret i64) (effects alloc)
+    (if (and (ge c (const u8 48)) (le c (const u8 57)))
+      (do (return (cast wrap i64 (sub c (const u8 48))))) (do))
+    (if (and (ge c (const u8 65)) (le c (const u8 70)))
+      (do (return (cast wrap i64 (add (sub c (const u8 65)) (const u8 10))))) (do))
+    (if (and (ge c (const u8 97)) (le c (const u8 102)))
+      (do (return (cast wrap i64 (add (sub c (const u8 97)) (const u8 10))))) (do))
+    (return (const i64 -1)))
+
+  (fn json_read_hex4
+    (params (s string) (pos u64)) (ret i64) (effects alloc)
+    (let n (str.len s))
+    (if (gt (add pos (const u64 4)) n) (do (return (const i64 -1))) (do))
+    (let v (const u64 0))
+    (let k (const u64 0))
+    (let d (const i64 0))
+    (while (lt k (const u64 4)) (do
+      (set d (call json_hex_value (str.byte_at s (add pos k))))
+      (if (lt d (const i64 0)) (do (return (const i64 -1))) (do))
+      (set v (add (shl v (const u64 4)) (cast wrap u64 d)))
+      (set k (add k (const u64 1)))))
+    (return (cast wrap i64 v)))
+
+  (fn json_emit_utf8
+    (params (h i64) (cp u32)) (ret bool) (effects alloc)
+    (let ok (const bool true))
+    (if (lt cp (const u32 128)) (do
+      (set ok (call append_byte h cp))
+      (return ok)) (do))
+    (if (lt cp (const u32 2048)) (do
+      (set ok (call append_byte h (add (const u32 192) (shr cp (const u32 6)))))
+      (set ok (call append_byte h (add (const u32 128) (band cp (const u32 63)))))
+      (return ok)) (do))
+    (if (lt cp (const u32 65536)) (do
+      (set ok (call append_byte h (add (const u32 224) (shr cp (const u32 12)))))
+      (set ok (call append_byte h (add (const u32 128) (band (shr cp (const u32 6)) (const u32 63)))))
+      (set ok (call append_byte h (add (const u32 128) (band cp (const u32 63)))))
+      (return ok)) (do))
+    (set ok (call append_byte h (add (const u32 240) (shr cp (const u32 18)))))
+    (set ok (call append_byte h (add (const u32 128) (band (shr cp (const u32 12)) (const u32 63)))))
+    (set ok (call append_byte h (add (const u32 128) (band (shr cp (const u32 6)) (const u32 63)))))
+    (set ok (call append_byte h (add (const u32 128) (band cp (const u32 63)))))
+    (return ok))
+
+  (fn unescape_or
+    (doc "decode JSON string contents (without quotes) to raw bytes; invalid escape or control byte returns fallback")
+    (params (s string) (fallback string)) (ret string) (effects alloc)
+    (let n (str.len s))
+    (if (eq n (const u64 0)) (do (return "")) (do))
+    (let h (call new (add n (const u64 8))))
+    (let i (const u64 0))
+    (let b (const u8 0))
+    (let ok (const bool true))
+    (let handled (const bool false))
+    (let cu (const i64 0))
+    (let lo (const i64 0))
+    (let cp (const u32 0))
+    (while (lt i n) (do
+      (set b (str.byte_at s i))
+      (if (eq b (const u8 92)) (do
+        (set handled (const bool false))
+        (if (ge (add i (const u64 1)) n) (do
+          (call free h)
+          (return fallback)) (do))
+        (set b (str.byte_at s (add i (const u64 1))))
+        (if (eq b (const u8 34)) (do
+          (set ok (call append_byte h (const u32 34)))
+          (set i (add i (const u64 2)))
+          (set handled (const bool true))) (do))
+        (if (and (not handled) (eq b (const u8 92))) (do
+          (set ok (call append_byte h (const u32 92)))
+          (set i (add i (const u64 2)))
+          (set handled (const bool true))) (do))
+        (if (and (not handled) (eq b (const u8 47))) (do
+          (set ok (call append_byte h (const u32 47)))
+          (set i (add i (const u64 2)))
+          (set handled (const bool true))) (do))
+        (if (and (not handled) (eq b (const u8 98))) (do
+          (set ok (call append_byte h (const u32 8)))
+          (set i (add i (const u64 2)))
+          (set handled (const bool true))) (do))
+        (if (and (not handled) (eq b (const u8 102))) (do
+          (set ok (call append_byte h (const u32 12)))
+          (set i (add i (const u64 2)))
+          (set handled (const bool true))) (do))
+        (if (and (not handled) (eq b (const u8 110))) (do
+          (set ok (call append_byte h (const u32 10)))
+          (set i (add i (const u64 2)))
+          (set handled (const bool true))) (do))
+        (if (and (not handled) (eq b (const u8 114))) (do
+          (set ok (call append_byte h (const u32 13)))
+          (set i (add i (const u64 2)))
+          (set handled (const bool true))) (do))
+        (if (and (not handled) (eq b (const u8 116))) (do
+          (set ok (call append_byte h (const u32 9)))
+          (set i (add i (const u64 2)))
+          (set handled (const bool true))) (do))
+        (if (and (not handled) (eq b (const u8 117))) (do
+          (set cu (call json_read_hex4 s (add i (const u64 2))))
+          (if (lt cu (const i64 0)) (do
+            (call free h)
+            (return fallback)) (do))
+          (if (and (ge cu (const i64 55296)) (le cu (const i64 56319))) (do
+            (if (gt (add i (const u64 12)) n) (do
+              (call free h)
+              (return fallback)) (do))
+            (if (or (ne (str.byte_at s (add i (const u64 6))) (const u8 92))
+                    (ne (str.byte_at s (add i (const u64 7))) (const u8 117))) (do
+              (call free h)
+              (return fallback)) (do))
+            (set lo (call json_read_hex4 s (add i (const u64 8))))
+            (if (or (lt lo (const i64 56320)) (gt lo (const i64 57343))) (do
+              (call free h)
+              (return fallback)) (do))
+            (set cp (cast wrap u32 (add (const u64 65536) (add (shl (cast wrap u64 (sub cu (const i64 55296))) (const u64 10)) (cast wrap u64 (sub lo (const i64 56320)))))))
+            (set ok (call json_emit_utf8 h cp))
+            (set i (add i (const u64 12)))
+            (set handled (const bool true)))
+            (do
+              (if (and (ge cu (const i64 56320)) (le cu (const i64 57343))) (do
+                (call free h)
+                (return fallback)) (do))
+              (set ok (call json_emit_utf8 h (cast wrap u32 cu)))
+              (set i (add i (const u64 6)))
+              (set handled (const bool true)))))
+          (do))
+        (if (not handled) (do
+          (call free h)
+          (return fallback)) (do)))
+        (do
+          (if (lt b (const u8 32)) (do
+            (call free h)
+            (return fallback)) (do))
+          (set ok (call append_byte h (cast wrap u32 b)))
+          (set i (add i (const u64 1)))))))
     (let out (call finish h))
     (call free h)
     (return out))
