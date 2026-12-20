@@ -582,4 +582,42 @@
             (with-index sl (band crc (const u32 15)) r (deref r) (const u32 0))))))
         (const unit))))
     (return (band crc (const u32 65535))))
+
+  (fn crc16_x25
+    (doc "CRC-16/X-25 checksum of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (let n (str.len s))
+    (let crc (const u32 65535))
+    (let tbl (array u32
+      (const u32 0) (const u32 4225) (const u32 8450) (const u32 12675) (const u32 16900) (const u32 21125) (const u32 25350) (const u32 29575)
+      (const u32 33800) (const u32 38025) (const u32 42250) (const u32 46475) (const u32 50700) (const u32 54925) (const u32 59150) (const u32 63375)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set crc (bxor crc (cast wrap u32 (str.byte_at s i))))
+          (set crc (bxor (shr crc (const u32 4))
+            (with-index sl (band crc (const u32 15)) r (deref r) (const u32 0))))
+          (set crc (bxor (shr crc (const u32 4))
+            (with-index sl (band crc (const u32 15)) r (deref r) (const u32 0))))))
+        (const unit))))
+    (return (band (bxor crc (const u32 65535)) (const u32 65535))))
+
+  (fn crc16_kermit
+    (doc "CRC-16/KERMIT checksum of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (let n (str.len s))
+    (let crc (const u32 0))
+    (let tbl (array u32
+      (const u32 0) (const u32 4225) (const u32 8450) (const u32 12675) (const u32 16900) (const u32 21125) (const u32 25350) (const u32 29575)
+      (const u32 33800) (const u32 38025) (const u32 42250) (const u32 46475) (const u32 50700) (const u32 54925) (const u32 59150) (const u32 63375)))
+    (let u (with-slice tbl 0 16 sl
+      (do
+        (for i (const u64 0) n (do
+          (set crc (bxor crc (cast wrap u32 (str.byte_at s i))))
+          (set crc (bxor (shr crc (const u32 4))
+            (with-index sl (band crc (const u32 15)) r (deref r) (const u32 0))))
+          (set crc (bxor (shr crc (const u32 4))
+            (with-index sl (band crc (const u32 15)) r (deref r) (const u32 0))))))
+        (const unit))))
+    (return (band crc (const u32 65535))))
 )
