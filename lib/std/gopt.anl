@@ -1,0 +1,73 @@
+(anl 1
+  (module std.gopt)
+
+  ; std.gopt: pure-AnLang generic Option<T> module (phase 12(f2b1)).
+  ; Option<T> is an enum with lowercase variants none and some carrying a
+  ; single payload field value of type T. opt_none and opt_some build the two
+  ; variants; is_some and is_none consume the option value (linear ownership)
+  ; and drop the some payload before returning the bool result; unwrap_or
+  ; consumes the option and returns the payload on some (dropping the
+  ; fallback) or the fallback on none; flatten consumes an
+  ; Option<Option<T>> and returns the inner option unchanged on some, or a
+  ; none value on outer none. All helpers drop discarded values, so both
+  ; Copy and linear payload types are handled without leaks.
+  ; No unsafe code, ptr.* or C primitives are used.
+  ; Phase 12(f2b1) adds this module only. The remaining 12(f2b2) work stays
+  ; out of scope here: std.gvec iterators/each/callbacks, borrow/ref
+  ; element accessors, Pair and further generic containers.
+
+  (type enum Option
+    (type-params (T))
+    (variant none)
+    (variant some (field value T)))
+
+  (fn opt_none
+    (doc "construct the none variant of Option<T>")
+    (type-params (T))
+    (params) (ret (Option T)) (effects)
+    (return (make (Option T) none)))
+
+  (fn opt_some
+    (doc "construct the some variant of Option<T> holding value")
+    (type-params (T))
+    (params (value T)) (ret (Option T)) (effects)
+    (return
+      (make (Option T) some
+        (field value value))))
+
+  (fn is_some
+    (doc "consume o and return true for some, dropping its payload; false for none")
+    (type-params (T))
+    (params (o (Option T))) (ret bool) (effects)
+    (return
+      (match o
+        (some v) (do (drop v) (const bool true))
+        (none) (const bool false))))
+
+  (fn is_none
+    (doc "consume o and return true for none; false for some, dropping its payload")
+    (type-params (T))
+    (params (o (Option T))) (ret bool) (effects)
+    (return
+      (match o
+        (some v) (do (drop v) (const bool false))
+        (none) (const bool true))))
+
+  (fn unwrap_or
+    (doc "consume o; return the payload of some (dropping fallback) or fallback for none")
+    (type-params (T))
+    (params (o (Option T)) (fallback T)) (ret T) (effects)
+    (return
+      (match o
+        (some v) (do (drop fallback) v)
+        (none) fallback)))
+
+  (fn flatten
+    (doc "consume Option<Option<T>>; return the inner option for some or none for outer none")
+    (type-params (T))
+    (params (o (Option (Option T)))) (ret (Option T)) (effects)
+    (return
+      (match o
+        (none) (make (Option T) none)
+        (some inner) inner)))
+)
