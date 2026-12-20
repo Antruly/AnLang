@@ -75,4 +75,45 @@
     (let s2 (str.from_i64 x))
     (if right_align (do (return (call pad_left s2 width pad))) (do))
     (return (call pad_right s2 width pad)))
+
+  (fn binary_u64
+    (doc "minimal lowercase binary representation without leading zeros")
+    (params (x u64)) (ret string) (effects alloc)
+    (if (eq x (const u64 0)) (do (return "0")) (do))
+    (let len (const u64 0))
+    (let t x)
+    (while (gt t (const u64 0)) (do
+      (set len (add len (const u64 1)))
+      (set t (shr t (const u64 1)))))
+    (let out "")
+    (let pos len)
+    (while (gt pos (const u64 0)) (do
+      (set pos (sub pos (const u64 1)))
+      (if (ne (band (shr x pos) (const u64 1)) (const u64 0))
+        (do (set out (str.concat out "1")))
+        (do (set out (str.concat out "0"))))))
+    (return out))
+
+  (fn octal_u64
+    (doc "minimal octal representation without leading zeros")
+    (params (x u64)) (ret string) (effects alloc)
+    (if (eq x (const u64 0)) (do (return "0")) (do))
+    (let len (const u64 0))
+    (let t x)
+    (while (gt t (const u64 0)) (do
+      (set len (add len (const u64 1)))
+      (set t (shr t (const u64 3)))))
+    (let out "")
+    (let pos len)
+    (while (gt pos (const u64 0)) (do
+      (set pos (sub pos (const u64 1)))
+      (set out (str.concat out (str.from_u64
+        (band (shr x (mul pos (const u64 3))) (const u64 7)))))))
+    (return out))
+
+  (fn binary_u64_padded
+    (doc "binary representation padded with zeros on the left to width")
+    (params (x u64) (width u64)) (ret string) (effects alloc)
+    (let s (call binary_u64 x))
+    (return (call pad_left s width "0")))
 )
