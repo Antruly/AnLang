@@ -323,4 +323,57 @@
         (if (call contains dst v) (do (set r (call remove dst v))) (do)))
         (do))
       (set slot (add slot (const u64 1)))))
-    (return r)))
+    (return r))
+
+  (fn symmetric_difference_into
+    (doc "replace dst with the symmetric difference of dst and other")
+    (params (dst i64) (other i64)) (ret bool) (effects alloc)
+    (if (eq dst other) (do
+      (call clear dst)
+      (return (const bool true)))
+      (do))
+    (let cap (call cap_of other))
+    (let slot (const u64 0))
+    (let base (const u64 0))
+    (let r (const bool true))
+    (let v (const u32 0))
+    (while (lt slot cap) (do
+      (set base (call bucket_at slot))
+      (if (eq (call vget other base (const u32 0)) (const u32 1)) (do
+        (set v (call vget other (add base (const u64 1)) (const u32 0)))
+        (if (call contains dst v) (do
+          (if (not (call remove dst v)) (do (set r (const bool false))) (do)))
+          (do
+            (if (not (call add dst v)) (do (set r (const bool false))) (do)))))
+        (do))
+      (set slot (add slot (const u64 1)))))
+    (return r))
+
+  (fn symmetric_difference_new
+    (doc "return a new set containing elements in exactly one of a and b")
+    (params (a i64) (b i64)) (ret i64) (effects alloc)
+    (let na (call count_of a))
+    (let nb (call count_of b))
+    (let out (call new (add na nb)))
+    (let r1 (call union_into out a))
+    (let r2 (call symmetric_difference_into out b))
+    (drop r1)
+    (drop r2)
+    (return out))
+
+  (fn is_disjoint
+    (doc "true when a and b share no elements")
+    (params (a i64) (b i64)) (ret bool) (effects alloc)
+    (let cap (call cap_of a))
+    (let slot (const u64 0))
+    (let base (const u64 0))
+    (let ok (const bool true))
+    (let v (const u32 0))
+    (while (and ok (lt slot cap)) (do
+      (set base (call bucket_at slot))
+      (if (eq (call vget a base (const u32 0)) (const u32 1)) (do
+        (set v (call vget a (add base (const u64 1)) (const u32 0)))
+        (if (call contains b v) (do (set ok (const bool false))) (do)))
+        (do))
+      (set slot (add slot (const u64 1)))))
+    (return ok)))
