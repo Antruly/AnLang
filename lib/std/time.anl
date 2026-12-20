@@ -625,4 +625,66 @@
       (do))
     (return (add (call div_trunc (sub th (const i64 1)) (const i64 7)) (const i64 1))))
 
+  (private)
+  (fn append_two_digits
+    (params (h i64) (v i64)) (ret bool) (effects alloc)
+    (let hi (call div_trunc v (const i64 10)))
+    (let lo (sub v (mul hi (const i64 10))))
+    (let ok (call append_byte h (cast wrap u32 (add hi (const i64 48)))))
+    (if ok
+      (do (set ok (call append_byte h (cast wrap u32 (add lo (const i64 48))))))
+      (do))
+    (return ok))
+
+  (private)
+  (fn append_offset_suffix
+    (params (h i64) (offset_minutes i64)) (ret bool) (effects alloc)
+    (let sign (const u32 43))
+    (let a (const i64 0))
+    (if (lt offset_minutes (const i64 0))
+      (do
+        (set sign (const u32 45))
+        (set a (sub (const i64 0) offset_minutes)))
+      (do
+        (set a offset_minutes)))
+    (let oh (call div_trunc a (const i64 60)))
+    (let om (sub a (mul oh (const i64 60))))
+    (let ok (call append_byte h sign))
+    (if ok (do (set ok (call append_two_digits h oh))) (do))
+    (if ok (do (set ok (call append_byte h (const u32 58)))) (do))
+    (if ok (do (set ok (call append_two_digits h om))) (do))
+    (return ok))
+
+  (fn format_iso8601_offset_or
+    (doc "format Unix seconds as fixed 25-char ISO-8601 YYYY-MM-DDTHH:MM:SS±HH:MM at offset_minutes (-1439..1439, local = t + offset_minutes*60); returns fallback when t or local time is out of range")
+    (params (t i64) (offset_minutes i64) (fallback string)) (ret string) (effects alloc)
+    (if (or (lt t (const i64 0)) (gt t (const i64 253402300799)))
+      (do (return fallback))
+      (do))
+    (if (or (lt offset_minutes (const i64 -1439)) (gt offset_minutes (const i64 1439)))
+      (do (return fallback))
+      (do))
+    (let local (add t (mul offset_minutes (const i64 60))))
+    (if (or (lt local (const i64 0)) (gt local (const i64 253402300799)))
+      (do (return fallback))
+      (do))
+    (let base (call format_iso8601_utc_or local fallback))
+    (let h (call new (const u64 32)))
+    (let ok (const bool true))
+    (let i (const u64 0))
+    (while (and ok (lt i (const u64 19))) (do
+      (set ok (call append_byte h (cast wrap u32 (call byte_at base i))))
+      (set i (add i (const u64 1)))))
+    (if ok
+      (do (set ok (call append_offset_suffix h offset_minutes)))
+      (do))
+    (let out (call finish h))
+    (call free h)
+    (return out))
+
+  (fn format_iso8601_offset
+    (doc "format Unix seconds as fixed 25-char ISO-8601 YYYY-MM-DDTHH:MM:SS±HH:MM at offset_minutes; returns empty string out of range")
+    (params (t i64) (offset_minutes i64)) (ret string) (effects alloc)
+    (return (call format_iso8601_offset_or t offset_minutes "")))
+
 )
