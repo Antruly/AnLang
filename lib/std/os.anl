@@ -156,6 +156,42 @@
     (params (fd i64) (how u32)) (ret bool) (effects io)
     (return (os.shutdown fd how)))
 
+  (fn pipe
+    (doc "create a close-on-exec pipe, remember its write fd per thread; returns read fd or -1")
+    (params) (ret i64) (effects io)
+    (return (os.pipe)))
+
+  (fn pipe_write
+    (doc "write fd of the most recent successful pipe() on this thread, or -1")
+    (params) (ret i64) (effects io)
+    (return (os.pipe_write)))
+
+  (fn dup
+    (doc "duplicate fd with F_DUPFD_CLOEXEC, retrying EINTR; returns new fd or -1")
+    (params (fd i64)) (ret i64) (effects io)
+    (return (os.dup fd)))
+
+  (fn dup2
+    (doc "duplicate oldfd onto newfd with O_CLOEXEC and return newfd; -1 with EINVAL when oldfd == newfd")
+    (params (oldfd i64) (newfd i64)) (ret i64) (effects io)
+    (return (os.dup2 oldfd newfd)))
+
+  (fn fcntl
+    (doc "raw fcntl(fd, cmd, arg), retrying EINTR; returns raw result or -1 (errno preserved)")
+    (params (fd i64) (cmd u32) (arg i64)) (ret i64) (effects io)
+    (return (os.fcntl fd cmd arg)))
+
+  (fn fd_set_cloexec
+    (doc "set FD_CLOEXEC on fd; false on error")
+    (params (fd i64)) (ret bool) (effects io)
+    (let r (call fcntl fd (call f_setfd) (const i64 1)))
+    (return (eq r (const i64 0))))
+
+  (fn fd_get_cloexec
+    (doc "raw F_GETFD fcntl result for fd; -1 on error, FD_CLOEXEC bit is 1")
+    (params (fd i64)) (ret i64) (effects io)
+    (return (call fcntl fd (call f_getfd) (const i64 0))))
+
   (fn read_event
     (doc "readable event mask bit")
     (params) (ret u32) (effects)
@@ -199,4 +235,34 @@
   (fn shut_both
     (doc "SHUT_RDWR shutdown mode")
     (params) (ret u32) (effects)
-    (return (const u32 2))))
+    (return (const u32 2)))
+
+  (fn f_getfd
+    (doc "F_GETFD fcntl command")
+    (params) (ret u32) (effects)
+    (return (const u32 1)))
+
+  (fn f_setfd
+    (doc "F_SETFD fcntl command")
+    (params) (ret u32) (effects)
+    (return (const u32 2)))
+
+  (fn f_getfl
+    (doc "F_GETFL fcntl command")
+    (params) (ret u32) (effects)
+    (return (const u32 3)))
+
+  (fn f_setfl
+    (doc "F_SETFL fcntl command")
+    (params) (ret u32) (effects)
+    (return (const u32 4)))
+
+  (fn fd_cloexec
+    (doc "FD_CLOEXEC flag bit")
+    (params) (ret u32) (effects)
+    (return (const u32 1)))
+
+  (fn f_dupfd_cloexec
+    (doc "Linux F_DUPFD_CLOEXEC fcntl command")
+    (params) (ret u32) (effects)
+    (return (const u32 1030))))
