@@ -1,7 +1,8 @@
 (anl 1
   (module std.gvec)
 
-  ; std.gvec: pure-AnLang generic dynamic vector Vec<T> (phase 12(f1)).
+  ; std.gvec: pure-AnLang generic dynamic vector Vec<T> (phase 12(f1);
+  ; value API pop/set extended in phase 12(f2a)).
   ; Vec<T> holds the bytes handle buf i64 plus len u64 and cap u64.
   ; The bytes buffer layout mirrors std.vec64: a 16-byte header stores cap
   ; u64 at offset 0 and len u64 at offset 8 (little-endian), followed by
@@ -24,11 +25,25 @@
   ; capacity while setting len = 0. free<T>() releases the bytes handle
   ; for a valid vector and is a no-op for invalid handles. get_or<T>()
   ; returns fallback when the vector is invalid or index >= len.
+  ; pop<T>() returns a Pop<T> value holding the updated vector and the
+  ; removed last element; for a valid non-empty vector it decrements the
+  ; header and Vec length by 1 without shrinking capacity, and for an
+  ; invalid vector, header/field mismatch, empty vector or unsupported
+  ; stride it returns the input vector unchanged with value = fallback.
+  ; set<T>() overwrites the element at idx when idx < len and returns the
+  ; vector unchanged in fields; invalid vectors, header/field mismatch,
+  ; out-of-range indices or store failures leave the buffer untouched and
+  ; return the input vector unchanged. pop_h/set_h are the non-consuming
+  ; Copy-handle equivalents: pop_h decrements the header length and
+  ; returns the popped value or fallback (validating only the header, not
+  ; any stale Vec field); set_h writes in range and returns true, else
+  ; false with no write.
   ; Vec<T> is a linear struct, so the Vec-taking functions consume the
   ; argument value. Callers that need repeated reads of the same buffer
   ; can pass the Copy handle field (get v buf) to len_h/capacity_h/get_or_h
-  ; or read (get v len)/(get v cap) directly. pop/set/iterators and
-  ; borrow/ref element accessors are intentionally left for 12(f2).
+  ; or read (get v len)/(get v cap) directly. Iterators/each/callbacks,
+  ; borrow/ref element accessors and further containers are intentionally
+  ; left for 12(f2b).
   ; Every function that touches bytes declares (effects alloc).
 
   (type struct Vec
@@ -36,6 +51,11 @@
     (field buf i64)
     (field len u64)
     (field cap u64))
+
+  (type struct Pop
+    (type-params (T))
+    (field vec (Vec T))
+    (field value T))
 
   (fn max_cap
     (doc "maximum element capacity")
@@ -206,6 +226,36 @@
     (let off (add (call header_len) (mul index (sizeof T))))
     (return (call (inst load_elem T) h off fallback)))
 
+  (fn pop_h
+    (doc "remove and return the last element from a bytes vector handle, or fallback when empty or invalid; keeps capacity")
+    (type-params (T))
+    (params (h i64) (fallback T)) (ret T) (effects alloc)
+    (if (not (call (inst valid T) h))
+      (do (return fallback))
+      (do))
+    (let n (bytes.load_u64_le h (const u64 8) (const u64 0)))
+    (if (eq n (const u64 0)) (do (return fallback)) (do))
+    (let nlen (sub n (const u64 1)))
+    (if (not (bytes.store_u64_le h (const u64 8) nlen))
+      (do (return fallback))
+      (do))
+    (let off (add (call header_len) (mul nlen (sizeof T))))
+    (return (call (inst load_elem T) h off fallback)))
+
+  (fn set_h
+    (doc "overwrite the element at index on a bytes vector handle; false with no write when out of range or invalid")
+    (type-params (T))
+    (params (h i64) (index u64) (x T)) (ret bool) (effects alloc)
+    (if (not (call (inst valid T) h))
+      (do (drop x) (return (const bool false)))
+      (do))
+    (let n (bytes.load_u64_le h (const u64 8) (const u64 0)))
+    (if (ge index n)
+      (do (drop x) (return (const bool false)))
+      (do))
+    (let off (add (call header_len) (mul index (sizeof T))))
+    (return (call (inst store_elem T) h off x)))
+
   (fn len
     (doc "number of elements in the vector; invalid handle returns 0")
     (type-params (T))
@@ -262,6 +312,86 @@
         (field buf h)
         (field len nlen)
         (field cap vcap))))
+
+  (fn pop
+    (doc "remove the last element, returning Pop<T> with the updated vector and popped value; invalid/empty vectors return the input unchanged with value = fallback")
+    (type-params (T))
+    (params (v (Vec T)) (fallback T)) (ret (Pop T)) (effects alloc)
+    (let h (get v buf))
+    (let vlen (get v len))
+    (let vcap (get v cap))
+    (if (not (call (inst valid T) h))
+      (do
+        (return
+          (make (Pop T)
+            (field vec v)
+            (field value fallback))))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 0) (const u64 0)) vcap)
+      (do
+        (return
+          (make (Pop T)
+            (field vec v)
+            (field value fallback))))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 8) (const u64 0)) vlen)
+      (do
+        (return
+          (make (Pop T)
+            (field vec v)
+            (field value fallback))))
+      (do))
+    (if (eq vlen (const u64 0))
+      (do
+        (return
+          (make (Pop T)
+            (field vec v)
+            (field value fallback))))
+      (do))
+    (let nlen (sub vlen (const u64 1)))
+    (if (not (bytes.store_u64_le h (const u64 8) nlen))
+      (do
+        (return
+          (make (Pop T)
+            (field vec v)
+            (field value fallback))))
+      (do))
+    (let off (add (call header_len) (mul nlen (sizeof T))))
+    (let val (call (inst load_elem T) h off fallback))
+    (drop v)
+    (return
+      (make (Pop T)
+        (field vec
+          (make (Vec T)
+            (field buf h)
+            (field len nlen)
+            (field cap vcap)))
+        (field value val))))
+
+  (fn set
+    (doc "overwrite the element at index, returning the vector unchanged in fields; invalid vectors, header mismatch or out-of-range indices leave the buffer untouched")
+    (type-params (T))
+    (params (v (Vec T)) (index u64) (x T)) (ret (Vec T)) (effects alloc)
+    (let h (get v buf))
+    (let vlen (get v len))
+    (let vcap (get v cap))
+    (if (not (call (inst valid T) h))
+      (do (drop x) (return v))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 0) (const u64 0)) vcap)
+      (do (drop x) (return v))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 8) (const u64 0)) vlen)
+      (do (drop x) (return v))
+      (do))
+    (if (ge index vlen)
+      (do (drop x) (return v))
+      (do))
+    (let off (add (call header_len) (mul index (sizeof T))))
+    (if (not (call (inst store_elem T) h off x))
+      (do (return v))
+      (do))
+    (return v))
 
   (fn clear
     (doc "remove all elements while keeping capacity; returns the updated vector or the input unchanged on invalid handle")
