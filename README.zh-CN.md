@@ -15,7 +15,7 @@
 [![MIT 许可证](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](LICENSE)
 [![官网](https://img.shields.io/badge/website-live-22d3ee?style=flat-square)](https://antruly.github.io/AnLang/)
 [![CI](https://github.com/Antruly/AnLang/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Antruly/AnLang/actions/workflows/ci.yml)
-[![标准库](https://img.shields.io/badge/stdlib-31%20modules-1f6feb?style=flat-square)](#标准库亮点)
+[![标准库](https://img.shields.io/badge/stdlib-32%20modules-1f6feb?style=flat-square)](#标准库亮点)
 [![后端](https://img.shields.io/badge/backend-LLVM%20via%20clang-5c4ee5?style=flat-square)](https://github.com/Antruly/AnLangCode)
 [![状态](https://img.shields.io/badge/status-pre--1.0%20%C2%B7%20in%20development-orange?style=flat-square)](#当前状态)
 
@@ -39,7 +39,7 @@
 当前已实现的核心是一门语法小且统一的 S-表达式语言，类型、副作用、所有权与
 `unsafe` 边界全部显式，并通过 LLVM 编译为原生二进制。
 
-本仓库包含 **语言设计、规范文档与标准库**（`lib/std/*.anl`，31 个模块）。
+本仓库包含 **语言设计、规范文档与标准库**（`lib/std/*.anl`，32 个模块）。
 编译器实现 —— `anlangc`、验证器、参考解释器、LLVM 后端、运行时 provider、
 MCP 服务器与 VS Code 扩展 —— 位于
 [AnLangCode](https://github.com/Antruly/AnLangCode)。
@@ -74,7 +74,7 @@ MCP 服务器与 VS Code 扩展 —— 位于
 
 ## 标准库亮点
 
-`lib/std/` 下的 31 个模块都是安全抽象层：不暴露裸指针、显式 result/fallback、
+`lib/std/` 下的 32 个模块都是安全抽象层：不暴露裸指针、显式 result/fallback、
 输入有界、底层 provider 可替换。
 
 - **核心：** `io`、`fmt`、`string`、`strbuf`、`array`、`vec`、`math`、`bit`、`testing`
@@ -140,7 +140,7 @@ make
 ## 当前状态
 
 Pre-1.0，活跃开发中。编译器工具链在 Linux x86_64 上构建与测试通过，标准库包含
-31 个模块并有 provider 一致性测试，VS Code 调试器支持行/函数断点、变量、监视与
+32 个模块并有 provider 一致性测试，VS Code 调试器支持行/函数断点、变量、监视与
 内存查看。标准库仍在持续补齐，语言级 Agent 原语（类型化工具/能力、权限策略、
 记忆、协作、确定性重放）仍在
 [Issue #18](https://github.com/Antruly/AnLang/issues/18) 的路线图中。
