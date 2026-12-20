@@ -1,0 +1,443 @@
+; vendored from Antruly/anhttp1 @ 5d8accb12bf99191f936727075ea1242cb986f39: src/scan.anl
+(anl 1
+  (module anhttp1.scan)
+
+  (fn is_digit
+    (inline)
+    (params (c u8))
+    (ret bool)
+    (effects)
+    (return (and (ge c (const u8 48)) (le c (const u8 57)))))
+
+  ;; tchar per RFC 9110 5.6.2
+  (fn is_tchar
+    (inline)
+    (params (c u8))
+    (ret bool)
+    (effects)
+    (if (and (ge c (const u8 48)) (le c (const u8 57))) (do (return (const bool true))) (do))
+    (if (and (ge c (const u8 65)) (le c (const u8 90))) (do (return (const bool true))) (do))
+    (if (and (ge c (const u8 97)) (le c (const u8 122))) (do (return (const bool true))) (do))
+    (if (eq c (const u8 33)) (do (return (const bool true))) (do))  ;; !
+    (if (eq c (const u8 35)) (do (return (const bool true))) (do))  ;; #
+    (if (eq c (const u8 36)) (do (return (const bool true))) (do))  ;; $
+    (if (eq c (const u8 37)) (do (return (const bool true))) (do))  ;; %
+    (if (eq c (const u8 38)) (do (return (const bool true))) (do))  ;; &
+    (if (eq c (const u8 39)) (do (return (const bool true))) (do))  ;; '
+    (if (eq c (const u8 42)) (do (return (const bool true))) (do))  ;; *
+    (if (eq c (const u8 43)) (do (return (const bool true))) (do))  ;; +
+    (if (eq c (const u8 45)) (do (return (const bool true))) (do))  ;; -
+    (if (eq c (const u8 46)) (do (return (const bool true))) (do))  ;; .
+    (if (eq c (const u8 94)) (do (return (const bool true))) (do))  ;; ^
+    (if (eq c (const u8 95)) (do (return (const bool true))) (do))  ;; _
+    (if (eq c (const u8 96)) (do (return (const bool true))) (do))  ;; `
+    (if (eq c (const u8 124)) (do (return (const bool true))) (do)) ;; |
+    (if (eq c (const u8 126)) (do (return (const bool true))) (do)) ;; ~
+    (return (const bool false)))
+
+  (fn is_target_char
+    (inline)
+    (params (c u8))
+    (ret bool)
+    (effects)
+    ;; Visible ASCII only, matching llhttp's strict request-target grammar.
+    (return (and (gt c (const u8 32)) (lt c (const u8 127)))))
+
+  (fn is_value_char
+    (inline)
+    (params (c u8))
+    (ret bool)
+    (effects)
+    (if (eq c (const u8 9)) (do (return (const bool true))) (do))
+    (return (and (ge c (const u8 32)) (ne c (const u8 127)))))
+
+  (fn is_ows
+    (inline)
+    (params (c u8))
+    (ret bool)
+    (effects)
+    (if (eq c (const u8 32)) (do (return (const bool true))) (do))
+    (return (eq c (const u8 9))))
+
+  (fn lower
+    (inline)
+    (params (c u8))
+    (ret u8)
+    (effects)
+    (if (and (ge c (const u8 65)) (le c (const u8 90)))
+      (do (return (add c (const u8 32))))
+      (do))
+    (return c))
+
+  ;; ------------------------------------------------------------------
+  ;; SIMD masks and scanners (u8x16, 16 bytes per step)
+  ;; ------------------------------------------------------------------
+
+  (fn mask_value_bad
+    (inline)
+    (params (x u8x16))
+    (ret u32)
+    (effects)
+    (let lo (simd.lt x (simd.splat_u8 (const u32 32))))
+    (let tab (simd.eq x (simd.splat_u8 (const u32 9))))
+    (let del (simd.eq x (simd.splat_u8 (const u32 127))))
+    (let ctrl (simd.and lo (simd.not tab)))
+    (return (simd.movemask (simd.or ctrl del))))
+
+  ;; Candidate stop mask for value runs: any byte < 0x20 (including HTAB,
+  ;; which is valid and handled as a rare candidate) or 0x7F.
+  (fn mask_value_stop
+    (inline)
+    (params (x u8x16))
+    (ret u32)
+    (effects)
+    (let lo (simd.lt x (simd.splat_u8 (const u32 32))))
+    (let del (simd.eq x (simd.splat_u8 (const u32 127))))
+    (return (simd.movemask (simd.or lo del))))
+
+  (fn mask_target_bad
+    (inline)
+    (params (x u8x16))
+    (ret u32)
+    (effects)
+    ;; Accept only visible ASCII 0x21..0x7E (llhttp strict request-target).
+    (let lo (simd.lt x (simd.splat_u8 (const u32 33))))
+    (let hi (simd.gt x (simd.splat_u8 (const u32 126))))
+    (return (simd.movemask (simd.or lo hi))))
+
+  ;; Bits are clear for letters, digits and '-' (the common tchar subset).
+  (fn mask_token_fast_bad
+    (inline)
+    (params (x u8x16))
+    (ret u32)
+    (effects)
+    (let y (simd.or x (simd.splat_u8 (const u32 32))))
+    (let alpha (simd.and (simd.gt y (simd.splat_u8 (const u32 96)))
+                         (simd.lt y (simd.splat_u8 (const u32 123)))))
+    (let digit (simd.and (simd.gt x (simd.splat_u8 (const u32 47)))
+                         (simd.lt x (simd.splat_u8 (const u32 58)))))
+    (let dash (simd.eq x (simd.splat_u8 (const u32 45))))
+    (let good (simd.or alpha (simd.or digit dash)))
+    (return (simd.movemask (simd.not good))))
+
+  (fn mask_colon
+    (inline)
+    (params (x u8x16))
+    (ret u32)
+    (effects)
+    (return (simd.movemask (simd.eq x (simd.splat_u8 (const u32 58))))))
+
+  (fn mask_cr
+    (inline)
+    (params (x u8x16))
+    (ret u32)
+    (effects)
+    (return (simd.movemask (simd.eq x (simd.splat_u8 (const u32 13))))))
+
+
+  ;; ------------------------------------------------------------------
+  ;; u8x32 mask helpers for the fused header/request-line fast paths
+  ;; ------------------------------------------------------------------
+
+  ;; Bits set for value bytes that need attention: C0 controls except HTAB,
+  ;; CR/LF, DEL.  Bytes >= 0x80 are valid obs-text.
+  (fn mask32_value_bad
+    (inline)
+    (params (x u8x32))
+    (ret u32)
+    (effects)
+    (let lo (simd.lt x (simd.splat_u8_32 (const u32 32))))
+    (let tab (simd.eq x (simd.splat_u8_32 (const u32 9))))
+    (let del (simd.eq x (simd.splat_u8_32 (const u32 127))))
+    (let ctrl (simd.and lo (simd.not tab)))
+    (return (simd.movemask (simd.or ctrl del))))
+
+  ;; Bits set for value stop bytes: C0 controls (including CR/LF and HTAB)
+  ;; or DEL.  HTAB is valid in a value, so callers treat a tab stop by falling
+  ;; back to the general parser.  Bytes >= 0x80 also stop and fall back so the
+  ;; two-sided unsigned range check lowers to three vector operations.
+  (fn mask32_value_stop
+    (inline)
+    (params (x u8x32))
+    (ret u32)
+    (effects)
+    (let lo (simd.lt x (simd.splat_u8_32 (const u32 32))))
+    (let hi (simd.gt x (simd.splat_u8_32 (const u32 126))))
+    (return (simd.movemask (simd.or lo hi))))
+
+  ;; Bits set for the common header-name subset: ASCII letters, digits, '-'.
+  ;; Any other byte (including ':') is clear and handled by the caller.
+  (fn mask32_name_good
+    (inline)
+    (params (x u8x32))
+    (ret u32)
+    (effects)
+    (let y (simd.or x (simd.splat_u8_32 (const u32 32))))
+    (let alpha (simd.and (simd.gt y (simd.splat_u8_32 (const u32 96)))
+                         (simd.lt y (simd.splat_u8_32 (const u32 123)))))
+    (let digit (simd.and (simd.gt x (simd.splat_u8_32 (const u32 47)))
+                         (simd.lt x (simd.splat_u8_32 (const u32 58)))))
+    (let dash (simd.eq x (simd.splat_u8_32 (const u32 45))))
+    (return (simd.movemask (simd.or alpha (simd.or digit dash)))))
+
+  ;; Field-name classification via a two-level nibble table (u8x32, both
+  ;; 16-byte lanes hold the same table).  Uses the shuffle mask trick: pshufb
+  ;; only reads the low nibble and zeroes lanes whose mask byte has bit 7 set,
+  ;; so bytes >= 0x80 produce a zero low-table value (non-tchar).  Returns a
+  ;; mask with one bit set for every byte that is NOT an RFC 9110 tchar.
+  (fn mask32_non_tchar
+    (inline)
+    (params (x u8x32) (tbl_lo u8x32) (tbl_hi u8x32))
+    (ret u32)
+    (effects)
+    (let lo (simd.shuffle_u8 tbl_lo x))
+    (let hi (simd.shuffle_u8 tbl_hi (simd.shr_u8 x (const u32 4))))
+    (let t (simd.and lo hi))
+    (return (simd.movemask (simd.eq t (simd.splat_u8_32 (const u32 0))))))
+
+  ;; Request-target bytes are visible ASCII 0x21..0x7E; everything else
+  ;; (including SP, CTL, DEL and obs-text >= 0x80) is flagged.
+  (fn mask32_target_bad
+    (inline)
+    (params (x u8x32))
+    (ret u32)
+    (effects)
+    (let lo (simd.lt x (simd.splat_u8_32 (const u32 33))))
+    (let hi (simd.gt x (simd.splat_u8_32 (const u32 126))))
+    (return (simd.movemask (simd.or lo hi))))
+
+  (fn mask32_cr
+    (inline)
+    (params (x u8x32))
+    (ret u32)
+    (effects)
+    (return (simd.movemask (simd.eq x (simd.splat_u8_32 (const u32 13))))))
+
+  (fn scan_token_slow
+    (inline)
+    (params (b string) (i u64))
+    (ret u64)
+    (effects)
+    (let n (str.len b))
+    (let p i)
+    (while (and (lt p n) (call is_tchar (str.byte_at b p)))
+      (do (set p (add p (const u64 1)))))
+    (return p))
+
+  (fn scan_token
+    (params (b string) (i u64))
+    (ret u64)
+    (effects)
+    (let n (str.len b))
+    (let p i)
+    (while (le (add p (const u64 16)) n)
+      (do
+        (let x (simd.load_str16 b p))
+        (let m (call mask_token_fast_bad x))
+        (if (ne m (const u32 0))
+          (do
+            (set p (add p (cast wrap u64 (bit.ctz_u32 m))))
+            (if (call is_tchar (str.byte_at b p))
+              (do (set p (add p (const u64 1))))
+              (do (return p))))
+          (do (set p (add p (const u64 16)))))))
+    (if (and (lt p n) (ge n (const u64 16)))
+      (do
+        (let q (sub n (const u64 16)))
+        (let sh (cast wrap u32 (sub p q)))
+        (let xx (simd.load_str16 b q))
+        (let mm (call mask_token_fast_bad xx))
+        (let sm (shr mm sh))
+        (if (ne sm (const u32 0))
+          (do
+            (set p (add p (cast wrap u64 (bit.ctz_u32 sm))))
+            (if (call is_tchar (str.byte_at b p))
+              (do (set p (add p (const u64 1))))
+              (do (return p))))
+          (do (return n))))
+      (do))
+    (return (call scan_token_slow b p)))
+
+  (fn scan_target
+    (inline)
+    (params (b string) (i u64))
+    (ret u64)
+    (effects)
+    (let n (str.len b))
+    (if (ge i n) (do (return n)) (do))
+    (let p i)
+    (let found (const bool false))
+    (if (ge n (const u64 32))
+      (do
+        (while (and (not found) (le p (sub n (const u64 32))))
+          (do
+            (let x (simd.load_str32_unchecked b p))
+            (let m (call mask32_target_bad x))
+            (if (ne m (const u32 0))
+              (do
+                (set p (add p (cast wrap u64 (bit.ctz_u32 m))))
+                (set found (const bool true)))
+              (do (set p (add p (const u64 32)))))))
+        (if (and (not found) (lt p n))
+          (do
+            (let q (sub n (const u64 32)))
+            (let xt (simd.load_str32_unchecked b q))
+            (let mt (call mask32_target_bad xt))
+            (let sh (cast wrap u32 (sub p q)))
+            (let smt (shr mt sh))
+            (if (ne smt (const u32 0))
+              (do (set p (add p (cast wrap u64 (bit.ctz_u32 smt)))))
+              (do (set p n))))
+          (do)))
+      (do))
+    (if found (do (return p)) (do))
+    (if (lt p n)
+      (do
+        (while (and (lt p n) (call is_target_char (str.byte_at b p)))
+          (do (set p (add p (const u64 1)))))
+        (return p))
+      (do))
+    (return p))
+  (fn scan_value_tail
+    (inline)
+    (params (b string) (i u64))
+    (ret u64)
+    (effects)
+    (let n (str.len b))
+    (let p i)
+    (while (and (lt p n) (call is_value_char (str.byte_at b p)))
+      (do (set p (add p (const u64 1)))))
+    (return p))
+
+  (fn scan_method
+    (params (b string) (i u64))
+    (ret u64)
+    (effects)
+    (let n (str.len b))
+    (if (le (add i (const u64 16)) n)
+      (do
+        (let x (simd.load_str16 b i))
+        (let sp (simd.movemask (simd.eq x (simd.splat_u8 (const u32 32)))))
+        (if (ne sp (const u32 0))
+          (do
+            (let pos (bit.ctz_u32 sp))
+            ;; all bytes before SP must be letters for the fast path
+            (let y (simd.or x (simd.splat_u8 (const u32 32))))
+            (let alpha (simd.and (simd.gt y (simd.splat_u8 (const u32 96)))
+                                 (simd.lt y (simd.splat_u8 (const u32 123)))))
+            (let am (simd.movemask alpha))
+            (let npre (sub (shl (const u32 1) pos) (const u32 1)))
+            (if (eq (band am npre) npre)
+              (do (return (add i (cast wrap u64 pos))))
+              (do)))
+          (do)))
+      (do))
+    (return (call scan_token b i)))
+
+  (fn scan_value
+    (params (b string) (i u64))
+    (ret u64)
+    (effects)
+    (let n (str.len b))
+    (let p i)
+    (while (le (add p (const u64 32)) n)
+      (do
+        (let xa (simd.load_str16 b p))
+        (let ma (call mask_value_bad xa))
+        (if (ne ma (const u32 0))
+          (do (return (add p (cast wrap u64 (bit.ctz_u32 ma)))))
+          (do))
+        (let xb (simd.load_str16 b (add p (const u64 16))))
+        (let mb (call mask_value_bad xb))
+        (if (ne mb (const u32 0))
+          (do (return (add (add p (const u64 16)) (cast wrap u64 (bit.ctz_u32 mb)))))
+          (do))
+        (set p (add p (const u64 32)))))
+    (while (le (add p (const u64 16)) n)
+      (do
+        (let x (simd.load_str16 b p))
+        (let m (call mask_value_bad x))
+        (if (ne m (const u32 0))
+          (do (return (add p (cast wrap u64 (bit.ctz_u32 m)))))
+          (do (set p (add p (const u64 16)))))))
+    (if (and (lt p n) (ge n (const u64 16)))
+      (do
+        (let q (sub n (const u64 16)))
+        (let sh (cast wrap u32 (sub p q)))
+        (let xx (simd.load_str16 b q))
+        (let mm (call mask_value_bad xx))
+        (let sm (shr mm sh))
+        (if (ne sm (const u32 0))
+          (do (return (add p (cast wrap u64 (bit.ctz_u32 sm)))))
+          (do (return n))))
+      (do))
+    (if (ge p n) (do (return n)) (do))
+    (let q3 p)
+    (while (and (lt q3 n) (call is_value_char (str.byte_at b q3)))
+      (do (set q3 (add q3 (const u64 1)))))
+    (return q3))
+
+  (fn scan_ows
+    (inline)
+    (params (b string) (i u64))
+    (ret u64)
+    (effects)
+    (let n (str.len b))
+    (if (ge i n) (do (return n)) (do))
+    (let c (str.byte_at b i))
+    (if (eq c (const u8 32))
+      (do
+        (let c2 (str.byte_at b (add i (const u64 1))))
+        (if (not (call is_ows c2)) (do (return (add i (const u64 1)))) (do)))
+      (do))
+    (let p i)
+    (while (and (lt p n) (call is_ows (str.byte_at b p)))
+      (do (set p (add p (const u64 1)))))
+    (return p))
+
+  (fn trim_ows_end
+    (inline)
+    (params (b string) (s u64) (e u64))
+    (ret u64)
+    (effects)
+    (let p e)
+    (if (le p s) (do (return p)) (do))
+    (let c (str.byte_at b (sub p (const u64 1))))
+    (if (not (call is_ows c)) (do (return p)) (do))
+    (set p (sub p (const u64 1)))
+    (while (and (gt p s) (call is_ows (str.byte_at b (sub p (const u64 1)))))
+      (do (set p (sub p (const u64 1)))))
+    (return p))
+
+  ;; scan a header field value starting at i (verilith scans from line start;
+  ;; the equivalent from the value start is done by callers that have skipped
+  ;; leading OWS).  This variant scans from i using the value class until the
+  ;; first byte outside the class.
+  (fn ci_eq
+    (params (buf string) (off u64) (len u64) (lit string))
+    (ret bool)
+    (effects)
+    (if (ne len (str.len lit)) (do (return (const bool false))) (do))
+    (let i (const u64 0))
+    (while (lt i len) (do
+      (let c (call lower (str.byte_at buf (add off i))))
+      (if (ne c (str.byte_at lit i)) (do (return (const bool false))) (do))
+      (set i (add i (const u64 1)))))
+    (return (const bool true)))
+
+  (fn ci_eq_dash
+    (params (buf string) (off u64) (len u64) (lit string))
+    (ret bool)
+    (effects)
+    (if (ne len (str.len lit)) (do (return (const bool false))) (do))
+    (let i (const u64 0))
+    (let lc (const u8 0))
+    (let l (const u8 0))
+    (while (lt i len) (do
+      (set lc (call lower (str.byte_at buf (add off i))))
+      (set l (str.byte_at lit i))
+      (if (and (ne lc l) (not (and (eq (str.byte_at buf (add off i)) (const u8 95)) (eq l (const u8 45)))))
+        (do (return (const bool false)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (return (const bool true))))
