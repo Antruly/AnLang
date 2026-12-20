@@ -1,0 +1,158 @@
+(anl 1
+  (module std.sync)
+
+  (fn order_relaxed
+    (doc "memory ordering 0: relaxed")
+    (params) (ret u32) (effects)
+    (return (const u32 0)))
+
+  (fn order_acquire
+    (doc "memory ordering 1: acquire")
+    (params) (ret u32) (effects)
+    (return (const u32 1)))
+
+  (fn order_release
+    (doc "memory ordering 2: release")
+    (params) (ret u32) (effects)
+    (return (const u32 2)))
+
+  (fn order_acq_rel
+    (doc "memory ordering 3: acquire-release")
+    (params) (ret u32) (effects)
+    (return (const u32 3)))
+
+  (fn order_seq_cst
+    (doc "memory ordering 4: sequentially consistent")
+    (params) (ret u32) (effects)
+    (return (const u32 4)))
+
+  (fn atomic_new_u64
+    (doc "create a u64 atomic with initial value; returns 0 on failure")
+    (params (v u64)) (ret i64) (effects alloc task)
+    (return (sync.atomic_new_u64 v)))
+
+  (fn atomic_new_u32
+    (doc "create a u32 atomic with initial value; returns 0 on failure")
+    (params (v u32)) (ret i64) (effects alloc task)
+    (return (sync.atomic_new_u32 v)))
+
+  (fn atomic_free
+    (doc "release an atomic handle; false for an invalid or already freed handle")
+    (params (h i64)) (ret bool) (effects alloc task)
+    (return (sync.atomic_free h)))
+
+  (fn atomic_load_u64
+    (doc "atomically read a u64 atomic")
+    (params (h i64) (order u32)) (ret u64) (effects task)
+    (return (sync.atomic_load_u64 h order)))
+
+  (fn atomic_store_u64
+    (doc "atomically write a u64 atomic; false on failure")
+    (params (h i64) (v u64) (order u32)) (ret bool) (effects task)
+    (return (sync.atomic_store_u64 h v order)))
+
+  (fn atomic_add_u64
+    (doc "atomically add to a u64 atomic, returning the previous value")
+    (params (h i64) (delta u64) (order u32)) (ret u64) (effects task)
+    (return (sync.atomic_add_u64 h delta order)))
+
+  (fn atomic_sub_u64
+    (doc "atomically subtract from a u64 atomic, returning the previous value")
+    (params (h i64) (delta u64) (order u32)) (ret u64) (effects task)
+    (return (sync.atomic_sub_u64 h delta order)))
+
+  (fn atomic_cas_u64
+    (doc "compare and exchange a u64 atomic; returns whether the swap happened")
+    (params (h i64) (expected u64) (desired u64) (order u32)) (ret bool) (effects task)
+    (return (sync.atomic_cas_u64 h expected desired order)))
+
+  (fn atomic_load_u32
+    (doc "atomically read a u32 atomic")
+    (params (h i64) (order u32)) (ret u32) (effects task)
+    (return (sync.atomic_load_u32 h order)))
+
+  (fn atomic_store_u32
+    (doc "atomically write a u32 atomic; false on failure")
+    (params (h i64) (v u32) (order u32)) (ret bool) (effects task)
+    (return (sync.atomic_store_u32 h v order)))
+
+  (fn atomic_add_u32
+    (doc "atomically add to a u32 atomic (wrapping), returning the previous value")
+    (params (h i64) (delta u32) (order u32)) (ret u32) (effects task)
+    (return (sync.atomic_add_u32 h delta order)))
+
+  (fn atomic_sub_u32
+    (doc "atomically subtract from a u32 atomic (wrapping), returning the previous value")
+    (params (h i64) (delta u32) (order u32)) (ret u32) (effects task)
+    (return (sync.atomic_sub_u32 h delta order)))
+
+  (fn atomic_cas_u32
+    (doc "compare and exchange a u32 atomic; returns whether the swap happened")
+    (params (h i64) (expected u32) (desired u32) (order u32)) (ret bool) (effects task)
+    (return (sync.atomic_cas_u32 h expected desired order)))
+
+  (fn mutex_new
+    (doc "create an unlocked mutex; returns 0 on failure")
+    (params) (ret i64) (effects alloc task)
+    (return (sync.mutex_new)))
+
+  (fn mutex_lock
+    (doc "blocking lock; false on failure or same-thread reentry")
+    (params (h i64)) (ret bool) (effects task)
+    (return (sync.mutex_lock h)))
+
+  (fn mutex_try_lock
+    (doc "non-blocking lock; false when already held")
+    (params (h i64)) (ret bool) (effects task)
+    (return (sync.mutex_try_lock h)))
+
+  (fn mutex_unlock
+    (doc "unlock; only the owning thread may unlock")
+    (params (h i64)) (ret bool) (effects task)
+    (return (sync.mutex_unlock h)))
+
+  (fn mutex_free
+    (doc "free an unlocked mutex; false while held or for an invalid handle")
+    (params (h i64)) (ret bool) (effects alloc task)
+    (return (sync.mutex_free h)))
+
+  (fn condvar_new
+    (doc "create a condition variable; returns 0 on failure")
+    (params) (ret i64) (effects alloc task)
+    (return (sync.condvar_new)))
+
+  (fn condvar_wait
+    (doc "release m and wait on cv; caller must hold m, reacquires before returning")
+    (params (cv i64) (m i64)) (ret bool) (effects task)
+    (return (sync.condvar_wait cv m)))
+
+  (fn condvar_signal
+    (doc "wake at least one waiter; false for an invalid handle")
+    (params (cv i64)) (ret bool) (effects task)
+    (return (sync.condvar_signal cv)))
+
+  (fn condvar_broadcast
+    (doc "wake all waiters; false for an invalid handle")
+    (params (cv i64)) (ret bool) (effects task)
+    (return (sync.condvar_broadcast cv)))
+
+  (fn condvar_free
+    (doc "free a condition variable with no waiters; false otherwise")
+    (params (cv i64)) (ret bool) (effects alloc task)
+    (return (sync.condvar_free cv)))
+
+  (fn thread_id
+    (doc "current thread identifier; the main thread is 1")
+    (params) (ret u64) (effects)
+    (return (sync.thread_id)))
+
+  (fn tls_get
+    (doc "read a thread-local slot; out-of-range slots return 0")
+    (params (slot u32)) (ret u64) (effects task)
+    (return (sync.tls_get slot)))
+
+  (fn tls_set
+    (doc "write a thread-local slot; out-of-range slots return false")
+    (params (slot u32) (value u64)) (ret bool) (effects task)
+    (return (sync.tls_set slot value)))
+)
