@@ -134,4 +134,27 @@
       (set r (bor r (band v (const u32 1))))
       (set v (shr v (const u32 1)))))
     (return r))
+
+  (fn bit_length_u32
+    (doc "unsigned bit length of x (0 returns 0)")
+    (params (x u32)) (ret u32) (effects)
+    (if (eq x (const u32 0)) (do (return (const u32 0))) (do))
+    (return (sub (const u32 32) (bit.clz_u32 x))))
+
+  (fn bit_length_u64
+    (doc "unsigned bit length of x (0 returns 0)")
+    (params (x u64)) (ret u64) (effects)
+    (if (eq x (const u64 0)) (do (return (const u64 0))) (do))
+    (return (sub (const u64 64) (bit.clz_u64 x))))
+
+  (fn bit_reverse_u64
+    (doc "reverse the 64 bits of x")
+    (params (x u64)) (ret u64) (effects)
+    (let r (const u64 0))
+    (let v x)
+    (for i (const u64 0) (const u64 64) (do
+      (set r (shl r (const u64 1)))
+      (set r (bor r (band v (const u64 1))))
+      (set v (shr v (const u64 1)))))
+    (return r))
 )
