@@ -87,4 +87,45 @@
         (do))
       (set k (add k (const u64 1)))))
     (return ok))
+
+  (fn append_slice
+    (doc "append bytes of s in range [start, end) to builder")
+    (params (h i64) (s string) (start u64) (end u64)) (ret bool) (effects alloc)
+    (let n (str.len s))
+    (if (or (ge start n) (ge start end))
+      (do (return (const bool true)))
+      (do))
+    (let stop end)
+    (if (gt stop n) (do (set stop n)) (do))
+    (let i start)
+    (let ok (const bool true))
+    (while (and ok (lt i stop)) (do
+      (set ok (vec.push_u32 h (cast wrap u32 (str.byte_at s i))))
+      (set i (add i (const u64 1)))))
+    (return ok))
+
+  (fn append_repeat
+    (doc "append string repeated times times to builder")
+    (params (h i64) (s string) (times u64)) (ret bool) (effects alloc)
+    (let ok (const bool true))
+    (let i (const u64 0))
+    (while (and ok (lt i times)) (do
+      (set ok (call append h s))
+      (set i (add i (const u64 1)))))
+    (return ok))
+
+  (fn append_u64_padded
+    (doc "append decimal u64 left-padded with zeros to width")
+    (params (h i64) (x u64) (width u64)) (ret bool) (effects alloc)
+    (let s (str.from_u64 x))
+    (let n (str.len s))
+    (let pad (const u64 0))
+    (if (lt n width) (do (set pad (sub width n))) (do))
+    (let ok (const bool true))
+    (let i (const u64 0))
+    (while (and ok (lt i pad)) (do
+      (set ok (vec.push_u32 h (const u32 48)))
+      (set i (add i (const u64 1)))))
+    (if (not ok) (do (return (const bool false))) (do))
+    (return (call append h s)))
 )
