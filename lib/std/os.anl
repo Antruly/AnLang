@@ -257,6 +257,71 @@
     (params (target string) (path string)) (ret bool) (effects io)
     (return (os.symlink target path)))
 
+  (fn io_uring_setup
+    (doc "Linux io_uring_setup syscall with params buffer address; returns ring fd or -1 with errno preserved (EINVAL when params_addr is 0, ENOSYS on non-Linux)")
+    (params (entries u32) (params_addr u64)) (ret i64) (effects io)
+    (return (os.io_uring_setup entries params_addr)))
+
+  (fn io_uring_enter
+    (doc "Linux io_uring_enter syscall (sig NULL, sigsz 0, no EINTR retry); returns raw result or -1 with errno preserved (EBADF when fd < 0, ENOSYS on non-Linux)")
+    (params (fd i64) (to_submit u32) (min_complete u32) (flags u32)) (ret i64) (effects io)
+    (return (os.io_uring_enter fd to_submit min_complete flags)))
+
+  (fn io_uring_register
+    (doc "Linux io_uring_register syscall; returns raw result or -1 with errno preserved (EBADF when fd < 0, ENOSYS on non-Linux)")
+    (params (fd i64) (opcode u32) (arg_addr u64) (nr_args u32)) (ret i64) (effects io)
+    (return (os.io_uring_register fd opcode arg_addr nr_args)))
+
+  (fn mmap_shared
+    (doc "shared RW file mapping (PROT_READ|PROT_WRITE, MAP_SHARED); nonzero address on success, 0 with errno preserved on failure (EINVAL when len is 0, ENOSYS on non-Linux)")
+    (params (fd i64) (offset u64) (len u64)) (ret u64) (effects io)
+    (return (os.mmap_shared fd offset len)))
+
+  (fn munmap
+    (doc "unmap mapping at addr; true on success, false with errno preserved on failure (EINVAL when addr is 0, ENOSYS on non-Linux)")
+    (params (addr u64) (len u64)) (ret bool) (effects io)
+    (return (os.munmap addr len)))
+
+  (fn io_uring_init
+    (doc "create a high-level io_uring ring (entries 1..4096, normalized to a power of two); returns opaque positive i64 handle or -1 with errno (EINVAL invalid entries, EMFILE handle table full, ENOSYS on non-Linux)")
+    (params (entries u32)) (ret i64) (effects io)
+    (return (os.io_uring_init entries)))
+
+  (fn io_uring_prep_nop
+    (doc "queue an IORING_OP_NOP on ring handle; returns runtime-assigned nonzero user_data or 0 with errno (EBADF bad/stale handle, EAGAIN SQ full)")
+    (params (handle i64)) (ret u64) (effects io)
+    (return (os.io_uring_prep_nop handle)))
+
+  (fn io_uring_prep_timeout
+    (doc "queue an IORING_OP_TIMEOUT on ring handle for timeout_ms milliseconds (nonzero); returns nonzero user_data or 0 with errno (EBADF, EINVAL when timeout_ms is 0, EAGAIN queue full)")
+    (params (handle i64) (timeout_ms u64)) (ret u64) (effects io)
+    (return (os.io_uring_prep_timeout handle timeout_ms)))
+
+  (fn io_uring_submit
+    (doc "submit pending SQEs with io_uring_enter; min_complete completions awaited (-1 waits with timeout_ms < 0 blocking, > 0 bounded EINTR retry, 0 non-blocking with timeout_ms 0); returns submitted count or -1 with errno")
+    (params (handle i64) (min_complete i64) (timeout_ms i64)) (ret i64) (effects io)
+    (return (os.io_uring_submit handle min_complete timeout_ms)))
+
+  (fn io_uring_peek
+    (doc "drain up to min(max_events, 64) CQEs from ring handle into the per-thread snapshot; returns count (0 when max_events is 0) or -1 with errno (EBADF stale handle)")
+    (params (handle i64) (max_events u32)) (ret i64) (effects io)
+    (return (os.io_uring_peek handle max_events)))
+
+  (fn io_uring_result
+    (doc "CQE res of snapshot index from the last io_uring_peek (negative Linux errno like -ETIME preserved); returns -1 with errno EINVAL when out of range or EBADF for stale handle")
+    (params (handle i64) (index u64)) (ret i64) (effects io)
+    (return (os.io_uring_result handle index)))
+
+  (fn io_uring_user_data
+    (doc "CQE user_data of snapshot index from the last io_uring_peek; returns 0 when out of range or for stale handle with EBADF")
+    (params (handle i64) (index u64)) (ret u64) (effects io)
+    (return (os.io_uring_user_data handle index)))
+
+  (fn io_uring_destroy
+    (doc "unmap ring queues, close ring fd and invalidate handle; returns true or false with errno EBADF for invalid/repeated destroy")
+    (params (handle i64)) (ret bool) (effects io)
+    (return (os.io_uring_destroy handle)))
+
   (fn read_event
     (doc "readable event mask bit")
     (params) (ret u32) (effects)
