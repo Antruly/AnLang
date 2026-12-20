@@ -1953,4 +1953,97 @@
     (call free h)
     (return out))
 
+  (fn crockford32_char
+    (params (v u32)) (ret u32) (effects alloc)
+    (if (lt v (const u32 10)) (do (return (add (const u32 48) v))) (do))
+    (if (lt v (const u32 18)) (do (return (add (const u32 55) v))) (do))
+    (if (lt v (const u32 20)) (do (return (add (const u32 56) v))) (do))
+    (if (lt v (const u32 22)) (do (return (add (const u32 57) v))) (do))
+    (if (lt v (const u32 27)) (do (return (add (const u32 58) v))) (do))
+    (return (add (const u32 59) v)))
+
+  (fn crockford32_value
+    (params (c u8)) (ret i64) (effects alloc)
+    (if (and (ge c (const u8 48)) (le c (const u8 57)))
+      (do (return (cast wrap i64 (sub c (const u8 48))))) (do))
+    (let u (const u8 0))
+    (if (and (ge c (const u8 97)) (le c (const u8 122)))
+      (do (set u (sub c (const u8 32))))
+      (do (set u c)))
+    (if (eq u (const u8 73)) (do (return (const i64 1))) (do))
+    (if (eq u (const u8 76)) (do (return (const i64 1))) (do))
+    (if (eq u (const u8 79)) (do (return (const i64 0))) (do))
+    (if (eq u (const u8 85)) (do (return (const i64 -1))) (do))
+    (if (and (ge u (const u8 65)) (le u (const u8 90))) (do
+      (if (le u (const u8 72)) (do (return (cast wrap i64 (sub u (const u8 55))))) (do))
+      (if (le u (const u8 75)) (do (return (cast wrap i64 (sub u (const u8 56))))) (do))
+      (if (le u (const u8 78)) (do (return (cast wrap i64 (sub u (const u8 57))))) (do))
+      (if (le u (const u8 84)) (do (return (cast wrap i64 (sub u (const u8 58))))) (do))
+      (return (cast wrap i64 (sub u (const u8 59)))))
+      (do))
+    (return (const i64 -1)))
+
+  (fn crockford32_encode
+    (doc "Crockford Base32 encode (uppercase, no padding, no check symbol)")
+    (params (s string)) (ret string) (effects alloc)
+    (let n (str.len s))
+    (let h (call new (add (mul n (const u64 2)) (const u64 8))))
+    (let acc (const u64 0))
+    (let bits (const u64 0))
+    (let ok (const bool true))
+    (for i (const u64 0) n (do
+      (set acc (bor (shl acc (const u64 8)) (cast wrap u64 (str.byte_at s i))))
+      (set bits (add bits (const u64 8)))
+      (while (and ok (ge bits (const u64 5))) (do
+        (set bits (sub bits (const u64 5)))
+        (set ok (call append_byte h (call crockford32_char (cast wrap u32 (band (shr acc bits) (const u64 31))))))
+        (if (gt bits (const u64 0))
+          (do (set acc (band acc (sub (shl (const u64 1) bits) (const u64 1)))))
+          (do (set acc (const u64 0))))))))
+    (if (and ok (gt bits (const u64 0))) (do
+      (set ok (call append_byte h (call crockford32_char (cast wrap u32 (band (shl acc (sub (const u64 5) bits)) (const u64 31)))))))
+      (do))
+    (let out (call finish h))
+    (call free h)
+    (return out))
+
+  (fn crockford32_decode_or
+    (doc "strict Crockford Base32 decode (case-insensitive, ignores '-', I/L as 1, O as 0), returning fallback on invalid input")
+    (params (s string) (fallback string)) (ret string) (effects alloc)
+    (let n (str.len s))
+    (let h (call new (add n (const u64 8))))
+    (let i (const u64 0))
+    (let c (const u8 0))
+    (let v (const i64 0))
+    (let acc (const u64 0))
+    (let bits (const u64 0))
+    (let ok (const bool true))
+    (while (and ok (lt i n)) (do
+      (set c (str.byte_at s i))
+      (if (eq c (const u8 45))
+        (do)
+        (do
+          (set v (call crockford32_value c))
+          (if (lt v (const i64 0))
+            (do (set ok (const bool false)))
+            (do
+              (set acc (bor (shl acc (const u64 5)) (cast wrap u64 v)))
+              (set bits (add bits (const u64 5)))
+              (if (ge bits (const u64 8)) (do
+                (set bits (sub bits (const u64 8)))
+                (set ok (call append_byte h (cast wrap u32 (band (shr acc bits) (const u64 255)))))
+                (if (gt bits (const u64 0))
+                  (do (set acc (band acc (sub (shl (const u64 1) bits) (const u64 1)))))
+                  (do (set acc (const u64 0)))))
+                (do))))))
+      (set i (add i (const u64 1)))))
+    (if ok (do
+      (if (ge bits (const u64 5)) (do (set ok (const bool false))) (do))
+      (if (and ok (and (ne bits (const u64 0)) (ne acc (const u64 0)))) (do (set ok (const bool false))) (do)))
+      (do))
+    (if (not ok) (do (call free h) (return fallback)) (do))
+    (let out (call finish h))
+    (call free h)
+    (return out))
+
 )
