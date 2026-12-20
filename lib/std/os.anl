@@ -192,6 +192,71 @@
     (params (fd i64)) (ret i64) (effects io)
     (return (call fcntl fd (call f_getfd) (const i64 0))))
 
+  (fn stat_size
+    (doc "regular file size in bytes via stat(path); -1 on error (errno preserved)")
+    (params (path string)) (ret i64) (effects io)
+    (return (os.stat_size path)))
+
+  (fn stat_mode
+    (doc "permission bits (st_mode & 07777) via stat(path); -1 on error (errno preserved)")
+    (params (path string)) (ret i64) (effects io)
+    (return (os.stat_mode path)))
+
+  (fn stat_mtime
+    (doc "modification time in realtime seconds via stat(path); -1 on error (errno preserved)")
+    (params (path string)) (ret i64) (effects io)
+    (return (os.stat_mtime path)))
+
+  (fn stat_kind
+    (doc "file kind via lstat(path): 0 missing/error, 1 regular, 2 dir, 3 symlink, 4 other")
+    (params (path string)) (ret u32) (effects io)
+    (return (os.stat_kind path)))
+
+  (fn fstat_size
+    (doc "file size in bytes via fstat(fd); -1 on error (errno preserved)")
+    (params (fd i64)) (ret i64) (effects io)
+    (return (os.fstat_size fd)))
+
+  (fn fstat_mode
+    (doc "permission bits (st_mode & 07777) via fstat(fd); -1 on error (errno preserved)")
+    (params (fd i64)) (ret i64) (effects io)
+    (return (os.fstat_mode fd)))
+
+  (fn fstat_mtime
+    (doc "modification time in realtime seconds via fstat(fd); -1 on error (errno preserved)")
+    (params (fd i64)) (ret i64) (effects io)
+    (return (os.fstat_mtime fd)))
+
+  (fn fstat_kind
+    (doc "file kind via fstat(fd): 0 missing/error, 1 regular, 2 dir, 3 symlink, 4 other")
+    (params (fd i64)) (ret u32) (effects io)
+    (return (os.fstat_kind fd)))
+
+  (fn rename
+    (doc "rename old path to new path; true on success, false with errno on failure")
+    (params (old string) (new string)) (ret bool) (effects io)
+    (return (os.rename old new)))
+
+  (fn unlink
+    (doc "remove file or symlink at path; true on success, false with errno on failure")
+    (params (path string)) (ret bool) (effects io)
+    (return (os.unlink path)))
+
+  (fn mkdir
+    (doc "create directory at path with mode & 07777; true on success, false with errno on failure")
+    (params (path string) (mode u32)) (ret bool) (effects io)
+    (return (os.mkdir path mode)))
+
+  (fn rmdir
+    (doc "remove empty directory at path; true on success, false with errno on failure")
+    (params (path string)) (ret bool) (effects io)
+    (return (os.rmdir path)))
+
+  (fn symlink
+    (doc "create symlink at path pointing to target; true on success, false with errno on failure")
+    (params (target string) (path string)) (ret bool) (effects io)
+    (return (os.symlink target path)))
+
   (fn read_event
     (doc "readable event mask bit")
     (params) (ret u32) (effects)
