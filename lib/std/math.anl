@@ -252,6 +252,53 @@
       (set i (add i (const u32 1)))))
     (return acc))
 
+  (fn is_prime_u64
+    (doc "deterministic Miller-Rabin primality test for all u64")
+    (params (x u64)) (ret bool) (effects)
+    (if (lt x (const u64 2)) (do (return (const bool false))) (do))
+    (let p (const u64 2))
+    (while (le p (const u64 37)) (do
+      (if (eq (match (rem x p) (ok v) v (err) (const u64 1)) (const u64 0))
+        (do (return (eq x p))) (do))
+      (set p (add p (const u64 1)))))
+    (let d (sub x (const u64 1)))
+    (let s (const u64 0))
+    (while (eq (band d (const u64 1)) (const u64 0)) (do
+      (set d (shr d (const u64 1)))
+      (set s (add s (const u64 1)))))
+    (let xm1 (sub x (const u64 1)))
+    (let a (const u64 0))
+    (let i (const u64 0))
+    (let y (const u64 0))
+    (let j (const u64 0))
+    (let passed (const bool false))
+    (let composite (const bool false))
+    (while (and (not composite) (lt i (const u64 7))) (do
+      (set a
+        (select (eq i (const u64 0)) (const u64 2)
+          (select (eq i (const u64 1)) (const u64 325)
+            (select (eq i (const u64 2)) (const u64 9375)
+              (select (eq i (const u64 3)) (const u64 28178)
+                (select (eq i (const u64 4)) (const u64 450775)
+                  (select (eq i (const u64 5)) (const u64 9780504)
+                    (const u64 1795265022))))))))
+      (if (ne (match (rem a x) (ok v) v (err) (const u64 0)) (const u64 0))
+        (do
+          (set y (call mod_pow_u64 a d x))
+          (if (and (ne y (const u64 1)) (ne y xm1))
+            (do
+              (set passed (const bool false))
+              (set j (const u64 1))
+              (while (and (not passed) (lt j s)) (do
+                (set y (call mod_pow_u64 y (const u64 2) x))
+                (if (eq y xm1) (do (set passed (const bool true))) (do))
+                (set j (add j (const u64 1)))))
+              (if (not passed) (do (set composite (const bool true))) (do)))
+            (do)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (return (not composite)))
+
   (fn round_f64
     (doc "round to nearest integer, half away from zero")
     (params (x f64)) (ret f64) (effects)
