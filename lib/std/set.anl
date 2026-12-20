@@ -376,4 +376,44 @@
         (if (call contains b v) (do (set ok (const bool false))) (do)))
         (do))
       (set slot (add slot (const u64 1)))))
-    (return ok)))
+    (return ok))
+
+  (fn to_vec
+    (doc "return a new vector containing all elements of h")
+    (params (h i64)) (ret i64) (effects alloc)
+    (let cap (call cap_of h))
+    (let out (call vnew cap))
+    (let slot (const u64 0))
+    (let base (const u64 0))
+    (let ok (const bool true))
+    (while (lt slot cap) (do
+      (set base (call bucket_at slot))
+      (if (eq (call vget h base (const u32 0)) (const u32 1)) (do
+        (set ok (call vpush out (call vget h (add base (const u64 1)) (const u32 0)))))
+        (do))
+      (set slot (add slot (const u64 1)))))
+    (return out))
+
+  (fn difference_new
+    (doc "return a new set containing elements of a not present in b")
+    (params (a i64) (b i64)) (ret i64) (effects alloc)
+    (let cap (call cap_of a))
+    (let out (call new (call count_of a)))
+    (let slot (const u64 0))
+    (let base (const u64 0))
+    (let r (const bool true))
+    (let v (const u32 0))
+    (while (lt slot cap) (do
+      (set base (call bucket_at slot))
+      (if (eq (call vget a base (const u32 0)) (const u32 1)) (do
+        (set v (call vget a (add base (const u64 1)) (const u32 0)))
+        (if (not (call contains b v)) (do (set r (call add out v))) (do)))
+        (do))
+      (set slot (add slot (const u64 1)))))
+    (drop r)
+    (return out))
+
+  (fn is_empty
+    (doc "true when the set contains no elements")
+    (params (h i64)) (ret bool) (effects alloc)
+    (return (eq (call count_of h) (const u64 0)))))
