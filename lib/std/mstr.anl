@@ -1,0 +1,426 @@
+(anl 1
+  (module std.mstr)
+
+  ; std.mstr: pool-backed mutable byte strings with generational handles.
+  ; Pool header layout (64 bytes): magic u64 @0 (4705782555642974800,
+  ; 0x414E4C4D53545250), version u64 @8 (1), slot capacity cap u64 @16,
+  ; live count u64 @24, free_list head u64 @32 (encoded slot + 1),
+  ; next_unused u64 @40, reserved u64 @48 and @56 (always 0).
+  ; Each slot is 32 bytes: state u32 @0 (0 free, 1 live, 2 tombstone),
+  ; generation u32 @4 (initial 1, wraps 0xFFFFFFFF -> 1, never 0),
+  ; data_handle i64 @8, len u64 @16, next_free u64 @24 (encoded slot + 1).
+  ; A handle is (generation << 32) | (slot + 1), never 0. Data buffers are
+  ; separate bytes handles owned by their slots; free releases the data
+  ; buffer and tombstones the slot. Maximum live string capacity is 16 MiB.
+  ;
+  ; This stage implements pools, slot lifecycle, append/append_byte/
+  ; append_slice, len/capacity, clear/reset/reuse and free. replace, trim,
+  ; trim_end, append_range, slice, view, finish and dup are planned for
+  ; later stages and are not part of this module yet.
+
+  (fn max_cap
+    (params) (ret u64) (effects)
+    (return (const u64 16777216)))
+
+  (fn max_pool_cap
+    (params) (ret u64) (effects)
+    (return (const u64 1048576)))
+
+  (fn min_pool_cap
+    (params) (ret u64) (effects)
+    (return (const u64 8)))
+
+  (fn default_cap
+    (params) (ret u64) (effects)
+    (return (const u64 64)))
+
+  (fn min_data_cap
+    (params) (ret u64) (effects)
+    (return (const u64 8)))
+
+  (fn header_len
+    (params) (ret u64) (effects)
+    (return (const u64 64)))
+
+  (fn slot_size
+    (params) (ret u64) (effects)
+    (return (const u64 32)))
+
+  (fn magic
+    (params) (ret u64) (effects)
+    (return (const u64 4705782555642974800)))
+
+  (fn version
+    (params) (ret u64) (effects)
+    (return (const u64 1)))
+
+  (fn state_live
+    (params) (ret u32) (effects)
+    (return (const u32 1)))
+
+  (fn state_tombstone
+    (params) (ret u32) (effects)
+    (return (const u32 2)))
+
+  (fn initial_gen
+    (params) (ret u32) (effects)
+    (return (const u32 1)))
+
+  (fn next_generation
+    (doc "advance a slot generation, wrapping 0xFFFFFFFF to 1 so generation 0 is never written")
+    (params (g u32)) (ret u32) (effects)
+    (if (eq g (const u32 4294967295))
+      (do (return (const u32 1)))
+      (do (return (add g (const u32 1))))))
+
+  (fn is_pow2
+    (params (x u64)) (ret bool) (effects)
+    (if (eq x (const u64 0)) (do (return (const bool false))) (do))
+    (return (eq (band x (sub x (const u64 1))) (const u64 0))))
+
+  (fn pool_valid
+    (params (pool i64)) (ret bool) (effects alloc)
+    (if (le pool (const i64 0)) (do (return (const bool false))) (do))
+    (let blen (bytes.len pool))
+    (if (lt blen (call header_len)) (do (return (const bool false))) (do))
+    (if (ne (bytes.load_u64_le pool (const u64 0) (const u64 0)) (call magic))
+      (do (return (const bool false)))
+      (do))
+    (if (ne (bytes.load_u64_le pool (const u64 8) (const u64 0)) (call version))
+      (do (return (const bool false)))
+      (do))
+    (let cap (bytes.load_u64_le pool (const u64 16) (const u64 0)))
+    (if (lt cap (call min_pool_cap)) (do (return (const bool false))) (do))
+    (if (gt cap (call max_pool_cap)) (do (return (const bool false))) (do))
+    (if (not (call is_pow2 cap)) (do (return (const bool false))) (do))
+    (let live (bytes.load_u64_le pool (const u64 24)
+      (const u64 18446744073709551615)))
+    (if (gt live cap) (do (return (const bool false))) (do))
+    (let fhead (bytes.load_u64_le pool (const u64 32)
+      (const u64 18446744073709551615)))
+    (if (and (ne fhead (const u64 0)) (gt fhead cap))
+      (do (return (const bool false)))
+      (do))
+    (let nun (bytes.load_u64_le pool (const u64 40)
+      (const u64 18446744073709551615)))
+    (if (gt nun cap) (do (return (const bool false))) (do))
+    (if (ne (bytes.load_u64_le pool (const u64 48)
+               (const u64 18446744073709551615)) (const u64 0))
+      (do (return (const bool false)))
+      (do))
+    (if (ne (bytes.load_u64_le pool (const u64 56)
+               (const u64 18446744073709551615)) (const u64 0))
+      (do (return (const bool false)))
+      (do))
+    (let slots (mul cap (call slot_size)))
+    (if (gt slots (sub (const u64 18446744073709551615) (call header_len)))
+      (do (return (const bool false)))
+      (do))
+    (let want (add (call header_len) slots))
+    (if (ne blen want) (do (return (const bool false))) (do))
+    (return (const bool true)))
+
+  (fn slot_resolve
+    (doc "validate pool, handle encoding, slot live state, generation and data length; return the slot offset or 0")
+    (params (pool i64) (h u64)) (ret u64) (effects alloc)
+    (if (not (call pool_valid pool)) (do (return (const u64 0))) (do))
+    (if (eq h (const u64 0)) (do (return (const u64 0))) (do))
+    (let low (band h (const u64 4294967295)))
+    (if (eq low (const u64 0)) (do (return (const u64 0))) (do))
+    (let slot (sub low (const u64 1)))
+    (let cap (bytes.load_u64_le pool (const u64 16) (const u64 0)))
+    (if (ge slot cap) (do (return (const u64 0))) (do))
+    (let gen (shr h (const u64 32)))
+    (if (eq gen (const u64 0)) (do (return (const u64 0))) (do))
+    (let so (add (call header_len) (mul slot (call slot_size))))
+    (let state (bytes.load_u32_le pool so (const u64 0)))
+    (if (ne state (cast wrap u64 (call state_live)))
+      (do (return (const u64 0)))
+      (do))
+    (let sgen (bytes.load_u32_le pool (add so (const u64 4)) (const u64 0)))
+    (if (ne sgen gen) (do (return (const u64 0))) (do))
+    (let data (cast wrap i64
+      (bytes.load_u64_le pool (add so (const u64 8)) (const u64 0))))
+    (if (le data (const i64 0)) (do (return (const u64 0))) (do))
+    (let slen (bytes.load_u64_le pool (add so (const u64 16))
+      (const u64 18446744073709551615)))
+    (if (gt slen (call max_cap)) (do (return (const u64 0))) (do))
+    (if (ne slen (bytes.len data)) (do (return (const u64 0))) (do))
+    (return so))
+
+  (fn ensure_cap
+    (doc "reserve at least need bytes on data, growing to max(need, cur*2) capped at 16 MiB; returns false on invalid handle or over-cap")
+    (params (data i64) (cur u64) (need u64)) (ret bool) (effects alloc)
+    (if (le data (const i64 0)) (do (return (const bool false))) (do))
+    (if (gt need (call max_cap)) (do (return (const bool false))) (do))
+    (if (le need cur) (do (return (const bool true))) (do))
+    (let target need)
+    (if (le cur (shr (call max_cap) (const u64 1))) (do
+      (let dbl (mul cur (const u64 2)))
+      (if (and (gt dbl need) (le dbl (call max_cap)))
+        (do (set target dbl))
+        (do)))
+      (do))
+    (if (gt target (call max_cap)) (do (return (const bool false))) (do))
+    (return (bytes.reserve data target)))
+
+  (fn create_slot
+    (params (pool i64) (dcap u64)) (ret u64) (effects alloc)
+    (if (not (call pool_valid pool)) (do (return (const u64 0))) (do))
+    (let cap (bytes.load_u64_le pool (const u64 16) (const u64 0)))
+    (let live (bytes.load_u64_le pool (const u64 24) (const u64 0)))
+    (let fhead (bytes.load_u64_le pool (const u64 32)
+      (const u64 18446744073709551615)))
+    (let nun (bytes.load_u64_le pool (const u64 40)
+      (const u64 18446744073709551615)))
+    (let slot (const u64 0))
+    (let gen (const u64 1))
+    (let reused (const bool false))
+    (let new_fhead (const u64 0))
+    (let new_nun nun)
+    (if (ne fhead (const u64 0)) (do
+      (let s (sub fhead (const u64 1)))
+      (if (ge s cap) (do (return (const u64 0))) (do))
+      (let roff (add (call header_len) (mul s (call slot_size))))
+      (let nf (bytes.load_u64_le pool (add roff (const u64 24))
+        (const u64 18446744073709551615)))
+      (if (gt nf cap) (do (return (const u64 0))) (do))
+      (let g (bytes.load_u32_le pool (add roff (const u64 4)) (const u64 0)))
+      (if (eq g (const u64 0)) (do (return (const u64 0))) (do))
+      (set slot s)
+      (set gen g)
+      (set reused (const bool true))
+      (set new_fhead nf))
+      (do
+        (if (ge nun cap) (do (return (const u64 0))) (do))
+        (set slot nun)
+        (set gen (cast wrap u64 (call initial_gen)))
+        (set new_nun (add nun (const u64 1)))))
+    (let data (bytes.new dcap))
+    (if (le data (const i64 0)) (do (return (const u64 0))) (do))
+    (let so (add (call header_len) (mul slot (call slot_size))))
+    (let w1 (bytes.store_u32_le pool so (call state_live)))
+    (let w2 (bytes.store_u32_le pool (add so (const u64 4))
+      (cast wrap u32 gen)))
+    (let w3 (bytes.store_u64_le pool (add so (const u64 8))
+      (cast wrap u64 data)))
+    (let w4 (bytes.store_u64_le pool (add so (const u64 16)) (const u64 0)))
+    (let w5 (bytes.store_u64_le pool (add so (const u64 24)) (const u64 0)))
+    (let w6 (bytes.store_u64_le pool (const u64 24) (add live (const u64 1))))
+    (let w7 (const bool true))
+    (if reused
+      (do (set w7 (bytes.store_u64_le pool (const u64 32) new_fhead)))
+      (do (set w7 (bytes.store_u64_le pool (const u64 40) new_nun))))
+    (if (not (and w1 (and w2 (and w3 (and w4 (and w5 (and w6 w7)))))))
+      (do (bytes.free data) (return (const u64 0)))
+      (do))
+    (return (bor (shl gen (const u64 32)) (add slot (const u64 1)))))
+
+  (fn pool_new
+    (doc "create a string pool with slot capacity rounded up to a power of two in [8, 1048576]; 0 selects 8; returns 0 on invalid capacity or allocation failure")
+    (params (max_live u64)) (ret i64) (effects alloc)
+    (if (gt max_live (call max_pool_cap)) (do (return (const i64 0))) (do))
+    (let c (call min_pool_cap))
+    (while (lt c max_live) (do
+      (set c (mul c (const u64 2)))))
+    (let slots (mul c (call slot_size)))
+    (let total (add (call header_len) slots))
+    (let a (bytes.new total))
+    (if (le a (const i64 0)) (do (return (const i64 0))) (do))
+    (if (not (bytes.set_len a total))
+      (do (bytes.free a) (return (const i64 0)))
+      (do))
+    (let s1 (bytes.store_u64_le a (const u64 0) (call magic)))
+    (let s2 (bytes.store_u64_le a (const u64 8) (call version)))
+    (let s3 (bytes.store_u64_le a (const u64 16) c))
+    (let s4 (bytes.store_u64_le a (const u64 24) (const u64 0)))
+    (let s5 (bytes.store_u64_le a (const u64 32) (const u64 0)))
+    (let s6 (bytes.store_u64_le a (const u64 40) (const u64 0)))
+    (let s7 (bytes.store_u64_le a (const u64 48) (const u64 0)))
+    (let s8 (bytes.store_u64_le a (const u64 56) (const u64 0)))
+    (if (not (and s1 (and s2 (and s3 (and s4 (and s5 (and s6 (and s7 s8))))))))
+      (do (bytes.free a) (return (const i64 0)))
+      (do))
+    (return a))
+
+  (fn pool_destroy
+    (doc "validate the pool header, release every live data buffer, and free the pool buffer; returns false without freeing for invalid, forged, or already-destroyed handles")
+    (params (pool i64)) (ret bool) (effects alloc)
+    (if (not (call pool_valid pool)) (do (return (const bool false))) (do))
+    (let cap (bytes.load_u64_le pool (const u64 16) (const u64 0)))
+    (let i (const u64 0))
+    (while (lt i cap) (do
+      (let so (add (call header_len) (mul i (call slot_size))))
+      (let state (bytes.load_u32_le pool so (const u64 0)))
+      (if (eq state (cast wrap u64 (call state_live))) (do
+        (let data (cast wrap i64
+          (bytes.load_u64_le pool (add so (const u64 8)) (const u64 0))))
+        (if (gt data (const i64 0)) (do (bytes.free data)) (do)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (let poison (bytes.store_u64_le pool (const u64 0) (const u64 0)))
+    (let shrink (bytes.set_len pool (const u64 0)))
+    (bytes.free pool)
+    (return (const bool true)))
+
+  (fn pool_live
+    (doc "return the current live slot count; returns 0 for an invalid pool")
+    (params (pool i64)) (ret u64) (effects alloc)
+    (if (not (call pool_valid pool)) (do (return (const u64 0))) (do))
+    (return (bytes.load_u64_le pool (const u64 24) (const u64 0))))
+
+  (fn is_live
+    (doc "return true when pool and handle are valid, the slot is live, and the generation matches")
+    (params (pool i64) (h u64)) (ret bool) (effects alloc)
+    (return (ne (call slot_resolve pool h) (const u64 0))))
+
+  (fn new
+    (doc "create an empty string with default capacity 64; returns 0 on invalid pool, full pool, or allocation failure without consuming a slot")
+    (params (pool i64)) (ret u64) (effects alloc)
+    (return (call create_slot pool (call default_cap))))
+
+  (fn with_cap
+    (doc "create an empty string with initial capacity max(cap, 8), or 64 when cap is 0; cap > 16777216 or failure returns 0 without consuming a slot")
+    (params (pool i64) (cap u64)) (ret u64) (effects alloc)
+    (if (not (call pool_valid pool)) (do (return (const u64 0))) (do))
+    (if (gt cap (call max_cap)) (do (return (const u64 0))) (do))
+    (let dcap (call default_cap))
+    (if (ne cap (const u64 0)) (do
+      (set dcap cap)
+      (if (lt dcap (call min_data_cap))
+        (do (set dcap (call min_data_cap)))
+        (do)))
+      (do))
+    (return (call create_slot pool dcap)))
+
+  (fn len
+    (doc "return the byte length; invalid or stale handles return 0 (indistinguishable from an empty string, use is_live to distinguish)")
+    (params (pool i64) (h u64)) (ret u64) (effects alloc)
+    (let so (call slot_resolve pool h))
+    (if (eq so (const u64 0)) (do (return (const u64 0))) (do))
+    (return (bytes.load_u64_le pool (add so (const u64 16)) (const u64 0))))
+
+  (fn capacity
+    (doc "return the allocated byte capacity; invalid or stale handles return 0 (indistinguishable from an empty string, use is_live to distinguish)")
+    (params (pool i64) (h u64)) (ret u64) (effects alloc)
+    (let so (call slot_resolve pool h))
+    (if (eq so (const u64 0)) (do (return (const u64 0))) (do))
+    (let data (cast wrap i64
+      (bytes.load_u64_le pool (add so (const u64 8)) (const u64 0))))
+    (if (le data (const i64 0)) (do (return (const u64 0))) (do))
+    (return (bytes.capacity data)))
+
+  (fn append_core
+    (params (pool i64) (h u64) (s string) (start u64) (stop u64) (addn u64))
+    (ret bool) (effects alloc)
+    (let so (call slot_resolve pool h))
+    (if (eq so (const u64 0)) (do (return (const bool false))) (do))
+    (if (eq addn (const u64 0)) (do (return (const bool true))) (do))
+    (let oldlen (bytes.load_u64_le pool (add so (const u64 16))
+      (const u64 18446744073709551615)))
+    (if (gt oldlen (sub (const u64 18446744073709551615) addn))
+      (do (return (const bool false)))
+      (do))
+    (let need (add oldlen addn))
+    (if (gt need (call max_cap)) (do (return (const bool false))) (do))
+    (let data (cast wrap i64
+      (bytes.load_u64_le pool (add so (const u64 8)) (const u64 0))))
+    (let cur (bytes.capacity data))
+    (if (not (call ensure_cap data cur need))
+      (do (return (const bool false)))
+      (do))
+    (if (not (bytes.append_range data s start stop))
+      (do (return (const bool false)))
+      (do))
+    (return (bytes.store_u64_le pool (add so (const u64 16)) need)))
+
+  (fn append
+    (doc "append all bytes of s; grows capacity with checked overflow and the 16 MiB cap; returns false and leaves length, capacity and content unchanged on failure")
+    (params (pool i64) (h u64) (s string)) (ret bool) (effects alloc)
+    (let n (str.len s))
+    (return (call append_core pool h s (const u64 0) n n)))
+
+  (fn append_byte
+    (doc "append byte b & 0xFF; returns false and leaves state unchanged on invalid handle, overflow, over-cap, or allocation failure")
+    (params (pool i64) (h u64) (b u32)) (ret bool) (effects alloc)
+    (let so (call slot_resolve pool h))
+    (if (eq so (const u64 0)) (do (return (const bool false))) (do))
+    (let oldlen (bytes.load_u64_le pool (add so (const u64 16))
+      (const u64 18446744073709551615)))
+    (if (ge oldlen (call max_cap)) (do (return (const bool false))) (do))
+    (let need (add oldlen (const u64 1)))
+    (let data (cast wrap i64
+      (bytes.load_u64_le pool (add so (const u64 8)) (const u64 0))))
+    (let cur (bytes.capacity data))
+    (if (not (call ensure_cap data cur need))
+      (do (return (const bool false)))
+      (do))
+    (if (not (bytes.append_u8 data (band b (const u32 255))))
+      (do (return (const bool false)))
+      (do))
+    (return (bytes.store_u64_le pool (add so (const u64 16)) need)))
+
+  (fn append_slice
+    (doc "append s[start, end) with safe clamping: start >= len(s) or start >= end is a no-op success, end > len(s) clamps to len(s); false on invalid handle or capacity failure")
+    (params (pool i64) (h u64) (s string) (start u64) (end u64)) (ret bool)
+    (effects alloc)
+    (let n (str.len s))
+    (if (or (ge start n) (ge start end))
+      (do (return (call append_core pool h s (const u64 0) (const u64 0)
+        (const u64 0))))
+      (do))
+    (let stop end)
+    (if (gt stop n) (do (set stop n)) (do))
+    (return (call append_core pool h s start stop (sub stop start))))
+
+  (fn clear_live
+    (params (pool i64) (h u64)) (ret bool) (effects alloc)
+    (let so (call slot_resolve pool h))
+    (if (eq so (const u64 0)) (do (return (const bool false))) (do))
+    (let data (cast wrap i64
+      (bytes.load_u64_le pool (add so (const u64 8)) (const u64 0))))
+    (if (le data (const i64 0)) (do (return (const bool false))) (do))
+    (if (not (bytes.set_len data (const u64 0)))
+      (do (return (const bool false)))
+      (do))
+    (return (bytes.store_u64_le pool (add so (const u64 16)) (const u64 0))))
+
+  (fn clear
+    (doc "set logical length to 0 keeping capacity and the live handle with the same generation; returns false for invalid or stale handles")
+    (params (pool i64) (h u64)) (ret bool) (effects alloc)
+    (return (call clear_live pool h)))
+
+  (fn reset
+    (doc "synonym of clear: set logical length to 0 keeping capacity; returns false for invalid or stale handles")
+    (params (pool i64) (h u64)) (ret bool) (effects alloc)
+    (return (call clear_live pool h)))
+
+  (fn reuse
+    (doc "synonym of reset: reuse the capacity of a live handle; stale or freed handles return false")
+    (params (pool i64) (h u64)) (ret bool) (effects alloc)
+    (return (call clear_live pool h)))
+
+  (fn free
+    (doc "release the data buffer, mark the slot tombstone, advance its generation (skipping 0), and push the slot onto the free list; repeated or stale handles return false without touching freed memory")
+    (params (pool i64) (h u64)) (ret bool) (effects alloc)
+    (let so (call slot_resolve pool h))
+    (if (eq so (const u64 0)) (do (return (const bool false))) (do))
+    (let data (cast wrap i64
+      (bytes.load_u64_le pool (add so (const u64 8)) (const u64 0))))
+    (if (le data (const i64 0)) (do (return (const bool false))) (do))
+    (let live (bytes.load_u64_le pool (const u64 24) (const u64 0)))
+    (if (eq live (const u64 0)) (do (return (const bool false))) (do))
+    (let fhead (bytes.load_u64_le pool (const u64 32) (const u64 0)))
+    (let slot (sub (band h (const u64 4294967295)) (const u64 1)))
+    (let gen (bytes.load_u32_le pool (add so (const u64 4)) (const u64 0)))
+    (let newgen (call next_generation (cast wrap u32 gen)))
+    (bytes.free data)
+    (let w1 (bytes.store_u32_le pool so (call state_tombstone)))
+    (let w2 (bytes.store_u32_le pool (add so (const u64 4)) newgen))
+    (let w3 (bytes.store_u64_le pool (add so (const u64 8)) (const u64 0)))
+    (let w4 (bytes.store_u64_le pool (add so (const u64 16)) (const u64 0)))
+    (let w5 (bytes.store_u64_le pool (add so (const u64 24)) fhead))
+    (let w6 (bytes.store_u64_le pool (const u64 24) (sub live (const u64 1))))
+    (let w7 (bytes.store_u64_le pool (const u64 32) (add slot (const u64 1))))
+    (return (and w1 (and w2 (and w3 (and w4 (and w5 (and w6 w7))))))))
+)
