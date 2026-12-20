@@ -407,6 +407,46 @@
     (params (h i64) (token u64)) (ret bool) (effects io)
     (return (os.kqueue_user_trigger h token)))
 
+  (fn iocp_create
+    (doc "iocp_create(concurrency u32) -> i64 (effects io): create a Windows I/O completion port via CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, concurrency) (concurrency 0 uses the default); returns an opaque nonzero i64 handle from the bounded 64-slot generation handle table or -1 with errno (EMFILE table full, mapped GetLastError on failure; ENOSYS on non-Windows)")
+    (params (concurrency u32)) (ret i64) (effects io)
+    (return (os.iocp_create concurrency)))
+
+  (fn iocp_associate
+    (doc "iocp_associate(iocp i64, handle i64, key u64) -> bool (effects io): associate an AnLang socket/file handle (resolved through the runtime handle table, never a raw HANDLE) with the completion port using completion key key via CreateIoCompletionPort(handle, port, key, 0); true on success, false with errno preserved (EBADF invalid/stale iocp or handle, mapped GetLastError on failure; ENOSYS on non-Windows)")
+    (params (iocp i64) (handle i64) (key u64)) (ret bool) (effects io)
+    (return (os.iocp_associate iocp handle key)))
+
+  (fn iocp_wait
+    (doc "iocp_wait(iocp i64, timeout_ms i64) -> i64 (effects io): wait for completions into the per-thread fixed 64-entry buffer via GetQueuedCompletionStatusEx; timeout_ms -1 blocks, 0 polls, >0 waits that many ms (< -1 sets EINVAL); returns completion count (>0), 0 on timeout, or -1 with errno (EBADF invalid/stale iocp, mapped GetLastError/WSA error; ENOSYS on non-Windows); overlapped I/O operations are not yet implemented")
+    (params (iocp i64) (timeout_ms i64)) (ret i64) (effects io)
+    (return (os.iocp_wait iocp timeout_ms)))
+
+  (fn iocp_event_key
+    (doc "iocp_event_key(i u64) -> u64 (effects io): completion key of entry i from the last iocp_wait on this thread; 0 when out of range (ENOSYS stub on non-Windows)")
+    (params (i u64)) (ret u64) (effects io)
+    (return (os.iocp_event_key i)))
+
+  (fn iocp_event_bytes
+    (doc "iocp_event_bytes(i u64) -> u64 (effects io): transferred byte count of entry i from the last iocp_wait on this thread; 0 when out of range (ENOSYS stub on non-Windows)")
+    (params (i u64)) (ret u64) (effects io)
+    (return (os.iocp_event_bytes i)))
+
+  (fn iocp_event_status
+    (doc "iocp_event_status(i u64) -> u64 (effects io): completion status of entry i from the last iocp_wait on this thread as mapped AnLang errno (0 = success, positive mapped errno like ECANCELED/EBADF/EIO); 0 when out of range (ENOSYS stub on non-Windows)")
+    (params (i u64)) (ret u64) (effects io)
+    (return (os.iocp_event_status i)))
+
+  (fn iocp_event_token
+    (doc "iocp_event_token(i u64) -> u64 (effects io): runtime-assigned request token of entry i from the last iocp_wait on this thread (0 for foreign completions until overlapped I/O operations are implemented); 0 when out of range (ENOSYS stub on non-Windows)")
+    (params (i u64)) (ret u64) (effects io)
+    (return (os.iocp_event_token i)))
+
+  (fn iocp_close
+    (doc "iocp_close(iocp i64) -> bool (effects io): close the completion port handle only via CloseHandle (associated socket/file handles are NOT closed); true on success, false with errno EBADF for invalid/stale/repeated close or mapped CloseHandle error; invalidates the slot and bumps its generation (ENOSYS on non-Windows)")
+    (params (iocp i64)) (ret bool) (effects io)
+    (return (os.iocp_close iocp)))
+
   (fn read_event
     (doc "readable event mask bit")
     (params) (ret u32) (effects)
