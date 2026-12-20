@@ -429,4 +429,39 @@
       (set i (add i (const u64 1)))
       (set j (sub j (const u64 1)))))
     (return (const unit)))
+
+  (fn dedup
+    (doc "remove adjacent duplicate elements in place, keeping the first of each run; returns removed count")
+    (params (h i64)) (ret u64) (effects alloc)
+    (let n (call len h))
+    (if (lt n (const u64 2)) (do (return (const u64 0))) (do))
+    (let w (const u64 1))
+    (let prev (call get_or h (const u64 0) (const u32 0)))
+    (let cur (const u32 0))
+    (let ok (const bool true))
+    (for i (const u64 1) n (do
+      (set cur (call get_or h i (const u32 0)))
+      (if (not (eq cur prev)) (do
+        (set ok (call set h w cur))
+        (set w (add w (const u64 1)))
+        (set prev cur))
+        (do))))
+    (let popped (const u32 0))
+    (while (gt (call len h) w) (do
+      (set popped (call pop h))))
+    (drop popped)
+    (return (sub n w)))
+
+  (fn is_deduped
+    (doc "return true when the vector has no adjacent equal elements")
+    (params (h i64)) (ret bool) (effects alloc)
+    (let n (call len h))
+    (if (lt n (const u64 2)) (do (return (const bool true))) (do))
+    (let prev (const u32 0))
+    (let cur (const u32 0))
+    (for i (const u64 1) n (do
+      (set prev (call get_or h (sub i (const u64 1)) (const u32 0)))
+      (set cur (call get_or h i (const u32 0)))
+      (if (eq prev cur) (do (return (const bool false))) (do))))
+    (return (const bool true)))
 )
