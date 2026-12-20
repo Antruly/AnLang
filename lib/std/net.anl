@@ -271,6 +271,31 @@
     (let ipbits (cast wrap u64 ipv))
     (return (eq (band ipbits mask) (band addr mask))))
 
+  (fn cidr_v4_broadcast_or
+    (doc "strictly parse ip/prefix and return the last address in the block (host bits set); fallback when invalid")
+    (params (cidr string) (fallback string)) (ret string) (effects alloc)
+    (let rv (call cidr_parse_impl cidr))
+    (if (lt rv (const i64 0)) (do (return fallback)) (do))
+    (let bits (cast wrap u64 rv))
+    (let addr (shr bits (const u64 6)))
+    (let pv (band bits (const u64 63)))
+    (let mask (const u64 0))
+    (if (gt pv (const u64 0)) (do
+      (set mask (shl (const u64 4294967295) (sub (const u64 32) pv)))
+      ) (do))
+    (let net (band addr mask))
+    (let bcast (bor net (bxor mask (const u64 4294967295))))
+    (return (call ipv4_format (cast wrap u32 bcast))))
+
+  (fn cidr_v4_size_or
+    (doc "strictly parse ip/prefix and return the number of addresses in the block; fallback when invalid")
+    (params (cidr string) (fallback u64)) (ret u64) (effects alloc)
+    (let rv (call cidr_parse_impl cidr))
+    (if (lt rv (const i64 0)) (do (return fallback)) (do))
+    (let bits (cast wrap u64 rv))
+    (let pv (band bits (const u64 63)))
+    (return (shl (const u64 1) (sub (const u64 32) pv))))
+
   (private)
   (fn ipv6_parse_group
     (params (s string) (start u64) (end u64)) (ret i64) (effects alloc)
