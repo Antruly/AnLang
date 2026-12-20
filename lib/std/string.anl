@@ -847,6 +847,62 @@
     (params (s string) (base u64)) (ret u64) (effects)
     (return (call parse_u64_radix_or s base (const u64 0))))
 
+  (fn parse_i64_radix_or
+    (doc "parse signed i64 in base 2..36 or return fallback on invalid input/overflow")
+    (params (s string) (base u64) (fallback i64)) (ret i64) (effects)
+    (if (or (lt base (const u64 2)) (gt base (const u64 36)))
+      (do (return fallback))
+      (do))
+    (let n (str.len s))
+    (if (eq n (const u64 0)) (do (return fallback)) (do))
+    (let neg (const bool false))
+    (let i (const u64 0))
+    (let c (const u8 0))
+    (set c (str.byte_at s (const u64 0)))
+    (if (eq c (const u8 45)) (do
+      (set neg (const bool true))
+      (set i (const u64 1)))
+      (do))
+    (if (eq i n) (do (return fallback)) (do))
+    (let maxmag (const u64 9223372036854775807))
+    (if neg (do (set maxmag (const u64 9223372036854775808))) (do))
+    (let acc (const u64 0))
+    (let ok (const bool true))
+    (let d (const u64 64))
+    (while (and ok (lt i n)) (do
+      (set c (str.byte_at s i))
+      (if (and (ge c (const u8 48)) (le c (const u8 57)))
+        (do (set d (cast wrap u64 (sub c (const u8 48)))))
+        (do
+          (if (and (ge c (const u8 97)) (le c (const u8 122)))
+            (do (set d (add (cast wrap u64 (sub c (const u8 97))) (const u64 10))))
+            (do
+              (if (and (ge c (const u8 65)) (le c (const u8 90)))
+                (do (set d (add (cast wrap u64 (sub c (const u8 65))) (const u64 10))))
+                (do (set ok (const bool false))))))))
+      (if (and ok (ge d base))
+        (do (set ok (const bool false)))
+        (do))
+      (if ok
+        (do
+          (let lim (match (div (sub maxmag d) base)
+                     (ok v) v
+                     (err) (const u64 0)))
+          (if (gt acc lim)
+            (do (set ok (const bool false)))
+            (do (set acc (add (mul acc base) d)))))
+        (do))
+      (set i (add i (const u64 1)))))
+    (if (not ok) (do (return fallback)) (do))
+    (if neg
+      (do (return (cast wrap i64 (sub (const u64 0) acc))))
+      (do (return (cast wrap i64 acc)))))
+
+  (fn parse_i64_radix
+    (doc "parse signed i64 in base 2..36, returning 0 on invalid input/overflow")
+    (params (s string) (base u64)) (ret i64) (effects)
+    (return (call parse_i64_radix_or s base (const i64 0))))
+
   (fn edit_distance
     (doc "byte-level Levenshtein edit distance (insert/delete/substitute cost 1)")
     (params (a string) (b string)) (ret u64) (effects alloc)
