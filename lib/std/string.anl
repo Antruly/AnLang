@@ -523,4 +523,20 @@
     (params (s string)) (ret f64) (effects)
     (return (str.parse_f64_or s (const f64 0.0))))
 
+
+  (fn pin
+    (doc "pin a string reference for later retrieval by opaque id")
+    (params (s string)) (ret i64) (effects alloc)
+    (return (str.pin s)))
+
+  (fn pinned
+    (doc "retrieve a pinned string reference by id")
+    (params (id i64)) (ret string) (effects alloc)
+    (return (str.pinned id)))
+
+  (fn unpin
+    (doc "release a pinned string reference id")
+    (params (id i64)) (ret unit) (effects alloc)
+    (str.unpin id)
+    (return (const unit)))
 )
