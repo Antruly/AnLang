@@ -2,6 +2,7 @@
   (module std.codec)
 
   (import "strbuf.anl" (only new append_byte finish free))
+  (import "utf8.anl" (only valid codepoint_at next_index))
 
   (fn hex_char
     (params (n u32)) (ret u32) (effects alloc)
@@ -1243,6 +1244,304 @@
           (set ok (and ok (call append_byte h c)))
           (set i (add i (const u64 1)))))))
     (if (not ok) (do (call free h) (return fallback)) (do))
+    (let out (call finish h))
+    (call free h)
+    (return out))
+
+  (fn punycode_div
+    (params (a u64) (b u64)) (ret u64) (effects alloc)
+    (return (match (div a b) (ok v) v (err) (const u64 0))))
+
+  (fn punycode_rem
+    (params (a u64) (b u64)) (ret u64) (effects alloc)
+    (return (match (rem a b) (ok v) v (err) (const u64 0))))
+
+  (fn punycode_adapt
+    (params (delta u64) (numpoints u64) (first bool)) (ret u64) (effects alloc)
+    (let d (const u64 0))
+    (let k (const u64 0))
+    (if first
+      (do (set d (call punycode_div delta (const u64 700))))
+      (do (set d (call punycode_div delta (const u64 2)))))
+    (set d (add d (call punycode_div d numpoints)))
+    (while (gt d (const u64 455)) (do
+      (set d (call punycode_div d (const u64 35)))
+      (set k (add k (const u64 36)))))
+    (return (add k (call punycode_div (mul (const u64 36) d) (add d (const u64 38))))))
+
+  (fn punycode_t
+    (params (k u64) (bias u64)) (ret u64) (effects alloc)
+    (if (le k bias) (do (return (const u64 1))) (do))
+    (if (ge k (add bias (const u64 26))) (do (return (const u64 26))) (do))
+    (return (sub k bias)))
+
+  (fn punycode_encode_digit
+    (params (d u64)) (ret u32) (effects alloc)
+    (if (lt d (const u64 26))
+      (do (return (cast wrap u32 (add (const u64 97) d)))) (do))
+    (return (cast wrap u32 (add (const u64 22) d))))
+
+  (fn punycode_digit_value
+    (params (c u32)) (ret i64) (effects alloc)
+    (if (and (ge c (const u32 97)) (le c (const u32 122)))
+      (do (return (cast wrap i64 (sub c (const u32 97))))) (do))
+    (if (and (ge c (const u32 65)) (le c (const u32 90)))
+      (do (return (cast wrap i64 (sub c (const u32 65))))) (do))
+    (if (and (ge c (const u32 48)) (le c (const u32 57)))
+      (do (return (cast wrap i64 (add (const u32 26) (sub c (const u32 48)))))) (do))
+    (return (const i64 -1)))
+
+  (fn punycode_encode
+    (doc "RFC 3492 Punycode encode without ACE prefix; invalid UTF-8 returns empty string")
+    (params (s string)) (ret string) (effects alloc)
+    (if (not (call valid s)) (do (return "")) (do))
+    (let nbytes (str.len s))
+    (if (eq nbytes (const u64 0)) (do (return "")) (do))
+    (let h (call new (add (mul nbytes (const u64 2)) (const u64 16))))
+    (let cps (vec.new_u32 (add nbytes (const u64 8))))
+    (let ok (const bool true))
+    (let b (const u64 0))
+    (let total (const u64 0))
+    (let i (const u64 0))
+    (let j (const u64 0))
+    (let cp (const u32 0))
+    (let c64 (const u64 0))
+    (let n (const u64 128))
+    (let delta (const u64 0))
+    (let bias (const u64 72))
+    (let hcount (const u64 0))
+    (let m (const u64 1114112))
+    (let q (const u64 0))
+    (let k (const u64 0))
+    (let t (const u64 0))
+    (let done (const bool false))
+    (while (and ok (lt i nbytes)) (do
+      (set cp (call codepoint_at s i))
+      (set ok (vec.push_u32 cps cp))
+      (if (and ok (lt cp (const u32 128)))
+        (do
+          (set ok (call append_byte h cp))
+          (set b (add b (const u64 1))))
+        (do))
+      (set i (call next_index s i))))
+    (if (not ok) (do
+      (vec.free_u32 cps)
+      (call free h)
+      (return ""))
+      (do))
+    (set total (vec.len_u32 cps))
+    (if (gt b (const u64 0))
+      (do (set ok (call append_byte h (const u32 45))))
+      (do))
+    (set hcount b)
+    (while (and ok (lt hcount total)) (do
+      (set m (const u64 1114112))
+      (set j (const u64 0))
+      (while (lt j total) (do
+        (set c64 (cast wrap u64 (vec.get_u32 cps j (const u32 0))))
+        (if (and (ge c64 n) (lt c64 m))
+          (do (set m c64))
+          (do))
+        (set j (add j (const u64 1)))))
+      (set delta (add delta (mul (sub m n) (add hcount (const u64 1)))))
+      (set n m)
+      (set j (const u64 0))
+      (while (and ok (lt j total)) (do
+        (set c64 (cast wrap u64 (vec.get_u32 cps j (const u32 0))))
+        (if (lt c64 n)
+          (do (set delta (add delta (const u64 1))))
+          (do))
+        (if (eq c64 n)
+          (do
+            (set q delta)
+            (set k (const u64 36))
+            (set done (const bool false))
+            (while (and ok (not done)) (do
+              (set t (call punycode_t k bias))
+              (if (lt q t)
+                (do
+                  (set ok (and ok (call append_byte h (call punycode_encode_digit q))))
+                  (set done (const bool true)))
+                (do
+                  (set ok (and ok (call append_byte h
+                    (call punycode_encode_digit
+                      (add t (call punycode_rem (sub q t) (sub (const u64 36) t)))))))
+                  (set q (call punycode_div (sub q t) (sub (const u64 36) t)))
+                  (set k (add k (const u64 36)))))))
+            (if ok
+              (do
+                (set bias (call punycode_adapt delta (add hcount (const u64 1)) (eq hcount b)))
+                (set delta (const u64 0))
+                (set hcount (add hcount (const u64 1))))
+              (do)))
+          (do))
+        (set j (add j (const u64 1)))))
+      (if ok
+        (do
+          (set delta (add delta (const u64 1)))
+          (set n (add n (const u64 1))))
+        (do))))
+    (vec.free_u32 cps)
+    (if (not ok) (do (call free h) (return "")) (do))
+    (let out (call finish h))
+    (call free h)
+    (return out))
+
+  (fn punycode_decode_or
+    (doc "strict RFC 3492 Punycode decode, returning fallback on invalid input")
+    (params (s string) (fallback string)) (ret string) (effects alloc)
+    (let n (str.len s))
+    (if (eq n (const u64 0)) (do (return "")) (do))
+    (let i (const u64 0))
+    (let j (const u64 0))
+    (let ch (const u32 0))
+    (let lastdash (const i64 -1))
+    (while (lt i n) (do
+      (set ch (cast wrap u32 (str.byte_at s i)))
+      (if (eq ch (const u32 45))
+        (do (set lastdash (cast wrap i64 i)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (let basic_len (const u64 0))
+    (let extpos (const u64 0))
+    (let outlen (const u64 0))
+    (let ok (const bool true))
+    (let outv (vec.new_u32 (add n (const u64 8))))
+    (if (ge lastdash (const i64 0))
+      (do
+        (set basic_len (cast wrap u64 lastdash))
+        (set extpos (add basic_len (const u64 1)))
+        (set i (const u64 0))
+        (while (and ok (lt i basic_len)) (do
+          (set ch (cast wrap u32 (str.byte_at s i)))
+          (if (ge ch (const u32 128))
+            (do (set ok (const bool false)))
+            (do (set ok (vec.push_u32 outv ch))))
+          (set i (add i (const u64 1)))))
+        (set outlen basic_len))
+      (do
+        (set basic_len (const u64 0))
+        (set extpos (const u64 0))))
+    (if (not ok) (do
+      (vec.free_u32 outv)
+      (return fallback))
+      (do))
+    (let ncp (const u64 128))
+    (let bias (const u64 72))
+    (let ipos (const u64 0))
+    (let oldi (const u64 0))
+    (let w (const u64 1))
+    (let k (const u64 36))
+    (let delta (const u64 0))
+    (let prod (const u64 0))
+    (let digit (const i64 0))
+    (let t (const u64 0))
+    (let q (const u64 0))
+    (let done (const bool false))
+    (let cp (const u32 0))
+    (let tmp (const u32 0))
+    (let limit (const u64 4294967295))
+    (while (and ok (lt extpos n)) (do
+      (set oldi ipos)
+      (set w (const u64 1))
+      (set k (const u64 36))
+      (set done (const bool false))
+      (while (and ok (not done)) (do
+        (if (ge extpos n)
+          (do (set ok (const bool false)))
+          (do
+            (set ch (cast wrap u32 (str.byte_at s extpos)))
+            (set extpos (add extpos (const u64 1)))
+            (set digit (call punycode_digit_value ch))
+            (if (lt digit (const i64 0))
+              (do (set ok (const bool false)))
+              (do
+                (set q (cast wrap u64 digit))
+                (set prod (const u64 0))
+                (if (gt q (const u64 0))
+                  (do
+                    (if (gt w (call punycode_div limit q))
+                      (do (set ok (const bool false)))
+                      (do (set prod (mul q w)))))
+                  (do))
+                (if (and ok (gt prod (sub limit ipos)))
+                  (do (set ok (const bool false)))
+                  (do))
+                (if ok
+                  (do
+                    (set ipos (add ipos prod))
+                    (set t (call punycode_t k bias))
+                    (if (lt q t)
+                      (do (set done (const bool true)))
+                      (do
+                        (set q (sub (const u64 36) t))
+                        (if (gt w (call punycode_div limit q))
+                          (do (set ok (const bool false)))
+                          (do
+                            (set w (mul w q))
+                            (set k (add k (const u64 36))))))))
+                  (do))))))))
+      (if ok
+        (do
+          (set delta (sub ipos oldi))
+          (set bias (call punycode_adapt delta (add outlen (const u64 1)) (eq oldi (const u64 0))))
+          (set q (call punycode_div ipos (add outlen (const u64 1))))
+          (set ncp (add ncp q))
+          (set ipos (call punycode_rem ipos (add outlen (const u64 1))))
+          (if (or (gt ncp (const u64 1114111))
+                  (and (ge ncp (const u64 55296)) (le ncp (const u64 57343))))
+            (do (set ok (const bool false)))
+            (do
+              (set cp (cast wrap u32 ncp))
+              (set ok (vec.push_u32 outv cp))
+              (if ok
+                (do
+                  (set j outlen)
+                  (while (and ok (gt j ipos)) (do
+                    (set tmp (vec.get_u32 outv (sub j (const u64 1)) (const u32 0)))
+                    (set ok (vec.set_u32 outv j tmp))
+                    (set j (sub j (const u64 1)))))
+                  (if ok (do (set ok (vec.set_u32 outv ipos cp))) (do)))
+                (do))
+              (set outlen (add outlen (const u64 1)))
+              (set ipos (add ipos (const u64 1))))))
+        (do))))
+    (if (not ok) (do
+      (vec.free_u32 outv)
+      (return fallback))
+      (do))
+    (let h (call new (add n (const u64 16))))
+    (set ok (const bool true))
+    (set j (const u64 0))
+    (while (and ok (lt j outlen)) (do
+      (set cp (vec.get_u32 outv j (const u32 0)))
+      (if (lt cp (const u32 128))
+        (do (set ok (call append_byte h cp)))
+        (do))
+      (if (and (ge cp (const u32 128)) (lt cp (const u32 2048)))
+        (do
+          (set ok (call append_byte h (add (const u32 192) (shr cp (const u32 6)))))
+          (set ok (and ok (call append_byte h (add (const u32 128) (band cp (const u32 63)))))))
+        (do))
+      (if (and (ge cp (const u32 2048)) (lt cp (const u32 65536)))
+        (do
+          (set ok (call append_byte h (add (const u32 224) (shr cp (const u32 12)))))
+          (set ok (and ok (call append_byte h (add (const u32 128) (band (shr cp (const u32 6)) (const u32 63))))))
+          (set ok (and ok (call append_byte h (add (const u32 128) (band cp (const u32 63)))))))
+        (do))
+      (if (ge cp (const u32 65536))
+        (do
+          (set ok (call append_byte h (add (const u32 240) (shr cp (const u32 18)))))
+          (set ok (and ok (call append_byte h (add (const u32 128) (band (shr cp (const u32 12)) (const u32 63))))))
+          (set ok (and ok (call append_byte h (add (const u32 128) (band (shr cp (const u32 6)) (const u32 63))))))
+          (set ok (and ok (call append_byte h (add (const u32 128) (band cp (const u32 63)))))))
+        (do))
+      (set j (add j (const u64 1)))))
+    (vec.free_u32 outv)
+    (if (not ok) (do
+      (call free h)
+      (return fallback))
+      (do))
     (let out (call finish h))
     (call free h)
     (return out))
