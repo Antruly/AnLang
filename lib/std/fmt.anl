@@ -116,4 +116,46 @@
     (params (x u64) (width u64)) (ret string) (effects alloc)
     (let s (call binary_u64 x))
     (return (call pad_left s width "0")))
+
+  (fn grouped_u64
+    (doc "decimal representation with commas every three digits from the right")
+    (params (x u64)) (ret string) (effects alloc)
+    (let s (str.from_u64 x))
+    (let n (str.len s))
+    (if (lt n (const u64 4)) (do (return s)) (do))
+    (let out "")
+    (let i (const u64 0))
+    (while (lt i n) (do
+      (if (gt i (const u64 0)) (do
+        (let r (match (rem (sub n i) (const u64 3))
+                 (ok v) v (err) (const u64 1)))
+        (if (eq r (const u64 0)) (do (set out (str.concat out ","))) (do)))
+        (do))
+      (set out (str.concat out (str.slice s i (const u64 1))))
+      (set i (add i (const u64 1)))))
+    (return out))
+
+  (fn grouped_i64
+    (doc "signed decimal representation with commas every three digits; sign kept outside grouping")
+    (params (x i64)) (ret string) (effects alloc)
+    (let s (str.from_i64 x))
+    (let n (str.len s))
+    (let start (const u64 0))
+    (let out "")
+    (if (eq (str.byte_at s (const u64 0)) (const u8 45)) (do
+      (set start (const u64 1))
+      (set out "-"))
+      (do))
+    (let digits (sub n start))
+    (if (lt digits (const u64 4)) (do (return s)) (do))
+    (let i start)
+    (while (lt i n) (do
+      (if (gt i start) (do
+        (let r (match (rem (sub n i) (const u64 3))
+                 (ok v) v (err) (const u64 1)))
+        (if (eq r (const u64 0)) (do (set out (str.concat out ","))) (do)))
+        (do))
+      (set out (str.concat out (str.slice s i (const u64 1))))
+      (set i (add i (const u64 1)))))
+    (return out))
 )
