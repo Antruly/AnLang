@@ -43,4 +43,19 @@
         (set j (add j (const u32 1)))))))
     (return (bitnot crc)))
 
+  (fn adler32
+    (doc "standard Adler-32 checksum of string bytes")
+    (params (s string)) (ret u32) (effects)
+    (let n (str.len s))
+    (let a (const u32 1))
+    (let b (const u32 0))
+    (for i (const u64 0) n (do
+      (set a (add a (cast wrap u32 (str.byte_at s i))))
+      (if (ge a (const u32 65521)) (do
+        (set a (sub a (const u32 65521)))) (do))
+      (set b (add b a))
+      (if (ge b (const u32 65521)) (do
+        (set b (sub b (const u32 65521)))) (do))))
+    (return (bor (shl b (const u32 16)) a)))
+
 )
