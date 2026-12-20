@@ -15,7 +15,7 @@
 [![MIT license](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](LICENSE)
 [![Website](https://img.shields.io/badge/website-live-22d3ee?style=flat-square)](https://antruly.github.io/AnLang/)
 [![CI](https://github.com/Antruly/AnLang/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Antruly/AnLang/actions/workflows/ci.yml)
-[![Standard library](https://img.shields.io/badge/stdlib-45%20modules-1f6feb?style=flat-square)](#standard-library-highlights)
+[![Standard library](https://img.shields.io/badge/stdlib-47%20modules-1f6feb?style=flat-square)](#standard-library-highlights)
 [![Backend](https://img.shields.io/badge/backend-LLVM%20via%20clang-5c4ee5?style=flat-square)](https://github.com/Antruly/AnLangCode)
 [![Status](https://img.shields.io/badge/status-pre--1.0%20%C2%B7%20in%20development-orange?style=flat-square)](#current-status)
 
@@ -43,7 +43,7 @@ today is a small, uniform S-expression language with explicit types, effects,
 ownership and an `unsafe` boundary that compiles through LLVM.
 
 This repository contains the **language design, specification documents and the
-standard library** (`lib/std/*.anl`, 45 modules). The compiler implementation —
+standard library** (`lib/std/*.anl`, 47 modules). The compiler implementation —
 `anlangc`, the validator, reference interpreter, LLVM backend, runtime providers,
 MCP server and VS Code extension — lives in
 [AnLangCode](https://github.com/Antruly/AnLangCode).
@@ -84,7 +84,7 @@ specification.
 
 ## Standard library highlights
 
-The 45 modules in `lib/std/` are safe abstraction layers: no raw pointers,
+The 47 modules in `lib/std/` are safe abstraction layers: no raw pointers,
 explicit result/fallback semantics, bounded inputs and replaceable underlying
 providers.
 
@@ -96,6 +96,8 @@ providers.
 - **Security:** `crypto` (OpenSSL/mbedTLS providers, SHA/HMAC/AES-GCM/PBKDF2/random),
   `tls`
 - **Network and concurrency:** `net` (TCP/UDP/DNS), `async` (epoll/timerfd),
+  `anio` (async event loop and timers, vendored from
+  [Antruly/anio](https://github.com/Antruly/anio) behind a thin adapter),
   `coro` (self-implemented stackless coroutines)
 - **Protocols:** `http1` (HTTP/1.1 message-head parser and chunked decoder,
   vendored from [Antruly/anhttp1](https://github.com/Antruly/anhttp1) behind a
@@ -161,7 +163,7 @@ make
 ## Current status
 
 Pre-1.0 and under active development. The compiler toolchain builds and tests on
-Linux x86_64, the standard library has 45 modules with provider conformance
+Linux x86_64, the standard library has 47 modules with provider conformance
 tests, and the VS Code debugger supports line/function breakpoints, variables,
 watch and memory view. The standard library is still being completed and
 language-level agent primitives (typed tools/capabilities, permission policies,
