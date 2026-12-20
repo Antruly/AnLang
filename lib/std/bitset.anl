@@ -1,0 +1,140 @@
+(anl 1
+  (module std.bitset)
+
+  (import "bit.anl" (only popcount_u32 ctz_u32 bit_length_u32))
+
+  (fn new
+    (doc "create a dynamic bitset with capacity for at least bits bits (rounded up to whole bytes)")
+    (params (bits u64)) (ret i64) (effects alloc)
+    (let nbytes (add (shr bits (const u64 3))
+      (if (ne (band bits (const u64 7)) (const u64 0))
+        (const u64 1)
+        (const u64 0))))
+    (if (gt nbytes (const u64 1073741824)) (do (return (const i64 0))) (do))
+    (let h (bytes.new nbytes))
+    (if (le h (const i64 0)) (do (return (const i64 0))) (do))
+    (let i (const u64 0))
+    (let ok (const bool true))
+    (while (and ok (lt i nbytes)) (do
+      (set ok (bytes.append_u8 h (const u32 0)))
+      (set i (add i (const u64 1)))))
+    (if (not ok) (do (bytes.free h) (return (const i64 0))) (do))
+    (return h))
+
+  (fn len
+    (doc "bit capacity of the bitset (backing byte length times 8); 0 for invalid handle")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (le h (const i64 0)) (do (return (const u64 0))) (do))
+    (return (mul (bytes.len h) (const u64 8))))
+
+  (fn set
+    (doc "set bit idx to 1; returns false when idx is out of range or handle is invalid")
+    (params (h i64) (idx u64)) (ret bool) (effects alloc)
+    (if (le h (const i64 0)) (do (return (const bool false))) (do))
+    (let nbytes (bytes.len h))
+    (let bidx (shr idx (const u64 3)))
+    (if (ge bidx nbytes) (do (return (const bool false))) (do))
+    (let bit (cast wrap u32 (band idx (const u64 7))))
+    (let mask (shl (const u32 1) bit))
+    (let b (bytes.get_u8 h bidx (const u32 0)))
+    (return (bytes.set_u8 h bidx (bor b mask))))
+
+  (fn clear
+    (doc "clear bit idx to 0; returns false when idx is out of range or handle is invalid")
+    (params (h i64) (idx u64)) (ret bool) (effects alloc)
+    (if (le h (const i64 0)) (do (return (const bool false))) (do))
+    (let nbytes (bytes.len h))
+    (let bidx (shr idx (const u64 3)))
+    (if (ge bidx nbytes) (do (return (const bool false))) (do))
+    (let bit (cast wrap u32 (band idx (const u64 7))))
+    (let mask (shl (const u32 1) bit))
+    (let b (bytes.get_u8 h bidx (const u32 0)))
+    (return (bytes.set_u8 h bidx (band b (bitnot mask)))))
+
+  (fn toggle
+    (doc "flip bit idx; returns false when idx is out of range or handle is invalid")
+    (params (h i64) (idx u64)) (ret bool) (effects alloc)
+    (if (le h (const i64 0)) (do (return (const bool false))) (do))
+    (let nbytes (bytes.len h))
+    (let bidx (shr idx (const u64 3)))
+    (if (ge bidx nbytes) (do (return (const bool false))) (do))
+    (let bit (cast wrap u32 (band idx (const u64 7))))
+    (let mask (shl (const u32 1) bit))
+    (let b (bytes.get_u8 h bidx (const u32 0)))
+    (return (bytes.set_u8 h bidx (bxor b mask))))
+
+  (fn test
+    (doc "return true when bit idx is set; false when out of range, unset or invalid")
+    (params (h i64) (idx u64)) (ret bool) (effects alloc)
+    (if (le h (const i64 0)) (do (return (const bool false))) (do))
+    (let nbytes (bytes.len h))
+    (let bidx (shr idx (const u64 3)))
+    (if (ge bidx nbytes) (do (return (const bool false))) (do))
+    (let bit (cast wrap u32 (band idx (const u64 7))))
+    (let mask (shl (const u32 1) bit))
+    (let b (bytes.get_u8 h bidx (const u32 0)))
+    (return (ne (band b mask) (const u32 0))))
+
+  (fn count
+    (doc "count all set bits in the bitset")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (le h (const i64 0)) (do (return (const u64 0))) (do))
+    (let nbytes (bytes.len h))
+    (let i (const u64 0))
+    (let total (const u64 0))
+    (let b (const u32 0))
+    (while (lt i nbytes) (do
+      (set b (bytes.get_u8 h i (const u32 0)))
+      (set total (add total (cast wrap u64 (call popcount_u32 b))))
+      (set i (add i (const u64 1)))))
+    (return total))
+
+  (fn first_set
+    (doc "index of the lowest set bit, or -1 when empty or invalid")
+    (params (h i64)) (ret i64) (effects alloc)
+    (if (le h (const i64 0)) (do (return (const i64 -1))) (do))
+    (let nbytes (bytes.len h))
+    (let j (const u64 0))
+    (let b (const u32 0))
+    (while (lt j nbytes) (do
+      (set b (bytes.get_u8 h j (const u32 0)))
+      (if (ne b (const u32 0)) (do
+        (let bit (cast wrap u64 (call ctz_u32 b)))
+        (return (cast wrap i64 (add (mul j (const u64 8)) bit))))
+        (do))
+      (set j (add j (const u64 1)))))
+    (return (const i64 -1)))
+
+  (fn last_set
+    (doc "index of the highest set bit, or -1 when empty or invalid")
+    (params (h i64)) (ret i64) (effects alloc)
+    (if (le h (const i64 0)) (do (return (const i64 -1))) (do))
+    (let j (bytes.len h))
+    (let b (const u32 0))
+    (while (gt j (const u64 0)) (do
+      (set j (sub j (const u64 1)))
+      (set b (bytes.get_u8 h j (const u32 0)))
+      (if (ne b (const u32 0)) (do
+        (let high (cast wrap u64 (sub (call bit_length_u32 b) (const u32 1))))
+        (return (cast wrap i64 (add (mul j (const u64 8)) high))))
+        (do))))
+    (return (const i64 -1)))
+
+  (fn clear_all
+    (doc "clear every bit in the bitset; returns false for an invalid handle")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (le h (const i64 0)) (do (return (const bool false))) (do))
+    (let nbytes (bytes.len h))
+    (let i (const u64 0))
+    (let ok (const bool true))
+    (while (and ok (lt i nbytes)) (do
+      (set ok (bytes.set_u8 h i (const u32 0)))
+      (set i (add i (const u64 1)))))
+    (return ok))
+
+  (fn free
+    (doc "release the bitset backing buffer; safe for invalid handles")
+    (params (h i64)) (ret unit) (effects alloc)
+    (if (gt h (const i64 0)) (do (bytes.free h)) (do))
+    (return (const unit)))
+)
