@@ -342,6 +342,16 @@
     (params (handle i64) (fd i64)) (ret u64) (effects io)
     (return (os.io_uring_prep_close handle fd)))
 
+  (fn io_uring_prep_accept
+    (doc "io_uring_prep_accept(handle i64, fd i64, flags u32) -> u64 (effects io): queue IORING_OP_ACCEPT on listening fd (flags may only contain SOCK_CLOEXEC=0x80000 and/or SOCK_NONBLOCK=0x800, other bits set EINVAL); returns runtime-assigned nonzero user_data or 0 with errno (EBADF bad/stale handle or negative fd, EINVAL invalid flags, EAGAIN queue full); completion res is the new fd (>= 0, owned by the caller and must be closed) or negative Linux errno; non-Linux sets ENOSYS")
+    (params (handle i64) (fd i64) (flags u32)) (ret u64) (effects io)
+    (return (os.io_uring_prep_accept handle fd flags)))
+
+  (fn io_uring_prep_connect
+    (doc "io_uring_prep_connect(handle i64, fd i64, ip string, port u32) -> u64 (effects io): queue IORING_OP_CONNECT to dotted-quad IPv4 ip and port (<= 65535) with runtime-owned sockaddr_in in the request slot; returns runtime-assigned nonzero user_data or 0 with errno (EBADF bad/stale handle or negative fd, EINVAL invalid IP/embedded NUL/port > 65535, EAGAIN queue full); completion res is 0 on success or negative Linux errno (e.g. -ECONNREFUSED); non-Linux sets ENOSYS")
+    (params (handle i64) (fd i64) (ip string) (port u32)) (ret u64) (effects io)
+    (return (os.io_uring_prep_connect handle fd ip port)))
+
   (fn read_event
     (doc "readable event mask bit")
     (params) (ret u32) (effects)
