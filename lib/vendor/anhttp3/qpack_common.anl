@@ -1,0 +1,562 @@
+; vendored from Antruly/anhttp3 @ 86c0cf9057ad82135d5e72bc488d835b04eee9b4: src/qpack_common.anl
+(anl 1
+  (module anhttp3.qpack_common)
+
+  (import "model.anl"
+    (only u64_result udiv
+          handle_to_lo handle_to_hi handle_from
+          st_get st_set st_get64 st_set64 st_get_handle st_set_handle
+          vec_ensure))
+  (import "tables.anl" (only static_data static_meta static_name_slots static_same_next))
+
+  ;; ------------------------------------------------------------------
+  ;; QPACK static table (RFC 9204 Appendix A, 99 entries, index 0..98)
+  ;; ------------------------------------------------------------------
+
+  (fn static_count (params) (ret u64) (effects) (return (const u64 99)))
+
+  (fn static_name
+    (inline)
+    (params (idx u64))
+    (ret string)
+    (effects alloc)
+    (let meta (call static_meta))
+    (let data (call static_data))
+    (if (ge idx (const u64 99)) (do (return "")) (do))
+    (let off (shl idx (const u64 3)))
+    (let packed (cast wrap u64 (str.load_u32_le meta off)))
+    (let noff (band packed (const u64 65535)))
+    (let nlen (band (shr packed (const u64 16)) (const u64 65535)))
+    (return (str.slice data noff nlen)))
+
+  (fn static_value
+    (inline)
+    (params (idx u64))
+    (ret string)
+    (effects alloc)
+    (let meta (call static_meta))
+    (let data (call static_data))
+    (if (ge idx (const u64 99)) (do (return "")) (do))
+    (let off (add (shl idx (const u64 3)) (const u64 4)))
+    (let packed (cast wrap u64 (str.load_u32_le meta off)))
+    (let voff (band packed (const u64 65535)))
+    (let vlen (band (shr packed (const u64 16)) (const u64 65535)))
+    (return (str.slice data voff vlen)))
+
+  (fn static_hash_name
+    (doc "32-bit hash of a field name used by static_name_slots (first/last word + length).")
+    (params (name string))
+    (ret u64)
+    (effects alloc)
+    (let h (const u64 2166136261))
+    (let n (str.len name))
+    (let todo (const bool true))
+    (if (ge n (const u64 8))
+      (do
+        (let a8 (cast wrap u64 (str.load_u64_le name (const u64 0))))
+        (let b8 (cast wrap u64 (str.load_u32_le name (sub n (const u64 4)))))
+        (set h (band (mul (bxor h a8) (const u64 16777619)) (const u64 4294967295)))
+        (set h (band (mul (bxor h b8) (const u64 16777619)) (const u64 4294967295)))
+        (set todo (const bool false)))
+      (do))
+    (if (and todo (ge n (const u64 4)))
+      (do
+        (let a4 (cast wrap u64 (str.load_u32_le name (const u64 0))))
+        (let b4 (cast wrap u64 (str.load_u32_le name (sub n (const u64 4)))))
+        (set h (band (mul (bxor h a4) (const u64 16777619)) (const u64 4294967295)))
+        (set h (band (mul (bxor h b4) (const u64 16777619)) (const u64 4294967295)))
+        (set todo (const bool false)))
+      (do))
+    (if todo
+      (do
+        (let i (const u64 0))
+        (while (lt i n)
+          (do
+            (let bb (cast wrap u64 (str.byte_at name i)))
+            (set h (band (mul (bxor h bb) (const u64 16777619)) (const u64 4294967295)))
+            (set i (add i (const u64 1))))))
+      (do))
+    (set h (band (mul (bxor h n) (const u64 16777619)) (const u64 4294967295)))
+    (return h))
+
+  (fn static_lookup_name
+    (doc "First static table index (0..98) with this name, or U64_MAX.")
+    (params (name string))
+    (ret u64)
+    (effects alloc)
+    (let slots (call static_name_slots))
+    (let h (call static_hash_name name))
+    (let slot (band h (const u64 255)))
+    (let probes (const u64 0))
+    (while (lt probes (const u64 256))
+      (do
+        (let v (cast wrap u64 (str.load_u32_le slots (shl slot (const u64 2)))))
+        (if (eq v (const u64 0)) (do (return (const u64 18446744073709551615))) (do))
+        (let idx (sub v (const u64 1)))
+        (if (str.eq (call static_name idx) name) (do (return idx)) (do))
+        (set slot (band (add slot (const u64 1)) (const u64 255)))
+        (set probes (add probes (const u64 1)))))
+    (return (const u64 18446744073709551615)))
+
+  (fn static_lookup_exact_from
+    (doc "Walk the same-name chain from first_idx looking for value; returns index or U64_MAX.")
+    (params (first_idx u64) (value string))
+    (ret u64)
+    (effects alloc)
+    (if (eq first_idx (const u64 18446744073709551615))
+      (do (return (const u64 18446744073709551615))) (do))
+    (let chain (call static_same_next))
+    (let cur first_idx)
+    (while (ne cur (const u64 18446744073709551615))
+      (do
+        (if (str.eq (call static_value cur) value) (do (return cur)) (do))
+        (let nv (cast wrap u64 (str.load_u32_le chain (shl cur (const u64 2)))))
+        (if (eq nv (const u64 4294967295))
+          (do (set cur (const u64 18446744073709551615)))
+          (do (set cur nv)))))
+    (return (const u64 18446744073709551615)))
+
+  (fn static_lookup_exact
+    (doc "First static table index (0..98) matching name and value, or U64_MAX.")
+    (params (name string) (value string))
+    (ret u64)
+    (effects alloc)
+    (let idx (call static_lookup_name name))
+    (return (call static_lookup_exact_from idx value)))
+
+  ;; ------------------------------------------------------------------
+  ;; Dynamic table state layout (shared by encoder and decoder handles)
+  ;;
+  ;;   0..1   hard_max_capacity
+  ;;   2..3   current capacity
+  ;;   4..5   insert_count (absolute index of next insertion)
+  ;;   6..7   table_bytes (sum of name+value+32)
+  ;;   8      entry_count (live entries)
+  ;;   9      head index (first live entry)
+  ;;  16..    module-specific fields
+  ;;  33..    FIFO entry array, 10 u32 words per entry:
+  ;;          name_pin_lo/hi, value_pin_lo/hi, name_buf_lo/hi, value_buf_lo/hi,
+  ;;          entry_size, owned_buf_flag
+  ;; ------------------------------------------------------------------
+
+
+
+  (fn dt_max_abs (params) (ret u64) (effects) (return (const u64 4611686018427387903)))
+
+  (fn dt_init
+    (params (h i64) (hard_max u64))
+    (ret unit)
+    (effects alloc)
+    (let ok (call vec_ensure h (const u64 43)))
+    (drop ok)
+    (call st_set64 h (const u64 0) hard_max)
+    (call st_set64 h (const u64 2) (const u64 0))
+    (call st_set64 h (const u64 4) (const u64 0))
+    (call st_set64 h (const u64 6) (const u64 0))
+    (call st_set h (const u64 8) (const u64 0))
+    (call st_set h (const u64 9) (const u64 0))
+    (call st_set h (const u64 32) (const u64 0))
+    (return (const unit)))
+
+  (fn dt_count (inline) (params (h i64)) (ret u64) (effects alloc)
+    (return (call st_get h (const u64 8))))
+
+  (fn dt_head (inline) (params (h i64)) (ret u64) (effects alloc)
+    (return (call st_get h (const u64 9))))
+
+  (fn dt_bytes (inline) (params (h i64)) (ret u64) (effects alloc)
+    (return (call st_get64 h (const u64 6))))
+
+  (fn dt_insert_count (inline) (params (h i64)) (ret u64) (effects alloc)
+    (return (call st_get64 h (const u64 4))))
+
+  (fn dt_capacity (inline) (params (h i64)) (ret u64) (effects alloc)
+    (return (call st_get64 h (const u64 2))))
+
+  (fn dt_hard_max (inline) (params (h i64)) (ret u64) (effects alloc)
+    (return (call st_get64 h (const u64 0))))
+
+  (fn dt_entry_pos
+    (inline)
+    (params (h i64) (logical u64))
+    (ret u64)
+    (effects alloc)
+    (let idx (add (call dt_head h) logical))
+    (return (add (const u64 33) (mul idx (const u64 10)))))
+
+
+
+
+
+  (fn dt_entry_name
+    (params (h i64) (logical u64))
+    (ret string)
+    (effects alloc)
+    (let p (call dt_entry_pos h logical))
+    (return (str.pinned (cast wrap i64 (call st_get64 h p)))))
+
+  (fn dt_entry_value
+    (params (h i64) (logical u64))
+    (ret string)
+    (effects alloc)
+    (let p (call dt_entry_pos h logical))
+    (return (str.pinned (cast wrap i64 (call st_get64 h (add p (const u64 2)))))))
+
+  (fn dt_unpin_entry
+    (inline)
+    (params (h i64) (p u64))
+    (ret unit)
+    (effects alloc)
+    (let npin (cast wrap i64 (call st_get64 h p)))
+    (str.unpin npin)
+    (let vpin (cast wrap i64 (call st_get64 h (add p (const u64 2)))))
+    (str.unpin vpin)
+    (if (ne (call st_get h (add p (const u64 9))) (const u64 0))
+      (do
+        (let nbuf (cast wrap i64 (call st_get64 h (add p (const u64 4)))))
+        (let vbuf (cast wrap i64 (call st_get64 h (add p (const u64 6)))))
+        (let pooling (ne (call st_get h (const u64 32)) (const u64 0)))
+        (if (ne nbuf (const i64 0))
+          (do
+            (let cur (call st_get_handle h (const u64 30)))
+            (if (and pooling (eq cur (const i64 0)))
+              (do (call st_set_handle h (const u64 30) nbuf))
+              (do (bytes.free nbuf))))
+          (do))
+        (if (ne vbuf (const i64 0))
+          (do
+            (let cur2 (call st_get_handle h (const u64 30)))
+            (if (and pooling (eq cur2 (const i64 0)))
+              (do (call st_set_handle h (const u64 30) vbuf))
+              (do (bytes.free vbuf))))
+          (do)))
+      (do))
+    (return (const unit)))
+
+  (fn dt_compact
+    (params (h i64))
+    (ret unit)
+    (effects alloc)
+    (let head (call dt_head h))
+    (if (eq head (const u64 0)) (do (return (const unit))) (do))
+    (let cnt (call dt_count h))
+    (let words (mul cnt (const u64 10)))
+    (if (gt cnt (const u64 0))
+      (do
+        (let ok (vec.copy_within_u32 h (const u64 33)
+                   (add (const u64 33) (mul head (const u64 10))) words))
+        (drop ok))
+      (do))
+    (let sl (vec.set_len_u32 h (add (const u64 33) words)))
+    (drop sl)
+    (call st_set h (const u64 9) (const u64 0))
+    (return (const unit)))
+
+  (fn dt_evict_one
+    (doc "Evict the oldest dynamic table entry. min_abs: oldest absolute index must be < min_abs (use U64_MAX-ish to always allow). Returns false if pinned by min_abs.")
+    (params (h i64) (min_abs u64))
+    (ret bool)
+    (effects alloc)
+    (let cnt (call dt_count h))
+    (if (eq cnt (const u64 0)) (do (return (const bool false))) (do))
+    (let ic (call dt_insert_count h))
+    (let oldest_abs (sub ic cnt))
+    (if (ge oldest_abs min_abs) (do (return (const bool false))) (do))
+    (let head (call dt_head h))
+    (let p (add (const u64 33) (mul head (const u64 10))))
+    (let esize (call st_get h (add p (const u64 8))))
+    (call dt_unpin_entry h p)
+    (let bytes (call dt_bytes h))
+    (let cnt2 (sub cnt (const u64 1)))
+    (let head2 (add head (const u64 1)))
+    (let hs (const u64 0))
+    (if (gt cnt2 (const u64 0)) (do (set hs head2)) (do))
+    (let s2 (vec.set_u32_2 h (const u64 8) (cast wrap u32 cnt2) (cast wrap u32 hs)))
+    (drop s2)
+    (let nb (sub bytes esize))
+    (let sb (vec.set_u32_2 h (const u64 6)
+              (cast wrap u32 (band nb (const u64 4294967295)))
+              (cast wrap u32 (shr nb (const u64 32)))))
+    (drop sb)
+    (if (eq cnt2 (const u64 0))
+      (do
+        (let sl (vec.set_len_u32 h (const u64 33)))
+        (drop sl))
+      (do
+        (if (gt head2 (const u64 128))
+          (do (call dt_compact h)) (do))))
+    (return (const bool true)))
+
+  (fn dt_evict_to_fit
+    (doc "Evict until need bytes fit in current capacity. min_abs protects unacknowledged entries.")
+    (params (h i64) (need u64) (min_abs u64))
+    (ret bool)
+    (effects alloc)
+    (let cap (call dt_capacity h))
+    (if (gt need cap) (do (return (const bool false))) (do))
+    (let bytes (call dt_bytes h))
+    (if (le (add bytes need) cap) (do (return (const bool true))) (do))
+    (let cnt (call dt_count h))
+    (let ic (call dt_insert_count h))
+    (let head (call dt_head h))
+    (let ok (const bool true))
+    (let go (const bool true))
+    (while go
+      (do
+        (if (le (add bytes need) cap)
+          (do (set go (const bool false)))
+          (do
+            (if (eq cnt (const u64 0))
+              (do (set ok (const bool false)) (set go (const bool false)))
+              (do
+                (let oldest (sub ic cnt))
+                (if (ge oldest min_abs)
+                  (do (set ok (const bool false)) (set go (const bool false)))
+                  (do
+                    (let p (add (const u64 33) (mul head (const u64 10))))
+                    (let esize (call st_get h (add p (const u64 8))))
+                    (call dt_unpin_entry h p)
+                    (set bytes (sub bytes esize))
+                    (set cnt (sub cnt (const u64 1)))
+                    (set head (add head (const u64 1)))
+                    (if (eq cnt (const u64 0))
+                      (do (set head (const u64 0)) (set go (const bool false)))
+                      (do))))))))))
+    (let s2 (vec.set_u32_2 h (const u64 8) (cast wrap u32 cnt) (cast wrap u32 head)))
+    (drop s2)
+    (let sb (vec.set_u32_2 h (const u64 6)
+              (cast wrap u32 (band bytes (const u64 4294967295)))
+              (cast wrap u32 (shr bytes (const u64 32)))))
+    (drop sb)
+    (if (eq cnt (const u64 0))
+      (do (let sl (vec.set_len_u32 h (const u64 33))) (drop sl))
+      (do
+        (if (gt head (const u64 128))
+          (do (call dt_compact h)) (do))))
+    (return ok))
+
+  (fn dt_add_entry
+    (doc "Append a name/value entry, evicting as permitted by min_abs. Capacity check is performed by caller via dt_evict_to_fit. nbuf/vbuf are optional owned bytes handles transferred to the entry.")
+    (params (h i64) (name string) (value string) (nbuf i64) (vbuf i64))
+    (ret bool)
+    (effects alloc)
+    (let nl (str.len name))
+    (let vl (str.len value))
+    (let size (add (add nl vl) (const u64 32)))
+    (let head (call dt_head h))
+    (let cnt (call dt_count h))
+    (let idx (add head cnt))
+    (let pos (add (const u64 33) (mul idx (const u64 10))))
+    (let need_len (add pos (const u64 10)))
+    (let setok (vec.set_len_u32 h need_len))
+    (if (not setok)
+      (do
+        (let curcap (vec.capacity_u32 h))
+        (let ncap (shl curcap (const u64 1)))
+        (let rv (vec.reserve_u32 h (select (lt ncap need_len) need_len ncap)))
+        (if (not rv) (do (return (const bool false))) (do))
+        (let sl2 (vec.set_len_u32 h need_len))
+        (if (not sl2) (do (return (const bool false))) (do)))
+      (do))
+    (let nhandle (str.pin name))
+    (let vhandle (str.pin value))
+    (call st_set64 h pos (cast wrap u64 nhandle))
+    (call st_set64 h (add pos (const u64 2)) (cast wrap u64 vhandle))
+    (call st_set64 h (add pos (const u64 4)) (cast wrap u64 nbuf))
+    (call st_set64 h (add pos (const u64 6)) (cast wrap u64 vbuf))
+    (call st_set h (add pos (const u64 8)) size)
+    (call st_set h (add pos (const u64 9)) (select (or (ne nbuf (const i64 0)) (ne vbuf (const i64 0))) (const u64 1) (const u64 0)))
+    (call st_set h (const u64 8) (add cnt (const u64 1)))
+    (let bytes (call dt_bytes h))
+    (let nb (add bytes size))
+    (let sb (vec.set_u32_2 h (const u64 6)
+              (cast wrap u32 (band nb (const u64 4294967295)))
+              (cast wrap u32 (shr nb (const u64 32)))))
+    (drop sb)
+    (let ic (call dt_insert_count h))
+    (let nic (add ic (const u64 1)))
+    (let si (vec.set_u32_2 h (const u64 4)
+              (cast wrap u32 (band nic (const u64 4294967295)))
+              (cast wrap u32 (shr nic (const u64 32)))))
+    (drop si)
+    (return (const bool true)))
+
+  (fn dt_rel_entry_logical
+    (doc "Map relative index (0 = newest) to a logical index, or U64_MAX when absent.")
+    (params (h i64) (rel u64))
+    (ret u64)
+    (effects alloc)
+    (let cnt (call dt_count h))
+    (if (ge rel cnt) (do (return (const u64 18446744073709551615))) (do))
+    (return (sub (sub cnt rel) (const u64 1))))
+
+  (fn dt_get_name_rel
+    (params (h i64) (rel u64))
+    (ret string)
+    (effects alloc)
+    (let li (call dt_rel_entry_logical h rel))
+    (if (eq li (const u64 18446744073709551615)) (do (return "")) (do))
+    (return (call dt_entry_name h li)))
+
+  (fn dt_get_value_rel
+    (params (h i64) (rel u64))
+    (ret string)
+    (effects alloc)
+    (let li (call dt_rel_entry_logical h rel))
+    (if (eq li (const u64 18446744073709551615)) (do (return "")) (do))
+    (return (call dt_entry_value h li)))
+
+  (fn dt_lookup_exact
+    (doc "Find relative index of an entry with matching name and value, or U64_MAX.")
+    (params (h i64) (name string) (value string))
+    (ret u64)
+    (effects alloc)
+    (let cnt (call dt_count h))
+    (let rel (const u64 0))
+    (while (lt rel cnt)
+      (do
+        (let li (sub (sub cnt rel) (const u64 1)))
+        (if (and (str.eq (call dt_entry_name h li) name)
+                 (str.eq (call dt_entry_value h li) value))
+          (do (return rel)) (do))
+        (set rel (add rel (const u64 1)))))
+    (return (const u64 18446744073709551615)))
+
+  (fn dt_lookup_name
+    (doc "Find relative index of the newest entry with matching name, or U64_MAX.")
+    (params (h i64) (name string))
+    (ret u64)
+    (effects alloc)
+    (let cnt (call dt_count h))
+    (let rel (const u64 0))
+    (while (lt rel cnt)
+      (do
+        (let li (sub (sub cnt rel) (const u64 1)))
+        (if (str.eq (call dt_entry_name h li) name)
+          (do (return rel)) (do))
+        (set rel (add rel (const u64 1)))))
+    (return (const u64 18446744073709551615)))
+
+  (fn dt_free
+    (params (h i64))
+    (ret unit)
+    (effects alloc)
+    (let cnt (call dt_count h))
+    (let pv (call st_get_handle h (const u64 30)))
+    (let i (const u64 0))
+    (while (lt i cnt)
+      (do
+        (let p (call dt_entry_pos h i))
+        (call dt_unpin_entry h p)
+        (set i (add i (const u64 1)))))
+    (call st_set h (const u64 8) (const u64 0))
+    (call st_set64 h (const u64 6) (const u64 0))
+    (return (const unit)))
+
+  ;; ------------------------------------------------------------------
+  ;; Prefixed integer reader (RFC 7541 5.1 / RFC 9204 section 4.1.1)
+  ;; status: 0 incomplete, 1 ok, 2 overflow/invalid
+  ;; ------------------------------------------------------------------
+
+  (fn qpack_read_int
+    (doc "Read a prefixed integer from s[off..limit). status 0 incomplete, 1 ok, 2 overflow.")
+    (params (s string) (off u64) (limit u64) (prefix u64))
+    (ret u64_result)
+    (effects alloc)
+    (if (ge off limit)
+      (do
+        (return (make u64_result (field status (const i64 0)) (field err (const u64 0))
+                  (field value (const u64 0)) (field pos off)))) (do))
+    (let mask (sub (shl (const u64 1) prefix) (const u64 1)))
+    (let first (cast wrap u64 (str.byte_at s off)))
+    (let v (band first mask))
+    (if (lt v mask)
+      (do
+        (return (make u64_result (field status (const i64 1)) (field err (const u64 0))
+                  (field value v) (field pos (add off (const u64 1)))))) (do))
+    (let pos (add off (const u64 1)))
+    (let shift (const u64 0))
+    (let st (const i64 0))
+    (let maxv (const u64 4611686018427387903))
+    (while (and (eq st (const i64 0)) (lt pos limit))
+      (do
+        (let b (cast wrap u64 (str.byte_at s pos)))
+        (set pos (add pos (const u64 1)))
+        (let addv (band b (const u64 127)))
+        (if (or (ge shift (const u64 63))
+                (gt addv (shr (sub maxv v) shift)))
+          (do (set st (const i64 2)))
+          (do
+            (set v (add v (shl addv shift)))
+            (if (eq (band b (const u64 128)) (const u64 0))
+              (do (set st (const i64 1)))
+              (do (set shift (add shift (const u64 7)))))))))
+    (if (eq st (const i64 2))
+      (do
+        (return (make u64_result (field status (const i64 2)) (field err (const u64 0))
+                  (field value (const u64 0)) (field pos off)))) (do))
+    (if (eq st (const i64 1))
+      (do
+        (return (make u64_result (field status (const i64 1)) (field err (const u64 0))
+                  (field value v) (field pos pos)))) (do))
+    (return (make u64_result (field status (const i64 0)) (field err (const u64 0))
+              (field value (const u64 0)) (field pos off))))
+
+  ;; ------------------------------------------------------------------
+  ;; Byte queue helpers backed by a u32 vector (one element per byte)
+  ;; ------------------------------------------------------------------
+
+  (fn qv_put_byte
+    (inline)
+    (params (vh i64) (b u64))
+    (ret bool)
+    (effects alloc)
+    (return (vec.push_u32 vh (cast wrap u32 (band b (const u64 255))))))
+
+  (fn qv_put_int
+    (doc "Append a prefixed integer to a byte queue vector.")
+    (params (vh i64) (first u64) (value u64) (prefix u64))
+    (ret bool)
+    (effects alloc)
+    (let k (sub (shl (const u64 1) prefix) (const u64 1)))
+    (if (lt value k)
+      (do
+        (let b (bor (band first (bitnot k)) value))
+        (return (call qv_put_byte vh b)))
+      (do
+        (let b0 (bor (band first (bitnot k)) k))
+        (let ok0 (call qv_put_byte vh b0))
+        (let n (sub value k))
+        (let ok (const bool true))
+        (while (and ok (ge n (const u64 128)))
+          (do
+            (let low (band n (const u64 127)))
+            (set ok (call qv_put_byte vh (bor low (const u64 128))))
+            (set n (shr n (const u64 7)))))
+        (if ok
+          (do (set ok (call qv_put_byte vh n)))
+          (do))
+        (return (and ok0 ok)))))
+
+  (fn qv_put_string
+    (params (vh i64) (s string))
+    (ret bool)
+    (effects alloc)
+    (return (vec.append_str_u32 vh s)))
+
+  (fn qv_take_string
+    (doc "Move the queued bytes into a string and clear the queue.")
+    (params (vh i64))
+    (ret string)
+    (effects alloc)
+    (let n (vec.len_u32 vh))
+    (if (eq n (const u64 0)) (do (return "")) (do))
+    (let s (vec.slice_to_string_u32 vh (const u64 0) n))
+    (vec.clear_u32 vh)
+    (return s))
+
+  ;; ------------------------------------------------------------------
+  ;; Raw string reader helpers are in qpack_dec / qpack_enc because they
+  ;; need Huffman decoding and error-code selection.
+  ;; ------------------------------------------------------------------
+)

@@ -1,0 +1,31 @@
+(anl 1
+  (module angrpc.zlib)
+
+  ; Compatibility shim for angrpc/src/grpc_frame.anl, which imports "zlib.anl"
+  ; relative to its source directory (resolved via ANLANG_INCLUDE_PATH in the
+  ; standalone angrpc repository). Inside lib/vendor/angrpc this forwards to
+  ; std.zlib so std.grpc resolves without extra include paths.
+
+  (import "../../std/zlib.anl"
+    (only
+      (gzip_compress_or std_gzip_compress_or)
+      (gzip_decompress_or std_gzip_decompress_or)
+      (compress_or std_compress_or)
+      (decompress_or std_decompress_or)))
+
+  (fn gzip_compress_or
+    (params (data string) (level i64) (fallback string)) (ret string) (effects alloc)
+    (return (call std_gzip_compress_or data level fallback)))
+
+  (fn gzip_decompress_or
+    (params (data string) (max_out u64) (fallback string)) (ret string) (effects alloc)
+    (return (call std_gzip_decompress_or data max_out fallback)))
+
+  (fn compress_or
+    (params (data string) (level i64) (fallback string)) (ret string) (effects alloc)
+    (return (call std_compress_or data level fallback)))
+
+  (fn decompress_or
+    (params (data string) (max_out u64) (fallback string)) (ret string) (effects alloc)
+    (return (call std_decompress_or data max_out fallback)))
+)
