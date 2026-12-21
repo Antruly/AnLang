@@ -4,10 +4,10 @@
 Source and version: Python standard library `unicodedata`
 (`unicodedata.unidata_version`, currently 16.0.0 in the build environment)
 plus the Unicode 16.0.0 UCD property files vendored in `scripts/ucd/`
-(`GraphemeBreakProperty`, `emoji-data` Extended_Pictographic and
-`DerivedCoreProperties` Indic_Conjunct_Break).  The generated file records
-the exact Unicode version in its header comment.  No C tables, external
-modules, or hand-written ranges are used.
+(`GraphemeBreakProperty`, `WordBreakProperty`, `LineBreak`, `emoji-data`
+Extended_Pictographic and `DerivedCoreProperties` Indic_Conjunct_Break).
+The generated file records the exact Unicode version in its header comment.
+No C tables, external modules, or hand-written ranges are used.
 
 Generation method:
   * Properties are derived for every scalar and surrogate code point
@@ -40,10 +40,25 @@ Generation method:
   * Simple 1:1 case mappings use `str.upper()`, `str.lower()` and
     `str.casefold()` restricted to single-code-point results.  Multi-code-point
     full mappings (for example U+00DF -> "SS", U+0130 -> "i" + U+0307) and
-    context/locale-dependent mappings are intentionally omitted, so those
-    code points map to themselves.  Each table is sorted by source code point
-    and encodes `(source << 24) | target` as 12 lowercase ASCII hex digits;
+    context/locale-dependent mappings are intentionally omitted from the
+    simple tables.  Each simple table is sorted by source code point and
+    encodes `(source << 24) | target` as 12 lowercase ASCII hex digits;
     binary search is O(log n) and never scans the table linearly.
+  * Full Unicode case folding (UAX #44 / CaseFolding full status C+F) is also
+    derived from `str.casefold()`: every source whose single-code-point fold is
+    multi-code-point is stored in a sorted fixed-width helper table with three
+    21-bit target slots (`type 2 or 3`); there are 104 entries in Unicode
+    16.0.0 (for example U+00DF -> "ss", U+0130 -> "i" + U+0307).
+  * Word_Break properties come from the vendored `WordBreakProperty` file plus
+    `emoji-data` Extended_Pictographic and pack into contiguous ranges:
+    `(start << 6) | (wb << 1) | ep` (word class 0..18, ep flag bit 0).
+  * Line_Break properties come from the vendored `LineBreak` file plus
+    `emoji-data` and Python general category / East_Asian_Width:
+    `(start << 11) | (lb << 5) | flags` (line class 0..47; flag bit 0
+    East_Asian_Width F/W/H, bit 1 Extended_Pictographic && Cn, bit 2 Pi,
+    bit 3 Pf, bit 4 Mn/Mc).  Code points not listed default to XX except the
+    explicit ranges in LineBreak.txt, which already include the default ID/PR
+    assignments.
 
 Run from anywhere:
   python3 scripts/gen_unicode_data.py
@@ -77,6 +92,38 @@ INCB_CLASSES = {
     "Linker": 1,
     "Consonant": 2,
     "Extend": 3,
+}
+WORD_BREAK_CLASSES = {
+    "Other": 0,
+    "CR": 1,
+    "LF": 2,
+    "Newline": 3,
+    "Extend": 4,
+    "ZWJ": 5,
+    "Regional_Indicator": 6,
+    "Format": 7,
+    "Katakana": 8,
+    "Hebrew_Letter": 9,
+    "ALetter": 10,
+    "Single_Quote": 11,
+    "Double_Quote": 12,
+    "MidNumLet": 13,
+    "MidLetter": 14,
+    "MidNum": 15,
+    "Numeric": 16,
+    "ExtendNumLet": 17,
+    "WSegSpace": 18,
+}
+LINE_BREAK_CLASSES = {
+    "BK": 0, "CM": 1, "CR": 2, "GL": 3, "LF": 4, "NL": 5, "SP": 6,
+    "WJ": 7, "ZW": 8, "ZWJ": 9,
+    "AI": 10, "AK": 11, "AL": 12, "AP": 13, "AS": 14, "B2": 15,
+    "BA": 16, "BB": 17, "CB": 18, "CJ": 19, "CL": 20, "CP": 21,
+    "EB": 22, "EM": 23, "EX": 24, "H2": 25, "H3": 26, "HL": 27,
+    "HY": 28, "ID": 29, "IN": 30, "IS": 31, "JL": 32, "JT": 33,
+    "JV": 34, "NS": 35, "NU": 36, "OP": 37, "PO": 38, "PR": 39,
+    "QU": 40, "RI": 41, "SA": 42, "SG": 43, "SY": 44, "VF": 45,
+    "VI": 46, "XX": 47,
 }
 
 WHITESPACE = frozenset(
@@ -353,15 +400,162 @@ def build_composition_table() -> tuple[str, int]:
     return table, len(entries)
 
 
+def build_word_table() -> tuple[str, int]:
+    wb = bytearray(0x110000)
+    ep = bytearray(0x110000)
+    for lo, hi, rest in parse_ucd_ranges(UCD_DIR / f"WordBreakProperty-{UCD_VERSION}.txt"):
+        value = WORD_BREAK_CLASSES[rest[0]]
+        wb[lo:hi + 1] = bytes([value]) * (hi - lo + 1)
+    for lo, hi, rest in parse_ucd_ranges(
+        UCD_DIR / f"emoji-data-{UCD_VERSION}.txt",
+        lambda parts: len(parts) > 1 and parts[1] == "Extended_Pictographic",
+    ):
+        ep[lo:hi + 1] = b"\x01" * (hi - lo + 1)
+    # Spot-check representative code points from every Word_Break family.
+    assert wb[0x000D] == WORD_BREAK_CLASSES["CR"]
+    assert wb[0x000A] == WORD_BREAK_CLASSES["LF"]
+    assert wb[0x000B] == WORD_BREAK_CLASSES["Newline"]
+    assert wb[0x0308] == WORD_BREAK_CLASSES["Extend"]
+    assert wb[0x200D] == WORD_BREAK_CLASSES["ZWJ"]
+    assert wb[0x1F1E6] == WORD_BREAK_CLASSES["Regional_Indicator"]
+    assert wb[0x00AD] == WORD_BREAK_CLASSES["Format"]
+    assert wb[0x3031] == WORD_BREAK_CLASSES["Katakana"]
+    assert wb[0x05D0] == WORD_BREAK_CLASSES["Hebrew_Letter"]
+    assert wb[0x0041] == WORD_BREAK_CLASSES["ALetter"]
+    assert wb[0x0027] == WORD_BREAK_CLASSES["Single_Quote"]
+    assert wb[0x0022] == WORD_BREAK_CLASSES["Double_Quote"]
+    assert wb[0x002E] == WORD_BREAK_CLASSES["MidNumLet"]
+    assert wb[0x003A] == WORD_BREAK_CLASSES["MidLetter"]
+    assert wb[0x002C] == WORD_BREAK_CLASSES["MidNum"]
+    assert wb[0x0030] == WORD_BREAK_CLASSES["Numeric"]
+    assert wb[0x005F] == WORD_BREAK_CLASSES["ExtendNumLet"]
+    assert wb[0x0020] == WORD_BREAK_CLASSES["WSegSpace"]
+    assert ep[0x231A] and ep[0x1F600] and not ep[0x0041]
+
+    def state(cp: int) -> int:
+        return (wb[cp] << 1) | ep[cp]
+
+    records: list[str] = []
+    start = 0
+    last = state(0)
+    for cp in range(1, 0x110000):
+        cur = state(cp)
+        if cur != last:
+            records.append(f"{(start << 6) | last:08x}")
+            start = cp
+            last = cur
+    records.append(f"{(start << 6) | last:08x}")
+    parsed = [(int(r, 16) >> 6, int(r, 16) & 63) for r in records]
+    assert parsed[0][0] == 0
+    assert all(len(r) == 8 for r in records)
+    assert all(parsed[i - 1][0] < parsed[i][0] for i in range(1, len(parsed)))
+    assert parsed[0][1] == (WORD_BREAK_CLASSES["Other"] << 1)
+    return "".join(records), len(records)
+
+
+def build_line_table() -> tuple[str, int]:
+    lb = bytearray([LINE_BREAK_CLASSES["XX"]]) * 0x110000
+    ep = bytearray(0x110000)
+    for lo, hi, rest in parse_ucd_ranges(UCD_DIR / f"LineBreak-{UCD_VERSION}.txt"):
+        value = LINE_BREAK_CLASSES[rest[0]]
+        lb[lo:hi + 1] = bytes([value]) * (hi - lo + 1)
+    for lo, hi, rest in parse_ucd_ranges(
+        UCD_DIR / f"emoji-data-{UCD_VERSION}.txt",
+        lambda parts: len(parts) > 1 and parts[1] == "Extended_Pictographic",
+    ):
+        ep[lo:hi + 1] = b"\x01" * (hi - lo + 1)
+    assert lb[0x000A] == LINE_BREAK_CLASSES["LF"]
+    assert lb[0x000D] == LINE_BREAK_CLASSES["CR"]
+    assert lb[0x0020] == LINE_BREAK_CLASSES["SP"]
+    assert lb[0x0041] == LINE_BREAK_CLASSES["AL"]
+    assert lb[0x3000] == LINE_BREAK_CLASSES["BA"]
+    assert lb[0x4E00] == LINE_BREAK_CLASSES["ID"]
+    assert lb[0x0308] == LINE_BREAK_CLASSES["CM"]
+    assert lb[0x200D] == LINE_BREAK_CLASSES["ZWJ"]
+    assert lb[0x0E31] == LINE_BREAK_CLASSES["SA"]  # Thai MAI HAN-AKAT (Mn)
+    assert lb[0x102B] == LINE_BREAK_CLASSES["SA"]  # Myanmar VOWEL SIGN TALL AA (Mc)
+    assert lb[0x0E01] == LINE_BREAK_CLASSES["SA"]  # Thai character KO KAI (Lo)
+    assert lb[0x1F600] == LINE_BREAK_CLASSES["ID"]
+
+    def state(cp: int) -> int:
+        ch = chr(cp)
+        cat = unicodedata.category(ch)
+        flags = 0
+        if unicodedata.east_asian_width(ch) in ("F", "W", "H"):
+            flags |= 1
+        if ep[cp] and cat == "Cn":
+            flags |= 2
+        if cat == "Pi":
+            flags |= 4
+        if cat == "Pf":
+            flags |= 8
+        if cat in ("Mn", "Mc"):
+            flags |= 16
+        return (lb[cp] << 5) | flags
+
+    assert state(0x4E00) & 1 and not (state(0x0041) & 1)
+    assert state(0x00AB) & 4 and state(0x00BB) & 8
+    assert state(0x093E) & 16
+    assert state(0x1F600) & 2 == 0  # assigned emoji, not Cn
+    records: list[str] = []
+    start = 0
+    last = state(0)
+    for cp in range(1, 0x110000):
+        cur = state(cp)
+        if cur != last:
+            records.append(f"{(start << 11) | last:08x}")
+            start = cp
+            last = cur
+    records.append(f"{(start << 11) | last:08x}")
+    parsed = [(int(r, 16) >> 11, int(r, 16) & 2047) for r in records]
+    assert parsed[0][0] == 0
+    assert all(len(r) == 8 for r in records)
+    assert all(parsed[i - 1][0] < parsed[i][0] for i in range(1, len(parsed)))
+    # Ensure record packing never overflows 32-bit fixed width.
+    assert all(int(r, 16) < (1 << 32) for r in records)
+    return "".join(records), len(records)
+
+
+def build_fold_full_table() -> tuple[str, int]:
+    entries: list[tuple[int, int, int, int]] = []
+    for cp in range(0x110000):
+        mapped = chr(cp).casefold()
+        if len(mapped) == 1:
+            continue
+        assert len(mapped) in (2, 3), (hex(cp), mapped)
+        cps = [ord(c) for c in mapped]
+        while len(cps) < 3:
+            cps.append(0)
+        assert cps[0] != 0
+        entries.append((cp, cps[0], cps[1], cps[2]))
+    assert len(entries) == 104, len(entries)
+    assert [e[0] for e in entries] == sorted(e[0] for e in entries)
+    by_cp = {e[0]: e[1:] for e in entries}
+    assert by_cp[0x00DF] == (0x0073, 0x0073, 0)
+    assert by_cp[0x0130] == (0x0069, 0x0307, 0)
+    assert by_cp[0x1E9E] == (0x0073, 0x0073, 0)
+    assert by_cp[0xFB03] == (0x0066, 0x0066, 0x0069)
+    assert by_cp[0x0390] == (0x03B9, 0x0308, 0x0301)
+    table = "".join(f"{cp:06x}{d1:06x}{d2:06x}{d3:06x}" for cp, d1, d2, d3 in entries)
+    assert len(table) == len(entries) * 24
+    for idx in range(0, len(table), 24):
+        src = int(table[idx:idx + 6], 16)
+        if idx:
+            prev = int(table[idx - 24:idx - 18], 16)
+            assert prev < src
+    return table, len(entries)
+
+
 def template(version: str, props_tbl: str, upper_tbl: str,
              lower_tbl: str, fold_tbl: str, grapheme_tbl: str,
-             decomp_tbl: str, ccc_tbl: str, compose_tbl: str) -> str:
+             decomp_tbl: str, ccc_tbl: str, compose_tbl: str,
+             word_tbl: str, line_tbl: str, fold_full_tbl: str) -> str:
     return f'''(anl 1
   (module std.unicode_data)
 
   ; Generated by scripts/gen_unicode_data.py. Do not edit by hand.
   ; Source: Python unicodedata {version} (Unicode {version}) and vendored
-  ;   Unicode {version} UCD grapheme data under scripts/ucd/.
+  ;   Unicode {version} UCD grapheme/word/line data under scripts/ucd/.
   ; Property table: sorted contiguous ranges, 8 ASCII hex chars per record:
   ;   (start << 10) | (category << 5) | flags
   ; Category codes: 0 Cn, 1 Lu, 2 Ll, 3 Lt, 4 Lm, 5 Lo, 6 Mn, 7 Mc,
@@ -385,6 +579,26 @@ def template(version: str, props_tbl: str, upper_tbl: str,
   ; Combining class table: sorted contiguous ranges, 8 hex chars per record:
   ;   (start << 8) | ccc.
   ; Composition table: sorted 18-hex-char triples (a, b, composite).
+  ; Full case-folding table: sorted 24-hex-char records
+  ;   (source, d1, d2, d3), d2/d3 == 0 when shorter; only multi-codepoint
+  ;   full folds (CaseFolding status C+F beyond simple 1:1) are stored.
+  ; Word table: sorted contiguous ranges, 8 ASCII hex chars per record:
+  ;   (start << 6) | (wb << 1) | ep
+  ; Word_Break codes: 0 Other, 1 CR, 2 LF, 3 Newline, 4 Extend, 5 ZWJ,
+  ;   6 Regional_Indicator, 7 Format, 8 Katakana, 9 Hebrew_Letter,
+  ;   10 ALetter, 11 Single_Quote, 12 Double_Quote, 13 MidNumLet,
+  ;   14 MidLetter, 15 MidNum, 16 Numeric, 17 ExtendNumLet, 18 WSegSpace.
+  ; Word flags: bit 0 Extended_Pictographic.
+  ; Line table: sorted contiguous ranges, 8 ASCII hex chars per record:
+  ;   (start << 11) | (lb << 5) | flags
+  ; Line_Break codes: 0 BK, 1 CM, 2 CR, 3 GL, 4 LF, 5 NL, 6 SP, 7 WJ,
+  ;   8 ZW, 9 ZWJ, 10 AI, 11 AK, 12 AL, 13 AP, 14 AS, 15 B2, 16 BA,
+  ;   17 BB, 18 CB, 19 CJ, 20 CL, 21 CP, 22 EB, 23 EM, 24 EX, 25 H2,
+  ;   26 H3, 27 HL, 28 HY, 29 ID, 30 IN, 31 IS, 32 JL, 33 JT, 34 JV,
+  ;   35 NS, 36 NU, 37 OP, 38 PO, 39 PR, 40 QU, 41 RI, 42 SA, 43 SG,
+  ;   44 SY, 45 VF, 46 VI, 47 XX.
+  ; Line flags: 1 East_Asian_Width F/W/H, 2 Extended_Pictographic && Cn,
+  ;   4 General_Category Pi, 8 Pf, 16 Mn/Mc.
 
   (fn props_table
     (private)
@@ -415,6 +629,24 @@ def template(version: str, props_tbl: str, upper_tbl: str,
     (doc "generated sorted grapheme break property range table string")
     (params) (ret string) (effects)
     (return "{grapheme_tbl}"))
+
+  (fn fold_full_table
+    (private)
+    (doc "generated sorted multi-codepoint full case-folding table string")
+    (params) (ret string) (effects)
+    (return "{fold_full_tbl}"))
+
+  (fn word_table
+    (private)
+    (doc "generated sorted word break property range table string")
+    (params) (ret string) (effects)
+    (return "{word_tbl}"))
+
+  (fn line_table
+    (private)
+    (doc "generated sorted line break property range table string")
+    (params) (ret string) (effects)
+    (return "{line_tbl}"))
 
   (fn decomp_table
     (private)
@@ -572,6 +804,52 @@ def template(version: str, props_tbl: str, upper_tbl: str,
     (params (cp u32)) (ret u32) (effects)
     (return (call lookup_case (call fold_table) cp)))
 
+  (fn fold_full_packed
+    (doc "packed multi-codepoint full case-fold for cp: d1 | (d2 << 21) | (d3 << 42), 0 when only simple 1:1 folding applies; out of range returns 0")
+    (params (cp u32)) (ret u64) (effects)
+    (if (gt cp (const u32 1114111)) (do (return (const u64 0))) (do))
+    (let t (call fold_full_table))
+    (let total (match (div (str.len t) (const u64 24))
+                 (ok v) v
+                 (err) (const u64 0)))
+    (let lo (const u64 0))
+    (let hi total)
+    (let mid (const u64 0))
+    (let off (const u64 0))
+    (let key (const u32 0))
+    (let d1 (const u32 0))
+    (let d2 (const u32 0))
+    (let d3 (const u32 0))
+    (while (lt lo hi) (do
+      (set mid (shr (add lo hi) (const u64 1)))
+      (set off (mul mid (const u64 24)))
+      (set key (call hex6 t off))
+      (if (lt key cp)
+        (do (set lo (add mid (const u64 1))))
+        (do
+          (if (gt key cp)
+            (do (set hi mid))
+            (do
+              (set d1 (call hex6 t (add off (const u64 6))))
+              (set d2 (call hex6 t (add off (const u64 12))))
+              (set d3 (call hex6 t (add off (const u64 18))))
+              (return (bor (cast wrap u64 d1)
+                        (bor (shl (cast wrap u64 d2) (const u64 21))
+                             (shl (cast wrap u64 d3) (const u64 42)))))))))))
+    (return (const u64 0)))
+
+  (fn word_props
+    (doc "packed word break properties for cp: (wb << 1) | flags (bit 0 Extended_Pictographic); out of range returns 0")
+    (params (cp u32)) (ret u32) (effects)
+    (if (gt cp (const u32 1114111)) (do (return (const u32 0))) (do))
+    (return (call range_lookup_u32 (call word_table) cp (const u32 6) (const u32 63))))
+
+  (fn line_props
+    (doc "packed line break properties for cp: (lb << 5) | flags (1 East_Asian_Width F/W/H, 2 Extended_Pictographic && Cn, 4 Pi, 8 Pf, 16 Mn/Mc); out of range returns XX (47 << 5)")
+    (params (cp u32)) (ret u32) (effects)
+    (if (gt cp (const u32 1114111)) (do (return (const u32 {LINE_BREAK_CLASSES["XX"] << 5}))) (do))
+    (return (call range_lookup_u32 (call line_table) cp (const u32 11) (const u32 2047))))
+
   (fn grapheme_props
     (doc "packed grapheme properties for cp: (gcb << 6) | (incb << 4) | flags (bit 0 Extended_Pictographic); out of range returns 0")
     (params (cp u32)) (ret u32) (effects)
@@ -659,6 +937,9 @@ def main() -> None:
     decomp_tbl, decomp_count = build_decomp_table()
     ccc_tbl, ccc_ranges = build_ccc_table()
     compose_tbl, compose_count = build_composition_table()
+    word_tbl, word_ranges = build_word_table()
+    line_tbl, line_ranges = build_line_table()
+    fold_full_tbl, fold_full_count = build_fold_full_table()
     # Cross-check expected simple-mapping behavior before emitting.
     upper_map = dict(upper)
     lower_map = dict(lower)
@@ -672,12 +953,14 @@ def main() -> None:
     assert lower_map.get(0x10400) == 0x10428
     assert len(decomp_tbl) == decomp_count * 18
     assert len(compose_tbl) == compose_count * 18
+    assert len(fold_full_tbl) == fold_full_count * 24
 
     out = Path(__file__).resolve().parents[1] / "lib" / "std" / "unicode_data.anl"
     out.write_text(
         template(version, props_tbl, encode_case_table(upper),
                  encode_case_table(lower), encode_case_table(fold),
-                 grapheme_tbl, decomp_tbl, ccc_tbl, compose_tbl),
+                 grapheme_tbl, decomp_tbl, ccc_tbl, compose_tbl,
+                 word_tbl, line_tbl, fold_full_tbl),
         encoding="utf-8",
     )
     print(
@@ -686,7 +969,9 @@ def main() -> None:
         f"{len(upper)} upper, {len(lower)} lower, {len(fold)} fold pairs, "
         f"{grapheme_ranges} grapheme ranges, "
         f"{decomp_count} canonical decompositions, "
-        f"{ccc_ranges} ccc ranges, {compose_count} compositions)"
+        f"{ccc_ranges} ccc ranges, {compose_count} compositions, "
+        f"{fold_full_count} full fold entries, "
+        f"{word_ranges} word ranges, {line_ranges} line ranges)"
     )
 
 

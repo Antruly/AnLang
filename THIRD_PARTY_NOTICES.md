@@ -14,7 +14,7 @@ Nothing here relicenses third-party components.
 | anhttp2 (HTTP/2 frames, HPACK and connection) | `lib/vendor/anhttp2/` | MIT | Antruly | [Antruly/anhttp2](https://github.com/Antruly/anhttp2) |
 | anhttp3 (HTTP/3 frames, QPACK, Huffman and connection) | `lib/vendor/anhttp3/` | MIT | Antruly | [Antruly/anhttp3](https://github.com/Antruly/anhttp3) |
 | angrpc (gRPC framing and protobuf codec) | `lib/vendor/angrpc/` | MIT | Antruly | [Antruly/angrpc](https://github.com/Antruly/angrpc) |
-| Unicode Character Database data files (grapheme break properties, emoji data, Indic_Conjunct_Break excerpt, GraphemeBreakTest) | `scripts/ucd/` | Unicode License v3 (see https://www.unicode.org/license.txt) | Unicode, Inc. | [Unicode 16.0.0 UCD](https://www.unicode.org/Public/16.0.0/ucd/) |
+| Unicode Character Database data files (grapheme/word/line break properties, emoji data, Indic_Conjunct_Break excerpt, GraphemeBreakTest, WordBreakTest, LineBreakTest, CaseFolding) | `scripts/ucd/` | Unicode License v3 (see https://www.unicode.org/license.txt) | Unicode, Inc. | [Unicode 16.0.0 UCD](https://www.unicode.org/Public/16.0.0/ucd/) |
 
 anjson is maintained as a standalone repository. The standard library vendors
 `src/anjson.anl` (with a file-header commit marker) and re-exports it through

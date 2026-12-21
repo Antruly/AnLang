@@ -93,7 +93,8 @@ providers.
 - **Data:** `json` (pure AnLang SIMD DOM + validator, vendored from
   [Antruly/anjson](https://github.com/Antruly/anjson) and re-exported by a thin adapter), `map`,
   `set`, `hash`, `codec`, `utf8` (strict UTF-8/UTF-16/UTF-32, case/property helpers,
-  UAX #29 extended grapheme clusters, Unicode 16.0.0 NFC/NFD normalization),
+  full case folding, UAX #29 extended grapheme clusters and word boundaries,
+  UAX #14 default line breaking, Unicode 16.0.0 NFC/NFD normalization),
   `unicode_data`
 - **Security:** `crypto` (OpenSSL/mbedTLS providers, SHA/HMAC/AES-GCM/PBKDF2/random),
   `tls`

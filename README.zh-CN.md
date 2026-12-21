@@ -81,7 +81,8 @@ MCP 服务器与 VS Code 扩展 —— 位于
 - **系统：** `fs`、`path`、`process`、`args`、`env`、`time`、`random`、`errno`
 - **数据：** `json`（纯 AnLang SIMD DOM + 校验器，vendored 自
   [Antruly/anjson](https://github.com/Antruly/anjson)，由薄适配层重新导出）、`map`、`set`、`hash`、
-  `codec`、`utf8`（严格 UTF-8/UTF-16/UTF-32、大小写/属性、UAX #29 扩展字素簇、
+  `codec`、`utf8`（严格 UTF-8/UTF-16/UTF-32、大小写/属性、完整大小写折叠、
+  UAX #29 扩展字素簇与单词边界、UAX #14 默认行边界、
   Unicode 16.0.0 NFC/NFD 规范化）、`unicode_data`
 - **安全：** `crypto`（OpenSSL/mbedTLS provider，SHA/HMAC/AES-GCM/PBKDF2/random）、
   `tls`
