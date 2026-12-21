@@ -102,6 +102,43 @@
       (pointer_escape anjson_pointer_escape)
       (pointer_unescape_or anjson_pointer_unescape_or)
       (pointer_join_or anjson_pointer_join_or)
+      (pointer_type anjson_pointer_type)
+      (pointer_len anjson_pointer_len)
+      (pointer_u64 anjson_pointer_u64)
+      (pointer_i64 anjson_pointer_i64)
+      (pointer_f64 anjson_pointer_f64)
+      (pointer_bool anjson_pointer_bool)
+      (pointer_string anjson_pointer_string)
+      (dom_new anjson_dom_new)
+      (dom_reset anjson_dom_reset)
+      (dom_set_null anjson_dom_set_null)
+      (dom_set_bool anjson_dom_set_bool)
+      (dom_set_u64 anjson_dom_set_u64)
+      (dom_set_i64 anjson_dom_set_i64)
+      (dom_set_f64 anjson_dom_set_f64)
+      (dom_set_string anjson_dom_set_string)
+      (dom_set_array anjson_dom_set_array)
+      (dom_set_object anjson_dom_set_object)
+      (dom_array_push_null anjson_dom_array_push_null)
+      (dom_array_push_bool anjson_dom_array_push_bool)
+      (dom_array_push_u64 anjson_dom_array_push_u64)
+      (dom_array_push_i64 anjson_dom_array_push_i64)
+      (dom_array_push_f64 anjson_dom_array_push_f64)
+      (dom_array_push_string anjson_dom_array_push_string)
+      (dom_array_push_array anjson_dom_array_push_array)
+      (dom_array_push_object anjson_dom_array_push_object)
+      (dom_object_put_null anjson_dom_object_put_null)
+      (dom_object_put_bool anjson_dom_object_put_bool)
+      (dom_object_put_u64 anjson_dom_object_put_u64)
+      (dom_object_put_i64 anjson_dom_object_put_i64)
+      (dom_object_put_f64 anjson_dom_object_put_f64)
+      (dom_object_put_string anjson_dom_object_put_string)
+      (dom_object_put_array anjson_dom_object_put_array)
+      (dom_object_put_object anjson_dom_object_put_object)
+      (dom_array_remove anjson_dom_array_remove)
+      (dom_object_remove anjson_dom_object_remove)
+      (dom_compact_or anjson_dom_compact_or)
+      (dom_pretty_or anjson_dom_pretty_or)
     ))
 
   (fn hex_digit
@@ -488,5 +525,191 @@
     (doc "append an escaped reference token to a valid RFC 6901 JSON Pointer; invalid pointer or NUL in either argument returns fallback")
     (params (pointer string) (token string) (fallback string)) (ret string) (effects alloc)
     (return (call anjson_pointer_join_or pointer token fallback)))
+
+
+  (fn pointer_type
+    (doc "RFC 6901 JSON Pointer lookup returning type code (0 missing/invalid, 1..7 kinds)")
+    (params (h i64) (pointer string)) (ret u32) (effects alloc)
+    (return (call anjson_pointer_type h pointer)))
+
+  (fn pointer_len
+    (doc "RFC 6901 JSON Pointer lookup returning container child count or -1")
+    (params (h i64) (pointer string)) (ret i64) (effects alloc)
+    (return (call anjson_pointer_len h pointer)))
+
+  (fn pointer_u64
+    (doc "RFC 6901 JSON Pointer lookup of a non-negative integer with fallback")
+    (params (h i64) (pointer string) (fallback u64)) (ret u64) (effects alloc)
+    (return (call anjson_pointer_u64 h pointer fallback)))
+
+  (fn pointer_i64
+    (doc "RFC 6901 JSON Pointer lookup of a signed integer with fallback")
+    (params (h i64) (pointer string) (fallback i64)) (ret i64) (effects alloc)
+    (return (call anjson_pointer_i64 h pointer fallback)))
+
+  (fn pointer_f64
+    (doc "RFC 6901 JSON Pointer lookup of a real or integer value as f64 with fallback")
+    (params (h i64) (pointer string) (fallback f64)) (ret f64) (effects alloc)
+    (return (call anjson_pointer_f64 h pointer fallback)))
+
+  (fn pointer_bool
+    (doc "RFC 6901 JSON Pointer lookup of a boolean with fallback")
+    (params (h i64) (pointer string) (fallback bool)) (ret bool) (effects alloc)
+    (return (call anjson_pointer_bool h pointer fallback)))
+
+  (fn pointer_string
+    (doc "RFC 6901 JSON Pointer lookup of a string with fallback")
+    (params (h i64) (pointer string) (fallback string)) (ret string) (effects alloc)
+    (return (call anjson_pointer_string h pointer fallback)))
+
+  (fn dom_new
+    (doc "create a DOM handle with a null root (opaque i64, 0 on allocation failure); caller releases with free_handle")
+    (params) (ret i64) (effects alloc)
+    (return (call anjson_dom_new)))
+
+  (fn dom_reset
+    (doc "reset a DOM handle to a null root, releasing decoded strings, pinned source and caches while keeping the handle valid")
+    (params (h i64)) (ret bool) (effects alloc)
+    (return (call anjson_dom_reset h)))
+
+  (fn dom_set_null
+    (doc "replace the value at path with null (false for invalid handle or missing path)")
+    (params (h i64) (path string)) (ret bool) (effects alloc)
+    (return (call anjson_dom_set_null h path)))
+
+  (fn dom_set_bool
+    (doc "replace the value at path with a boolean")
+    (params (h i64) (path string) (value bool)) (ret bool) (effects alloc)
+    (return (call anjson_dom_set_bool h path value)))
+
+  (fn dom_set_u64
+    (doc "replace the value at path with an unsigned integer")
+    (params (h i64) (path string) (value u64)) (ret bool) (effects alloc)
+    (return (call anjson_dom_set_u64 h path value)))
+
+  (fn dom_set_i64
+    (doc "replace the value at path with a signed integer")
+    (params (h i64) (path string) (value i64)) (ret bool) (effects alloc)
+    (return (call anjson_dom_set_i64 h path value)))
+
+  (fn dom_set_f64
+    (doc "replace the value at path with a finite floating-point number")
+    (params (h i64) (path string) (value f64)) (ret bool) (effects alloc)
+    (return (call anjson_dom_set_f64 h path value)))
+
+  (fn dom_set_string
+    (doc "replace the value at path with a valid UTF-8 string, escaped when serialized")
+    (params (h i64) (path string) (value string)) (ret bool) (effects alloc)
+    (return (call anjson_dom_set_string h path value)))
+
+  (fn dom_set_array
+    (doc "replace the value at path with an empty array")
+    (params (h i64) (path string)) (ret bool) (effects alloc)
+    (return (call anjson_dom_set_array h path)))
+
+  (fn dom_set_object
+    (doc "replace the value at path with an empty object")
+    (params (h i64) (path string)) (ret bool) (effects alloc)
+    (return (call anjson_dom_set_object h path)))
+
+  (fn dom_array_push_null
+    (doc "append null to the array at path")
+    (params (h i64) (path string)) (ret bool) (effects alloc)
+    (return (call anjson_dom_array_push_null h path)))
+
+  (fn dom_array_push_bool
+    (doc "append a boolean to the array at path")
+    (params (h i64) (path string) (value bool)) (ret bool) (effects alloc)
+    (return (call anjson_dom_array_push_bool h path value)))
+
+  (fn dom_array_push_u64
+    (doc "append an unsigned integer to the array at path")
+    (params (h i64) (path string) (value u64)) (ret bool) (effects alloc)
+    (return (call anjson_dom_array_push_u64 h path value)))
+
+  (fn dom_array_push_i64
+    (doc "append a signed integer to the array at path")
+    (params (h i64) (path string) (value i64)) (ret bool) (effects alloc)
+    (return (call anjson_dom_array_push_i64 h path value)))
+
+  (fn dom_array_push_f64
+    (doc "append a finite floating-point number to the array at path")
+    (params (h i64) (path string) (value f64)) (ret bool) (effects alloc)
+    (return (call anjson_dom_array_push_f64 h path value)))
+
+  (fn dom_array_push_string
+    (doc "append a valid UTF-8 string to the array at path")
+    (params (h i64) (path string) (value string)) (ret bool) (effects alloc)
+    (return (call anjson_dom_array_push_string h path value)))
+
+  (fn dom_array_push_array
+    (doc "append an empty array to the array at path")
+    (params (h i64) (path string)) (ret bool) (effects alloc)
+    (return (call anjson_dom_array_push_array h path)))
+
+  (fn dom_array_push_object
+    (doc "append an empty object to the array at path")
+    (params (h i64) (path string)) (ret bool) (effects alloc)
+    (return (call anjson_dom_array_push_object h path)))
+
+  (fn dom_object_put_null
+    (doc "set object member key at path to null, replacing an existing member or appending a new one")
+    (params (h i64) (path string) (key string)) (ret bool) (effects alloc)
+    (return (call anjson_dom_object_put_null h path key)))
+
+  (fn dom_object_put_bool
+    (doc "set object member key at path to a boolean")
+    (params (h i64) (path string) (key string) (value bool)) (ret bool) (effects alloc)
+    (return (call anjson_dom_object_put_bool h path key value)))
+
+  (fn dom_object_put_u64
+    (doc "set object member key at path to an unsigned integer")
+    (params (h i64) (path string) (key string) (value u64)) (ret bool) (effects alloc)
+    (return (call anjson_dom_object_put_u64 h path key value)))
+
+  (fn dom_object_put_i64
+    (doc "set object member key at path to a signed integer")
+    (params (h i64) (path string) (key string) (value i64)) (ret bool) (effects alloc)
+    (return (call anjson_dom_object_put_i64 h path key value)))
+
+  (fn dom_object_put_f64
+    (doc "set object member key at path to a finite floating-point number")
+    (params (h i64) (path string) (key string) (value f64)) (ret bool) (effects alloc)
+    (return (call anjson_dom_object_put_f64 h path key value)))
+
+  (fn dom_object_put_string
+    (doc "set object member key at path to a valid UTF-8 string")
+    (params (h i64) (path string) (key string) (value string)) (ret bool) (effects alloc)
+    (return (call anjson_dom_object_put_string h path key value)))
+
+  (fn dom_object_put_array
+    (doc "set object member key at path to an empty array")
+    (params (h i64) (path string) (key string)) (ret bool) (effects alloc)
+    (return (call anjson_dom_object_put_array h path key)))
+
+  (fn dom_object_put_object
+    (doc "set object member key at path to an empty object")
+    (params (h i64) (path string) (key string)) (ret bool) (effects alloc)
+    (return (call anjson_dom_object_put_object h path key)))
+
+  (fn dom_array_remove
+    (doc "remove element at index from the array at path")
+    (params (h i64) (path string) (index u64)) (ret bool) (effects alloc)
+    (return (call anjson_dom_array_remove h path index)))
+
+  (fn dom_object_remove
+    (doc "remove object member key from the object at path")
+    (params (h i64) (path string) (key string)) (ret bool) (effects alloc)
+    (return (call anjson_dom_object_remove h path key)))
+
+  (fn dom_compact_or
+    (doc "serialize a DOM handle to compact JSON; invalid handle returns fallback")
+    (params (h i64) (fallback string)) (ret string) (effects alloc)
+    (return (call anjson_dom_compact_or h fallback)))
+
+  (fn dom_pretty_or
+    (doc "serialize a DOM handle to JSON with per-level indent spaces (0..8); invalid handle or indent returns fallback")
+    (params (h i64) (indent u32) (fallback string)) (ret string) (effects alloc)
+    (return (call anjson_dom_pretty_or h indent fallback)))
 
 )
