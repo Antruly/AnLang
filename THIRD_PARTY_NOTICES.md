@@ -9,6 +9,7 @@ Nothing here relicenses third-party components.
 | Component | Location | Licence | Author | Source |
 | --- | --- | --- | --- | --- |
 | anjson (JSON DOM/validator/writer) | `lib/vendor/anjson/anjson.anl` | MIT | Antruly | [Antruly/anjson](https://github.com/Antruly/anjson) |
+| anio (async event loop, op model, TCP/UDP/pipe helpers) | `lib/vendor/anio/` | MIT | Antruly | [Antruly/anio](https://github.com/Antruly/anio) |
 | anhttp1 (HTTP/1.1 parser and chunked decoder) | `lib/vendor/anhttp1/` | MIT | Antruly | [Antruly/anhttp1](https://github.com/Antruly/anhttp1) |
 | anhttp2 (HTTP/2 frames, HPACK and connection) | `lib/vendor/anhttp2/` | MIT | Antruly | [Antruly/anhttp2](https://github.com/Antruly/anhttp2) |
 | anhttp3 (HTTP/3 frames, QPACK, Huffman and connection) | `lib/vendor/anhttp3/` | MIT | Antruly | [Antruly/anhttp3](https://github.com/Antruly/anhttp3) |
@@ -20,6 +21,12 @@ anjson is maintained as a standalone repository. The standard library vendors
 `scripts/vendor_anjson.sh`. Other standard-library modules are written in
 AnLang and call runtime providers implemented in
 [Antruly/AnLangCode](https://github.com/Antruly/AnLangCode).
+
+`std.anio`, `std.anio_tcp`, `std.anio_udp`, `std.anio_pipe` and
+`std.anio_op_tcp` are thin adapters over the vendored copies of
+`Antruly/anio/src/{anio,anio_tcp,anio_udp,anio_pipe,anio_op_tcp}.anl`
+(with per-file commit markers). Sync them with `scripts/vendor_anio.sh`,
+which also regenerates the five adapters.
 
 `std.http1`, `std.http2`, `std.http3` and `std.grpc` are thin adapters over the
 vendored copies of `Antruly/anhttp1/src/*.anl`, `Antruly/anhttp2/src/*.anl`,

@@ -85,8 +85,9 @@ MCP 服务器与 VS Code 扩展 —— 位于
 - **安全：** `crypto`（OpenSSL/mbedTLS provider，SHA/HMAC/AES-GCM/PBKDF2/random）、
   `tls`
 - **网络与并发：** `net`（TCP/UDP/DNS）、`async`（epoll/timerfd）、
-  `anio`（异步事件循环与定时器，vendored 自
-  [Antruly/anio](https://github.com/Antruly/anio)，由薄适配层重新导出）、
+  `anio`（异步事件循环、op 模型、TCP/UDP/pipe 辅助与 op-TCP 提交，vendored 自
+  [Antruly/anio](https://github.com/Antruly/anio)，由 `std.anio`/`std.anio_tcp`/
+  `std.anio_udp`/`std.anio_pipe`/`std.anio_op_tcp` 薄适配层重新导出）、
   `coro`（自研无栈协程）
 - **协议：** `http1`（HTTP/1.1 报文头解析器与 chunked 解码器，vendored 自
   [Antruly/anhttp1](https://github.com/Antruly/anhttp1)，由薄适配层重新导出）、

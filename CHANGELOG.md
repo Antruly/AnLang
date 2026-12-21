@@ -10,6 +10,11 @@ Entries are generated from conventional commit subjects.
 
 ### Changed
 
+- Re-synced `lib/vendor/anio/` from Antruly/anio `ecb4328` to `245d051`
+  (`245d051d9cfdcda94a82030f5b97c9eafc9cfee7`) with all five source modules
+  (`anio.anl`, `anio_tcp.anl`, `anio_udp.anl`, `anio_pipe.anl`,
+  `anio_op_tcp.anl`) and regenerated the adapters; `std.anio` now exposes
+  the op model (`op_*`, `completion_*`, `clear_completions`, `err_timeout`).
 - Re-synced `lib/vendor/anhttp1/` to Antruly/anhttp1 `bf7e02891e86` (Step 2
   7/7); exported API is unchanged, so `lib/std/http1.anl` was not regenerated.
 - `scripts/gen_std_adapter.py` preserves raw bytes in vendor string literals by
@@ -23,6 +28,13 @@ Entries are generated from conventional commit subjects.
 
 ### Added
 
+- `std.anio_tcp`, `std.anio_udp`, `std.anio_pipe` and `std.anio_op_tcp`
+  thin adapters plus an expanded `std.anio` adapter over the vendored
+  [Antruly/anio](https://github.com/Antruly/anio) snapshot (`lib/vendor/anio/`,
+  all five source modules at `245d051`). `scripts/vendor_anio.sh` syncs the
+  five modules with per-file commit headers and deterministically regenerates
+  the five adapters from the public vendor functions; tests:
+  `anio-adapter-test` and `anio-revendor-test`.
 - `std.http1` and `std.http2` standard-library modules as thin adapters over the
   vendored [Antruly/anhttp1](https://github.com/Antruly/anhttp1)
   (`lib/vendor/anhttp1/`, `5d8accb12bf9`) and

@@ -96,8 +96,10 @@ providers.
 - **Security:** `crypto` (OpenSSL/mbedTLS providers, SHA/HMAC/AES-GCM/PBKDF2/random),
   `tls`
 - **Network and concurrency:** `net` (TCP/UDP/DNS), `async` (epoll/timerfd),
-  `anio` (async event loop and timers, vendored from
-  [Antruly/anio](https://github.com/Antruly/anio) behind a thin adapter),
+  `anio` (async event loop, op model, TCP/UDP/pipe helpers and op-TCP
+  submission, vendored from [Antruly/anio](https://github.com/Antruly/anio)
+  behind thin adapters `std.anio`/`std.anio_tcp`/`std.anio_udp`/
+  `std.anio_pipe`/`std.anio_op_tcp`),
   `coro` (self-implemented stackless coroutines)
 - **Protocols:** `http1` (HTTP/1.1 message-head parser and chunked decoder,
   vendored from [Antruly/anhttp1](https://github.com/Antruly/anhttp1) behind a
