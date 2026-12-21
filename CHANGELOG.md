@@ -10,6 +10,10 @@ Entries are generated from conventional commit subjects.
 
 ### Changed
 
+- `docs/STDLIB.md` now records that the stage 4 generic/blanket trait impl
+  slice is implemented in the compiler (`make traits-generic-test`); standard
+  library modules remain explicitly monomorphized and unchanged.
+
 - Added a canonical `VERSION` file (`0.1.0`) so the standard-library version is
   machine-checkable and kept in sync with the compiler version and this
   changelog by the release-readiness gate.
