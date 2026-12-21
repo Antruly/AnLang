@@ -1,0 +1,1097 @@
+(anl 1
+  (module std.agent_memory)
+
+  ; std.agent_memory: pure-AnLang agent memory store (Agent-Native slice,
+  ; stacked on std.agent). Namespaced typed records (string/u64/bool) with
+  ; get/set/delete/list, per-record versions, a monotonic update counter,
+  ; deterministic canonical JSON serialization, bounded capacity and stable
+  ; error codes. No compiler or runtime primitives are added; everything is
+  ; built on std.json plus core string operations. The store is an immutable
+  ; canonical JSON string returned by every mutation, so callers persist or
+  ; pass it across modules and both backends serialize identical bytes.
+  ; Records are ordered by (namespace, key) in UTF-8 byte lexicographic order
+  ; and record object members use fixed lexicographic key order.
+
+  (import "json.anl"
+    (only parse_result free_handle ptr_get ptr_exists quote valid))
+
+  ; ------------------------------------------------------------------------
+  ; Public result types
+  ; ------------------------------------------------------------------------
+
+  (type enum get_result
+    (variant ok_string (field value string) (field version u64))
+    (variant ok_u64 (field value u64) (field version u64))
+    (variant ok_bool (field value bool) (field version u64))
+    (variant err (field code u64) (field detail string)))
+
+  (type enum set_result
+    (variant ok (field store string) (field version u64) (field updates u64))
+    (variant err (field code u64) (field detail string)))
+
+  (type enum delete_result
+    (variant ok (field store string) (field updates u64))
+    (variant err (field code u64) (field detail string)))
+
+  (type enum list_result
+    (variant ok (field canonical string) (field count u64))
+    (variant err (field code u64) (field detail string)))
+
+  (type enum stats_result
+    (variant ok (field records u64) (field namespaces u64)
+            (field updates u64) (field bytes u64))
+    (variant err (field code u64) (field detail string)))
+
+  (type enum canonical_result
+    (variant ok (field canonical string))
+    (variant err (field code u64) (field detail string)))
+
+  ; ------------------------------------------------------------------------
+  ; Limits, tags and error codes
+  ; ------------------------------------------------------------------------
+
+  (fn max_records
+    (doc "maximum total records in one memory store across all namespaces")
+    (params) (ret u64) (effects)
+    (return (const u64 8)))
+
+  (fn max_namespace_len
+    (doc "maximum namespace identifier length in bytes")
+    (params) (ret u64) (effects)
+    (return (const u64 64)))
+
+  (fn max_key_len
+    (doc "maximum record key length in bytes")
+    (params) (ret u64) (effects)
+    (return (const u64 128)))
+
+  (fn max_value_len
+    (doc "maximum string value length in bytes")
+    (params) (ret u64) (effects)
+    (return (const u64 4096)))
+
+  (fn max_store_bytes
+    (doc "maximum canonical memory store size in bytes")
+    (params) (ret u64) (effects)
+    (return (const u64 262144)))
+
+  (fn tag_memory
+    (doc "canonical memory store format tag")
+    (params) (ret string) (effects)
+    (return "anlang.memory/1"))
+
+  (fn code_ok
+    (doc "error code 0: success")
+    (params) (ret u64) (effects)
+    (return (const u64 0)))
+
+  (fn code_invalid_store
+    (doc "error code 1: malformed or non-canonical memory store")
+    (params) (ret u64) (effects)
+    (return (const u64 1)))
+
+  (fn code_invalid_namespace
+    (doc "error code 2: invalid namespace identifier")
+    (params) (ret u64) (effects)
+    (return (const u64 2)))
+
+  (fn code_invalid_key
+    (doc "error code 3: invalid record key")
+    (params) (ret u64) (effects)
+    (return (const u64 3)))
+
+  (fn code_not_found
+    (doc "error code 4: record not found")
+    (params) (ret u64) (effects)
+    (return (const u64 4)))
+
+  (fn code_type_mismatch
+    (doc "error code 5: set attempted to change an existing record type")
+    (params) (ret u64) (effects)
+    (return (const u64 5)))
+
+  (fn code_limit_exceeded
+    (doc "error code 6: configured capacity or size limit exceeded")
+    (params) (ret u64) (effects)
+    (return (const u64 6)))
+
+  (fn error_name
+    (doc "human-readable stable name of a std.agent_memory error code")
+    (params (code u64)) (ret string) (effects)
+    (if (eq code (call code_ok)) (do (return "ok")) (do))
+    (if (eq code (call code_invalid_store)) (do (return "invalid_store")) (do))
+    (if (eq code (call code_invalid_namespace)) (do (return "invalid_namespace")) (do))
+    (if (eq code (call code_invalid_key)) (do (return "invalid_key")) (do))
+    (if (eq code (call code_not_found)) (do (return "not_found")) (do))
+    (if (eq code (call code_type_mismatch)) (do (return "type_mismatch")) (do))
+    (if (eq code (call code_limit_exceeded)) (do (return "limit_exceeded")) (do))
+    (return "unknown"))
+
+  ; ------------------------------------------------------------------------
+  ; Internal structs
+  ; ------------------------------------------------------------------------
+
+  (type struct str_get
+    (field ok bool)
+    (field missing bool)
+    (field value string))
+
+  (type struct u64_get
+    (field ok bool)
+    (field missing bool)
+    (field value u64))
+
+  (type struct bool_get
+    (field ok bool)
+    (field missing bool)
+    (field value bool))
+
+  (type struct record_read
+    (field ok bool)
+    (field detail string)
+    (field ns string)
+    (field key string)
+    (field kind string)
+    (field sval string)
+    (field uval u64)
+    (field bval bool)
+    (field version u64))
+
+  (type struct store_check
+    (field ok bool)
+    (field code u64)
+    (field detail string)
+    (field nrecords u64)
+    (field updates u64)
+    (field canonical string))
+
+  (type struct store_info
+    (field ok bool)
+    (field code u64)
+    (field detail string)
+    (field handle i64)
+    (field nrecords u64)
+    (field updates u64))
+
+  (type struct find_info
+    (field found bool)
+    (field index u64)
+    (field version u64)
+    (field kind string)
+    (field sval string)
+    (field uval u64)
+    (field bval bool))
+
+  ; ------------------------------------------------------------------------
+  ; Small validators and JSON helpers
+  ; ------------------------------------------------------------------------
+
+  (fn is_digit_byte
+    (private)
+    (doc "true for ASCII digits")
+    (params (c u8)) (ret bool) (effects)
+    (return (and (ge c (const u8 48)) (le c (const u8 57)))))
+
+  (fn is_name_byte
+    (private)
+    (doc "true for namespace/key identifier bytes")
+    (params (c u8)) (ret bool) (effects)
+    (return (or (call is_digit_byte c)
+      (or (and (ge c (const u8 65)) (le c (const u8 90)))
+        (or (and (ge c (const u8 97)) (le c (const u8 122)))
+          (or (eq c (const u8 95)) (or (eq c (const u8 46)) (eq c (const u8 45)))))))))
+
+  (fn valid_bounded_name
+    (private)
+    (doc "non-empty bounded ASCII identifier")
+    (params (s string) (maxlen u64)) (ret bool) (effects)
+    (let n (str.len s))
+    (if (eq n (const u64 0)) (do (return (const bool false))) (do))
+    (if (gt n maxlen) (do (return (const bool false))) (do))
+    (let i (const u64 0))
+    (let ok (const bool true))
+    (while (and ok (lt i n)) (do
+      (if (not (call is_name_byte (str.byte_at s i)))
+        (do (set ok (const bool false)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (return ok))
+
+  (fn valid_namespace
+    (private)
+    (doc "validate a bounded namespace identifier")
+    (params (s string)) (ret bool) (effects)
+    (return (call valid_bounded_name s (call max_namespace_len))))
+
+  (fn valid_key
+    (private)
+    (doc "validate a bounded record key")
+    (params (s string)) (ret bool) (effects)
+    (return (call valid_bounded_name s (call max_key_len))))
+
+  (fn mem_bool_str
+    (private)
+    (doc "serialize bool as JSON literal")
+    (params (b bool)) (ret string) (effects)
+    (if b (do (return "true")) (do))
+    (return "false"))
+
+  (fn jstr_get
+    (private)
+    (doc "read a string member via RFC 6901 pointer with missing/type distinction")
+    (params (h i64) (ptr string)) (ret str_get) (effects alloc)
+    (return (match (call ptr_get h ptr)
+      (ok_string v) (make str_get
+        (field ok (const bool true))
+        (field missing (const bool false))
+        (field value v))
+      (err_missing) (make str_get
+        (field ok (const bool false))
+        (field missing (const bool true))
+        (field value ""))
+      _ (make str_get
+        (field ok (const bool false))
+        (field missing (const bool false))
+        (field value "")))))
+
+  (fn ju64_get
+    (private)
+    (doc "read a non-negative integer member via RFC 6901 pointer with missing/type distinction")
+    (params (h i64) (ptr string)) (ret u64_get) (effects alloc)
+    (return (match (call ptr_get h ptr)
+      (ok_uint v) (make u64_get
+        (field ok (const bool true))
+        (field missing (const bool false))
+        (field value v))
+      (err_missing) (make u64_get
+        (field ok (const bool false))
+        (field missing (const bool true))
+        (field value (const u64 0)))
+      _ (make u64_get
+        (field ok (const bool false))
+        (field missing (const bool false))
+        (field value (const u64 0))))))
+
+  (fn jbool_get
+    (private)
+    (doc "read a bool member via RFC 6901 pointer with missing/type distinction")
+    (params (h i64) (ptr string)) (ret bool_get) (effects alloc)
+    (return (match (call ptr_get h ptr)
+      (ok_bool v) (make bool_get
+        (field ok (const bool true))
+        (field missing (const bool false))
+        (field value v))
+      (err_missing) (make bool_get
+        (field ok (const bool false))
+        (field missing (const bool true))
+        (field value (const bool false)))
+      _ (make bool_get
+        (field ok (const bool false))
+        (field missing (const bool false))
+        (field value (const bool false))))))
+
+  (fn jobject_len
+    (private)
+    (doc "object child count or -1")
+    (params (h i64) (ptr string)) (ret i64) (effects alloc)
+    (return (match (call ptr_get h ptr)
+      (ok_object n) (cast wrap i64 n)
+      _ (const i64 -1))))
+
+  (fn jarray_len
+    (private)
+    (doc "array child count or -1")
+    (params (h i64) (ptr string)) (ret i64) (effects alloc)
+    (return (match (call ptr_get h ptr)
+      (ok_array n) (cast wrap i64 n)
+      _ (const i64 -1))))
+
+  (fn compare_names
+    (private)
+    (doc "lexicographic compare of (ns, key) pairs: -1, 0, 1")
+    (params (ns1 string) (key1 string) (ns2 string) (key2 string))
+    (ret i32) (effects)
+    (let c (str.compare ns1 ns2))
+    (if (lt c (const i32 0)) (do (return (const i32 -1))) (do))
+    (if (gt c (const i32 0)) (do (return (const i32 1))) (do))
+    (let d (str.compare key1 key2))
+    (if (lt d (const i32 0)) (do (return (const i32 -1))) (do))
+    (if (gt d (const i32 0)) (do (return (const i32 1))) (do))
+    (return (const i32 0)))
+
+  ; ------------------------------------------------------------------------
+  ; Record parsing and canonical serialization
+  ; ------------------------------------------------------------------------
+
+  (fn rec_err
+    (private)
+    (doc "construct a failed record read")
+    (params (detail string)) (ret record_read) (effects)
+    (return (make record_read
+      (field ok (const bool false))
+      (field detail detail)
+      (field ns "")
+      (field key "")
+      (field kind "")
+      (field sval "")
+      (field uval (const u64 0))
+      (field bval (const bool false))
+      (field version (const u64 0)))))
+
+  (fn record_ptr
+    (private)
+    (doc "construct /records/i suffix pointer")
+    (params (i u64) (suffix string)) (ret string) (effects alloc)
+    (return (str.concat "/records/" (str.concat (str.from_u64 i) suffix))))
+
+  (fn load_record_h
+    (private)
+    (doc "read and validate one record object from a parsed store DOM")
+    (params (h i64) (i u64)) (ret record_read) (effects alloc)
+    (let rp (str.concat "/records/" (str.from_u64 i)))
+    (if (ne (call jobject_len h rp) (const i64 5))
+      (do (return (call rec_err "record")))
+      (do))
+    (let kr (call jstr_get h (str.concat rp "/key")))
+    (let kok (get kr ok))
+    (let key (get kr value))
+    (drop kr)
+    (if (not kok) (do (return (call rec_err "key"))) (do))
+    (let nr (call jstr_get h (str.concat rp "/ns")))
+    (let nok (get nr ok))
+    (let ns (get nr value))
+    (drop nr)
+    (if (not nok) (do (return (call rec_err "ns"))) (do))
+    (let tr (call jstr_get h (str.concat rp "/type")))
+    (let tok (get tr ok))
+    (let kind (get tr value))
+    (drop tr)
+    (if (not tok) (do (return (call rec_err "type"))) (do))
+    (if (not (call valid_namespace ns))
+      (do (return (call rec_err "ns")))
+      (do))
+    (if (not (call valid_key key))
+      (do (return (call rec_err "key")))
+      (do))
+    (let kind_ok (or (str.eq kind "string")
+      (or (str.eq kind "u64") (str.eq kind "bool"))))
+    (if (not kind_ok) (do (return (call rec_err "type"))) (do))
+    (let sval "")
+    (let uval (const u64 0))
+    (let bval (const bool false))
+    (if (str.eq kind "string") (do
+      (let vsr (call jstr_get h (str.concat rp "/value")))
+      (let vsok (get vsr ok))
+      (let vsv (get vsr value))
+      (drop vsr)
+      (if (not vsok) (do (return (call rec_err "value"))) (do))
+      (if (gt (str.len vsv) (call max_value_len))
+        (do (return (call rec_err "value")))
+        (do))
+      (set sval vsv))
+      (do))
+    (if (str.eq kind "u64") (do
+      (let vur (call ju64_get h (str.concat rp "/value")))
+      (let vuok (get vur ok))
+      (let vuv (get vur value))
+      (drop vur)
+      (if (not vuok) (do (return (call rec_err "value"))) (do))
+      (set uval vuv))
+      (do))
+    (if (str.eq kind "bool") (do
+      (let vbr (call jbool_get h (str.concat rp "/value")))
+      (let vbok (get vbr ok))
+      (let vbv (get vbr value))
+      (drop vbr)
+      (if (not vbok) (do (return (call rec_err "value"))) (do))
+      (set bval vbv))
+      (do))
+    (let verr (call ju64_get h (str.concat rp "/version")))
+    (let verok (get verr ok))
+    (let version (get verr value))
+    (drop verr)
+    (if (not verok) (do (return (call rec_err "version"))) (do))
+    (if (lt version (const u64 1))
+      (do (return (call rec_err "version")))
+      (do))
+    (return (make record_read
+      (field ok (const bool true))
+      (field detail "")
+      (field ns ns)
+      (field key key)
+      (field kind kind)
+      (field sval sval)
+      (field uval uval)
+      (field bval bval)
+      (field version version))))
+
+  (fn record_body
+    (private)
+    (doc "serialize one canonical record object")
+    (params (ns string) (key string) (kind string) (sval string)
+            (uval u64) (bval bool) (version u64)) (ret string) (effects alloc)
+    (let out "{\"key\":")
+    (set out (str.concat out (call quote key)))
+    (set out (str.concat out ",\"ns\":"))
+    (set out (str.concat out (call quote ns)))
+    (set out (str.concat out ",\"type\":"))
+    (set out (str.concat out (call quote kind)))
+    (set out (str.concat out ",\"value\":"))
+    (if (str.eq kind "string")
+      (do (set out (str.concat out (call quote sval))))
+      (do))
+    (if (str.eq kind "u64")
+      (do (set out (str.concat out (str.from_u64 uval))))
+      (do))
+    (if (str.eq kind "bool")
+      (do (set out (str.concat out (call mem_bool_str bval))))
+      (do))
+    (set out (str.concat out ",\"version\":"))
+    (set out (str.concat out (str.from_u64 version)))
+    (set out (str.concat out "}"))
+    (return out))
+
+  (fn record_canonical_dom
+    (private)
+    (doc "serialize record i of a validated store DOM canonically")
+    (params (h i64) (i u64)) (ret string) (effects alloc)
+    (let r (call load_record_h h i))
+    (let ns (get r ns))
+    (let key (get r key))
+    (let kind (get r kind))
+    (let sval (get r sval))
+    (let uval (get r uval))
+    (let bval (get r bval))
+    (let version (get r version))
+    (drop r)
+    (return (call record_body ns key kind sval uval bval version)))
+
+  ; ------------------------------------------------------------------------
+  ; Store parsing and canonical validation
+  ; ------------------------------------------------------------------------
+
+  (fn store_check_err
+    (private)
+    (doc "construct failed store validation")
+    (params (code u64) (detail string)) (ret store_check) (effects)
+    (return (make store_check
+      (field ok (const bool false))
+      (field code code)
+      (field detail detail)
+      (field nrecords (const u64 0))
+      (field updates (const u64 0))
+      (field canonical ""))))
+
+  (fn store_info_err
+    (private)
+    (doc "construct failed store parse result")
+    (params (code u64) (detail string)) (ret store_info) (effects)
+    (return (make store_info
+      (field ok (const bool false))
+      (field code code)
+      (field detail detail)
+      (field handle (const i64 0))
+      (field nrecords (const u64 0))
+      (field updates (const u64 0)))))
+
+  (fn validate_store_handle
+    (private)
+    (doc "validate a parsed store DOM and rebuild its canonical text")
+    (params (h i64) (store_text string)) (ret store_check) (effects alloc)
+    (let root_len (call jobject_len h ""))
+    (if (lt root_len (const i64 0))
+      (do (return (call store_check_err (call code_invalid_store) "root")))
+      (do))
+    (if (ne root_len (const i64 3))
+      (do (return (call store_check_err (call code_invalid_store) "root")))
+      (do))
+    (let mr (call jstr_get h "/memory"))
+    (let mok (get mr ok))
+    (let mtag (get mr value))
+    (drop mr)
+    (if (not mok)
+      (do (return (call store_check_err (call code_invalid_store) "tag")))
+      (do))
+    (if (not (str.eq mtag (call tag_memory)))
+      (do (return (call store_check_err (call code_invalid_store) "tag")))
+      (do))
+    (let ur (call ju64_get h "/updates"))
+    (let uok (get ur ok))
+    (let updates (get ur value))
+    (drop ur)
+    (if (not uok)
+      (do (return (call store_check_err (call code_invalid_store) "updates")))
+      (do))
+    (let rlen (call jarray_len h "/records"))
+    (if (lt rlen (const i64 0))
+      (do (return (call store_check_err (call code_invalid_store) "records")))
+      (do))
+    (let n (cast wrap u64 rlen))
+    (if (gt n (call max_records))
+      (do (return (call store_check_err (call code_limit_exceeded) "records")))
+      (do))
+    (let out "{\"memory\":\"anlang.memory/1\",\"records\":[")
+    (let prev_ns "")
+    (let prev_key "")
+    (let i (const u64 0))
+    (while (lt i n) (do
+      (let r (call load_record_h h i))
+      (let rok (get r ok))
+      (let rdetail (get r detail))
+      (if (not rok) (do
+        (drop r)
+        (return (call store_check_err (call code_invalid_store) rdetail)))
+        (do))
+      (let ns (get r ns))
+      (let key (get r key))
+      (let kind (get r kind))
+      (let sval (get r sval))
+      (let uval (get r uval))
+      (let bval (get r bval))
+      (let version (get r version))
+      (drop r)
+      (if (gt i (const u64 0)) (do
+        (let c (call compare_names prev_ns prev_key ns key))
+        (if (ge c (const i32 0))
+          (do (return (call store_check_err (call code_invalid_store) "sort")))
+          (do)))
+        (do))
+      (if (gt i (const u64 0))
+        (do (set out (str.concat out ",")))
+        (do))
+      (set out (str.concat out (call record_body ns key kind sval uval bval version)))
+      (set prev_ns ns)
+      (set prev_key key)
+      (set i (add i (const u64 1)))))
+    (set out (str.concat out "],\"updates\":"))
+    (set out (str.concat out (str.from_u64 updates)))
+    (set out (str.concat out "}"))
+    (if (not (str.eq out store_text))
+      (do (return (call store_check_err (call code_invalid_store) "canonical")))
+      (do))
+    (if (gt (str.len out) (call max_store_bytes))
+      (do (return (call store_check_err (call code_limit_exceeded) "store")))
+      (do))
+    (return (make store_check
+      (field ok (const bool true))
+      (field code (const u64 0))
+      (field detail "")
+      (field nrecords n)
+      (field updates updates)
+      (field canonical out))))
+
+  (fn parse_store
+    (private)
+    (doc "parse and validate a canonical memory store string")
+    (params (store string)) (ret store_info) (effects alloc)
+    (if (eq (str.len store) (const u64 0))
+      (do (return (call store_info_err (call code_invalid_store) "empty")))
+      (do))
+    (if (gt (str.len store) (call max_store_bytes))
+      (do (return (call store_info_err (call code_limit_exceeded) "store")))
+      (do))
+    (let pr (call parse_result store))
+    (return (match pr
+      (err off) (do (drop off)
+        (call store_info_err (call code_invalid_store) "json"))
+      (ok h) (do
+        (let sc (call validate_store_handle h store))
+        (let ok (get sc ok))
+        (let code (get sc code))
+        (let detail (get sc detail))
+        (let n (get sc nrecords))
+        (let updates (get sc updates))
+        (drop sc)
+        (if ok
+          (do (make store_info
+            (field ok (const bool true))
+            (field code (const u64 0))
+            (field detail "")
+            (field handle h)
+            (field nrecords n)
+            (field updates updates)))
+          (do
+            (call free_handle h)
+            (call store_info_err code detail)))))))
+
+  (fn find_record_h
+    (private)
+    (doc "find a validated record by (ns, key) or the sorted insertion index")
+    (params (h i64) (n u64) (ns string) (key string)) (ret find_info) (effects alloc)
+    (let found (const bool false))
+    (let index n)
+    (let version (const u64 0))
+    (let kind "")
+    (let sval "")
+    (let uval (const u64 0))
+    (let bval (const bool false))
+    (let stopped (const bool false))
+    (let i (const u64 0))
+    (while (and (not stopped) (lt i n)) (do
+      (let r (call load_record_h h i))
+      (let rok (get r ok))
+      (let rns (get r ns))
+      (let rkey (get r key))
+      (let rkind (get r kind))
+      (let rsval (get r sval))
+      (let ruval (get r uval))
+      (let rbval (get r bval))
+      (let rversion (get r version))
+      (drop r)
+      (if rok (do
+        (let c (call compare_names rns rkey ns key))
+        (if (eq c (const i32 0)) (do
+          (set found (const bool true))
+          (set index i)
+          (set version rversion)
+          (set kind rkind)
+          (set sval rsval)
+          (set uval ruval)
+          (set bval rbval)
+          (set stopped (const bool true)))
+          (do
+            (if (gt c (const i32 0)) (do
+              (set index i)
+              (set stopped (const bool true)))
+              (do)))))
+        (do (set stopped (const bool true))))
+      (set i (add i (const u64 1)))))
+    (return (make find_info
+      (field found found)
+      (field index index)
+      (field version version)
+      (field kind kind)
+      (field sval sval)
+      (field uval uval)
+      (field bval bval))))
+
+  ; ------------------------------------------------------------------------
+  ; Result constructors
+  ; ------------------------------------------------------------------------
+
+  (fn get_err
+    (private)
+    (doc "construct failed get result")
+    (params (code u64) (detail string)) (ret get_result) (effects)
+    (return (make get_result err (field code code) (field detail detail))))
+
+  (fn set_err
+    (private)
+    (doc "construct failed set result")
+    (params (code u64) (detail string)) (ret set_result) (effects)
+    (return (make set_result err (field code code) (field detail detail))))
+
+  (fn delete_err
+    (private)
+    (doc "construct failed delete result")
+    (params (code u64) (detail string)) (ret delete_result) (effects)
+    (return (make delete_result err (field code code) (field detail detail))))
+
+  (fn list_err
+    (private)
+    (doc "construct failed list/namespace result")
+    (params (code u64) (detail string)) (ret list_result) (effects)
+    (return (make list_result err (field code code) (field detail detail))))
+
+  (fn stats_err
+    (private)
+    (doc "construct failed stats result")
+    (params (code u64) (detail string)) (ret stats_result) (effects)
+    (return (make stats_result err (field code code) (field detail detail))))
+
+  (fn canon_err
+    (private)
+    (doc "construct failed canonical result")
+    (params (code u64) (detail string)) (ret canonical_result) (effects)
+    (return (make canonical_result err (field code code) (field detail detail))))
+
+  ; ------------------------------------------------------------------------
+  ; Public store operations
+  ; ------------------------------------------------------------------------
+
+  (fn memory_new
+    (doc "return the canonical empty memory store")
+    (params) (ret string) (effects)
+    (return "{\"memory\":\"anlang.memory/1\",\"records\":[],\"updates\":0}"))
+
+  (fn memory_canonical
+    (doc "validate a canonical memory store and return it byte-identically; malformed or non-canonical stores return invalid_store with a stable detail")
+    (params (store string)) (ret canonical_result) (effects alloc)
+    (let si (call parse_store store))
+    (let ok (get si ok))
+    (let code (get si code))
+    (let detail (get si detail))
+    (let h (get si handle))
+    (drop si)
+    (if (not ok)
+      (do (return (call canon_err code detail)))
+      (do))
+    (call free_handle h)
+    (return (make canonical_result ok (field canonical store))))
+
+  (fn memory_get
+    (doc "get a typed record from a namespace by key; returns ok_string/ok_u64/ok_bool with the record version or err not_found")
+    (params (store string) (ns string) (key string)) (ret get_result) (effects alloc)
+    (if (not (call valid_namespace ns))
+      (do (return (call get_err (call code_invalid_namespace) "ns")))
+      (do))
+    (if (not (call valid_key key))
+      (do (return (call get_err (call code_invalid_key) "key")))
+      (do))
+    (let si (call parse_store store))
+    (let ok (get si ok))
+    (let code (get si code))
+    (let detail (get si detail))
+    (let h (get si handle))
+    (let n (get si nrecords))
+    (drop si)
+    (if (not ok)
+      (do (return (call get_err code detail)))
+      (do))
+    (let fi (call find_record_h h n ns key))
+    (let found (get fi found))
+    (let version (get fi version))
+    (let kind (get fi kind))
+    (let sval (get fi sval))
+    (let uval (get fi uval))
+    (let bval (get fi bval))
+    (drop fi)
+    (call free_handle h)
+    (if (not found)
+      (do (return (call get_err (call code_not_found) "key")))
+      (do))
+    (if (str.eq kind "string")
+      (do (return (make get_result ok_string
+        (field value sval) (field version version))))
+      (do))
+    (if (str.eq kind "u64")
+      (do (return (make get_result ok_u64
+        (field value uval) (field version version))))
+      (do))
+    (return (make get_result ok_bool
+      (field value bval) (field version version))))
+
+  (fn set_common
+    (private)
+    (doc "shared typed set implementation returning the updated canonical store")
+    (params (store string) (ns string) (key string) (kind string)
+            (sval string) (uval u64) (bval bool)) (ret set_result) (effects alloc)
+    (if (not (call valid_namespace ns))
+      (do (return (call set_err (call code_invalid_namespace) "ns")))
+      (do))
+    (if (not (call valid_key key))
+      (do (return (call set_err (call code_invalid_key) "key")))
+      (do))
+    (if (and (str.eq kind "string") (gt (str.len sval) (call max_value_len)))
+      (do (return (call set_err (call code_limit_exceeded) "value")))
+      (do))
+    (let si (call parse_store store))
+    (let sok (get si ok))
+    (let scode (get si code))
+    (let sdetail (get si detail))
+    (let h (get si handle))
+    (let n (get si nrecords))
+    (let updates (get si updates))
+    (drop si)
+    (if (not sok)
+      (do (return (call set_err scode sdetail)))
+      (do))
+    (let fi (call find_record_h h n ns key))
+    (let found (get fi found))
+    (let idx (get fi index))
+    (let oldver (get fi version))
+    (let oldkind (get fi kind))
+    (drop fi)
+    (if (and found (not (str.eq oldkind kind)))
+      (do
+        (call free_handle h)
+        (return (call set_err (call code_type_mismatch) "key")))
+      (do))
+    (if (and (not found) (ge n (call max_records)))
+      (do
+        (call free_handle h)
+        (return (call set_err (call code_limit_exceeded) "records")))
+      (do))
+    (let version (const u64 1))
+    (if found (do
+      (if (eq oldver (const u64 18446744073709551615))
+        (do
+          (call free_handle h)
+          (return (call set_err (call code_limit_exceeded) "version")))
+        (do))
+      (set version (add oldver (const u64 1))))
+      (do))
+    (if (eq updates (const u64 18446744073709551615))
+      (do
+        (call free_handle h)
+        (return (call set_err (call code_limit_exceeded) "updates")))
+      (do))
+    (let newupdates (add updates (const u64 1)))
+    (let newrec (call record_body ns key kind sval uval bval version))
+    (let recs "")
+    (let sep "")
+    (let placed (const bool false))
+    (let i (const u64 0))
+    (while (lt i n) (do
+      (if (and (not found) (and (not placed) (eq i idx))) (do
+        (set recs (str.concat recs (str.concat sep newrec)))
+        (set sep ",")
+        (set placed (const bool true)))
+        (do))
+      (if (and found (eq i idx)) (do
+        (set recs (str.concat recs (str.concat sep newrec)))
+        (set sep ",")
+        (set placed (const bool true)))
+        (do
+          (set recs (str.concat recs
+            (str.concat sep (call record_canonical_dom h i))))
+          (set sep ",")))
+      (set i (add i (const u64 1)))))
+    (if (and (not found) (not placed)) (do
+      (set recs (str.concat recs (str.concat sep newrec))))
+      (do))
+    (call free_handle h)
+    (let out "{\"memory\":\"anlang.memory/1\",\"records\":[")
+    (set out (str.concat out recs))
+    (set out (str.concat out "],\"updates\":"))
+    (set out (str.concat out (str.from_u64 newupdates)))
+    (set out (str.concat out "}"))
+    (if (gt (str.len out) (call max_store_bytes))
+      (do (return (call set_err (call code_limit_exceeded) "store")))
+      (do))
+    (return (make set_result ok
+      (field store out)
+      (field version version)
+      (field updates newupdates))))
+
+  (fn memory_set_string
+    (doc "set a string record in a namespace; creates version 1 or increments the existing version, rejects cross-type overwrite and capacity limits")
+    (params (store string) (ns string) (key string) (value string))
+    (ret set_result) (effects alloc)
+    (return (call set_common store ns key "string" value (const u64 0) (const bool false))))
+
+  (fn memory_set_u64
+    (doc "set a u64 record in a namespace; creates version 1 or increments the existing version, rejects cross-type overwrite and capacity limits")
+    (params (store string) (ns string) (key string) (value u64))
+    (ret set_result) (effects alloc)
+    (return (call set_common store ns key "u64" "" value (const bool false))))
+
+  (fn memory_set_bool
+    (doc "set a bool record in a namespace; creates version 1 or increments the existing version, rejects cross-type overwrite and capacity limits")
+    (params (store string) (ns string) (key string) (value bool))
+    (ret set_result) (effects alloc)
+    (return (call set_common store ns key "bool" "" (const u64 0) value)))
+
+  (fn memory_delete
+    (doc "delete a record by namespace and key; returns not_found when absent, otherwise the new store and incremented update counter")
+    (params (store string) (ns string) (key string)) (ret delete_result) (effects alloc)
+    (if (not (call valid_namespace ns))
+      (do (return (call delete_err (call code_invalid_namespace) "ns")))
+      (do))
+    (if (not (call valid_key key))
+      (do (return (call delete_err (call code_invalid_key) "key")))
+      (do))
+    (let si (call parse_store store))
+    (let sok (get si ok))
+    (let scode (get si code))
+    (let sdetail (get si detail))
+    (let h (get si handle))
+    (let n (get si nrecords))
+    (let updates (get si updates))
+    (drop si)
+    (if (not sok)
+      (do (return (call delete_err scode sdetail)))
+      (do))
+    (let fi (call find_record_h h n ns key))
+    (let found (get fi found))
+    (let idx (get fi index))
+    (drop fi)
+    (if (not found)
+      (do
+        (call free_handle h)
+        (return (call delete_err (call code_not_found) "key")))
+      (do))
+    (if (eq updates (const u64 18446744073709551615))
+      (do
+        (call free_handle h)
+        (return (call delete_err (call code_limit_exceeded) "updates")))
+      (do))
+    (let recs "")
+    (let sep "")
+    (let i (const u64 0))
+    (while (lt i n) (do
+      (if (ne i idx) (do
+        (set recs (str.concat recs
+          (str.concat sep (call record_canonical_dom h i))))
+        (set sep ","))
+        (do))
+      (set i (add i (const u64 1)))))
+    (call free_handle h)
+    (let newupdates (add updates (const u64 1)))
+    (let out "{\"memory\":\"anlang.memory/1\",\"records\":[")
+    (set out (str.concat out recs))
+    (set out (str.concat out "],\"updates\":"))
+    (set out (str.concat out (str.from_u64 newupdates)))
+    (set out (str.concat out "}"))
+    (if (gt (str.len out) (call max_store_bytes))
+      (do (return (call delete_err (call code_limit_exceeded) "store")))
+      (do))
+    (return (make delete_result ok
+      (field store out)
+      (field updates newupdates))))
+
+  (fn memory_list
+    (doc "list all records in a namespace as a canonical JSON array sorted by key, with count")
+    (params (store string) (ns string)) (ret list_result) (effects alloc)
+    (if (not (call valid_namespace ns))
+      (do (return (call list_err (call code_invalid_namespace) "ns")))
+      (do))
+    (let si (call parse_store store))
+    (let ok (get si ok))
+    (let code (get si code))
+    (let detail (get si detail))
+    (let h (get si handle))
+    (let n (get si nrecords))
+    (drop si)
+    (if (not ok)
+      (do (return (call list_err code detail)))
+      (do))
+    (let out "[")
+    (let sep "")
+    (let count (const u64 0))
+    (let i (const u64 0))
+    (while (lt i n) (do
+      (let r (call load_record_h h i))
+      (let rok (get r ok))
+      (let rns (get r ns))
+      (let rkey (get r key))
+      (let rkind (get r kind))
+      (let rsval (get r sval))
+      (let ruval (get r uval))
+      (let rbval (get r bval))
+      (let rver (get r version))
+      (drop r)
+      (if (and rok (str.eq rns ns)) (do
+        (set out (str.concat out sep))
+        (set out (str.concat out
+          (call record_body rns rkey rkind rsval ruval rbval rver)))
+        (set sep ",")
+        (set count (add count (const u64 1))))
+        (do))
+      (set i (add i (const u64 1)))))
+    (call free_handle h)
+    (set out (str.concat out "]"))
+    (return (make list_result ok
+      (field canonical out)
+      (field count count))))
+
+  (fn memory_keys
+    (doc "list record keys in a namespace as a canonical JSON array of strings sorted lexicographically")
+    (params (store string) (ns string)) (ret list_result) (effects alloc)
+    (if (not (call valid_namespace ns))
+      (do (return (call list_err (call code_invalid_namespace) "ns")))
+      (do))
+    (let si (call parse_store store))
+    (let ok (get si ok))
+    (let code (get si code))
+    (let detail (get si detail))
+    (let h (get si handle))
+    (let n (get si nrecords))
+    (drop si)
+    (if (not ok)
+      (do (return (call list_err code detail)))
+      (do))
+    (let out "[")
+    (let sep "")
+    (let count (const u64 0))
+    (let i (const u64 0))
+    (while (lt i n) (do
+      (let r (call load_record_h h i))
+      (let rok (get r ok))
+      (let rns (get r ns))
+      (let rkey (get r key))
+      (drop r)
+      (if (and rok (str.eq rns ns)) (do
+        (set out (str.concat out sep))
+        (set out (str.concat out (call quote rkey)))
+        (set sep ",")
+        (set count (add count (const u64 1))))
+        (do))
+      (set i (add i (const u64 1)))))
+    (call free_handle h)
+    (set out (str.concat out "]"))
+    (return (make list_result ok
+      (field canonical out)
+      (field count count))))
+
+  (fn memory_namespaces
+    (doc "list all namespaces present in the store as a sorted canonical JSON array of strings")
+    (params (store string)) (ret list_result) (effects alloc)
+    (let si (call parse_store store))
+    (let ok (get si ok))
+    (let code (get si code))
+    (let detail (get si detail))
+    (let h (get si handle))
+    (let n (get si nrecords))
+    (drop si)
+    (if (not ok)
+      (do (return (call list_err code detail)))
+      (do))
+    (let out "[")
+    (let sep "")
+    (let count (const u64 0))
+    (let prev "")
+    (let i (const u64 0))
+    (while (lt i n) (do
+      (let r (call load_record_h h i))
+      (let rok (get r ok))
+      (let rns (get r ns))
+      (drop r)
+      (if (and rok (or (eq i (const u64 0)) (not (str.eq rns prev)))) (do
+        (set out (str.concat out sep))
+        (set out (str.concat out (call quote rns)))
+        (set sep ",")
+        (set count (add count (const u64 1)))
+        (set prev rns))
+        (do))
+      (set i (add i (const u64 1)))))
+    (call free_handle h)
+    (set out (str.concat out "]"))
+    (return (make list_result ok
+      (field canonical out)
+      (field count count))))
+
+  (fn memory_stats
+    (doc "return validated store statistics: record count, namespace count, update counter and canonical byte length")
+    (params (store string)) (ret stats_result) (effects alloc)
+    (let si (call parse_store store))
+    (let ok (get si ok))
+    (let code (get si code))
+    (let detail (get si detail))
+    (let h (get si handle))
+    (let n (get si nrecords))
+    (let updates (get si updates))
+    (drop si)
+    (if (not ok)
+      (do (return (call stats_err code detail)))
+      (do))
+    (let nss (const u64 0))
+    (let prev "")
+    (let i (const u64 0))
+    (while (lt i n) (do
+      (let r (call load_record_h h i))
+      (let rok (get r ok))
+      (let rns (get r ns))
+      (drop r)
+      (if (and rok (or (eq i (const u64 0)) (not (str.eq rns prev)))) (do
+        (set nss (add nss (const u64 1)))
+        (set prev rns))
+        (do))
+      (set i (add i (const u64 1)))))
+    (call free_handle h)
+    (return (make stats_result ok
+      (field records n)
+      (field namespaces nss)
+      (field updates updates)
+      (field bytes (str.len store)))))
+)
