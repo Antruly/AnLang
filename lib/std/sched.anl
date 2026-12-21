@@ -1,0 +1,1148 @@
+(anl 1
+  (module std.sched)
+
+  ; std.sched: cooperative stackless-coroutine scheduler over the platform
+  ; async loop (std.async providers: epoll by default on Linux, io_uring via
+  ; ANLANG_ASYNC_BACKEND / backends.conf, future kqueue/IOCP slots).
+  ;
+  ; Boundary (RFC Antruly/anio#6 / docs/STDLIB_CONTRACT.md): the scheduler owns
+  ; coroutine handles, task ids/states, wait conditions, fairness, cancellation
+  ; and deadline policy. The platform loop (std.async) owns readiness and
+  ; blocking waits; no epoll/io_uring syscall logic is duplicated here. Task
+  ; ids/states/cancel semantics follow the anio operation model (stable ids,
+  ; pending -> completed/cancelled, deterministic cancel, deadline timeout
+  ; code 110).
+  ;
+  ; State header (128-byte bytes buffer, little-endian u64 fields):
+  ;   0 magic        8 version     16 loop_handle  24 tasks_handle
+  ;  32 task_cap    40 task_used   48 free_head    56 ready_handle
+  ;  64 ready_cap   72 ready_head  80 ready_len    88 active_count
+  ;  96 min_deadline 104 wait_io_count 112 reserved 120 reserved
+  ;
+  ; Task slot (64 bytes):
+  ;   0 coro_handle  8 state       16 generation   24 wait_handle
+  ;  32 wait_events 40 deadline_ms 48 result       56 flags
+  ;
+  ; Task states: 0 free/unknown, 1 ready, 2 waiting_io, 3 waiting_timer,
+  ; 4 running, 5 done, 6 cancelled.
+  ; Flags bits: 1 coro_live, 2 registered_in_loop, 4 timed_out.
+  ; Task handles are (generation << 16) | (slot + 1), always positive and
+  ; never reused after release. The ready queue is a FIFO ring (linear span in
+  ; a bytes buffer with head/len fields) so runnable tasks are resumed in
+  ; round-robin order and woken tasks join the tail.
+
+  (import "coro.anl"
+    (only
+      (done coro_done)
+      (free coro_free)))
+
+  (import "async.anl"
+    (only
+      (new async_new)
+      (add async_add)
+      (remove async_remove)
+      (wait async_wait)
+      (ready_handle async_ready_handle)
+      (close async_close)))
+
+  (import "time.anl" (only monotonic_ms))
+
+  (fn state_free
+    (doc "task state value for an unknown or released task slot (0)")
+    (params) (ret u32) (effects)
+    (return (const u32 0)))
+
+  (fn state_ready
+    (doc "task state value for a runnable task in the fair queue (1)")
+    (params) (ret u32) (effects)
+    (return (const u32 1)))
+
+  (fn state_waiting_io
+    (doc "task state value for a task waiting on handle readiness (2)")
+    (params) (ret u32) (effects)
+    (return (const u32 2)))
+
+  (fn state_waiting_timer
+    (doc "task state value for a task waiting on a monotonic deadline (3)")
+    (params) (ret u32) (effects)
+    (return (const u32 3)))
+
+  (fn state_running
+    (doc "task state value while the step function is executing (4)")
+    (params) (ret u32) (effects)
+    (return (const u32 4)))
+
+  (fn state_done
+    (doc "task state value for a completed task (5)")
+    (params) (ret u32) (effects)
+    (return (const u32 5)))
+
+  (fn state_cancelled
+    (doc "task state value for a cancelled task (6)")
+    (params) (ret u32) (effects)
+    (return (const u32 6)))
+
+  (fn err_timeout
+    (doc "stable anio-compatible deadline timeout error code (110)")
+    (params) (ret i64) (effects)
+    (return (const i64 110)))
+
+  (fn max_tasks
+    (doc "maximum number of simultaneously retained task slots (16384)")
+    (params) (ret u64) (effects)
+    (return (const u64 16384)))
+
+  (fn header_len
+    (doc "scheduler state header size in bytes")
+    (params) (ret u64) (effects)
+    (return (const u64 128)))
+
+  (fn slot_size
+    (doc "task slot size in bytes")
+    (params) (ret u64) (effects)
+    (return (const u64 64)))
+
+  (fn magic
+    (private)
+    (params) (ret u64) (effects)
+    (return (const u64 4705782581143553073)))
+
+  (fn version
+    (private)
+    (params) (ret u64) (effects)
+    (return (const u64 1)))
+
+  (fn initial_tasks
+    (private)
+    (params) (ret u64) (effects)
+    (return (const u64 64)))
+
+  (fn initial_ready
+    (private)
+    (params) (ret u64) (effects)
+    (return (const u64 64)))
+
+  (fn max_generation
+    (private)
+    (params) (ret u64) (effects)
+    (return (const u64 140737488355327)))
+
+  (fn flag_coro_live
+    (private)
+    (params) (ret u64) (effects)
+    (return (const u64 1)))
+
+  (fn flag_registered
+    (private)
+    (params) (ret u64) (effects)
+    (return (const u64 2)))
+
+  (fn flag_timed_out
+    (private)
+    (params) (ret u64) (effects)
+    (return (const u64 4)))
+
+  (fn is_pow2
+    (private)
+    (params (x u64)) (ret bool) (effects)
+    (if (eq x (const u64 0)) (do (return (const bool false))) (do))
+    (return (eq (band x (sub x (const u64 1))) (const u64 0))))
+
+  (fn field_get
+    (private)
+    (params (h i64) (off u64)) (ret u64) (effects alloc)
+    (return (bytes.load_u64_le h off (const u64 0))))
+
+  (fn field_set
+    (private)
+    (params (h i64) (off u64) (value u64)) (ret unit) (effects alloc)
+    (let ok (bytes.store_u64_le h off value))
+    (return (const unit)))
+
+  (fn slot_load
+    (private)
+    (params (tasks i64) (slot u64) (off u64)) (ret u64) (effects alloc)
+    (return (bytes.load_u64_le tasks (add (mul slot (call slot_size)) off)
+              (const u64 0))))
+
+  (fn slot_store
+    (private)
+    (params (tasks i64) (slot u64) (off u64) (value u64)) (ret unit)
+    (effects alloc)
+    (let ok (bytes.store_u64_le tasks (add (mul slot (call slot_size)) off)
+               value))
+    (return (const unit)))
+
+  (fn make_handle
+    (private)
+    (params (gen u64) (slot u64)) (ret i64) (effects)
+    (return (cast wrap i64
+              (bor (shl gen (const u64 16)) (add slot (const u64 1))))))
+
+  (fn slot_handle
+    (private)
+    (params (tasks i64) (slot u64)) (ret i64) (effects alloc)
+    (let gen (call slot_load tasks slot (const u64 16)))
+    (return (call make_handle gen slot)))
+
+  (fn next_generation
+    (private)
+    (params (gen u64)) (ret u64) (effects)
+    (if (ge gen (call max_generation))
+      (do (return (const u64 1)))
+      (do))
+    (return (add gen (const u64 1))))
+
+  (fn state_valid
+    (private)
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (le h (const i64 0)) (do (return (const bool false))) (do))
+    (if (ne (bytes.len h) (call header_len))
+      (do (return (const bool false)))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 0) (const u64 0)) (call magic))
+      (do (return (const bool false)))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 8) (const u64 0)) (call version))
+      (do (return (const bool false)))
+      (do))
+    (let lp (cast wrap i64 (call field_get h (const u64 16))))
+    (if (le lp (const i64 0)) (do (return (const bool false))) (do))
+    (let tasks (cast wrap i64 (call field_get h (const u64 24))))
+    (if (le tasks (const i64 0)) (do (return (const bool false))) (do))
+    (let cap (call field_get h (const u64 32)))
+    (if (lt cap (const u64 1)) (do (return (const bool false))) (do))
+    (if (gt cap (call max_tasks)) (do (return (const bool false))) (do))
+    (if (not (call is_pow2 cap)) (do (return (const bool false))) (do))
+    (let used (call field_get h (const u64 40)))
+    (if (gt used cap) (do (return (const bool false))) (do))
+    (let freeh (call field_get h (const u64 48)))
+    (if (gt freeh cap) (do (return (const bool false))) (do))
+    (let rb (cast wrap i64 (call field_get h (const u64 56))))
+    (if (le rb (const i64 0)) (do (return (const bool false))) (do))
+    (let rcap (call field_get h (const u64 64)))
+    (if (lt rcap (const u64 1)) (do (return (const bool false))) (do))
+    (if (gt rcap (call max_tasks)) (do (return (const bool false))) (do))
+    (if (not (call is_pow2 rcap)) (do (return (const bool false))) (do))
+    (let rhead (call field_get h (const u64 72)))
+    (let rlen (call field_get h (const u64 80)))
+    (if (gt rhead rcap) (do (return (const bool false))) (do))
+    (if (gt rlen rcap) (do (return (const bool false))) (do))
+    (if (gt (add rhead rlen) rcap) (do (return (const bool false))) (do))
+    (let active (call field_get h (const u64 88)))
+    (if (gt active used) (do (return (const bool false))) (do))
+    (let wi (call field_get h (const u64 104)))
+    (if (gt wi active) (do (return (const bool false))) (do))
+    (if (ne (bytes.len tasks) (mul cap (call slot_size)))
+      (do (return (const bool false)))
+      (do))
+    (if (ne (bytes.len rb) (mul rcap (const u64 8)))
+      (do (return (const bool false)))
+      (do))
+    (return (const bool true)))
+
+  (fn slot_state
+    (private)
+    (params (h i64) (slot u64)) (ret u64) (effects alloc)
+    (let tasks (cast wrap i64 (call field_get h (const u64 24))))
+    (return (call slot_load tasks slot (const u64 8))))
+
+  (fn task_slot
+    (private)
+    (params (h i64) (task i64)) (ret i64) (effects alloc)
+    (if (le task (const i64 0)) (do (return (const i64 -1))) (do))
+    (let raw (cast wrap u64 task))
+    (let low (band raw (const u64 65535)))
+    (if (eq low (const u64 0)) (do (return (const i64 -1))) (do))
+    (let slot (sub low (const u64 1)))
+    (let used (call field_get h (const u64 40)))
+    (if (ge slot used) (do (return (const i64 -1))) (do))
+    (let tasks (cast wrap i64 (call field_get h (const u64 24))))
+    (let st (call slot_load tasks slot (const u64 8)))
+    (if (eq st (const u64 0)) (do (return (const i64 -1))) (do))
+    (let gen (call slot_load tasks slot (const u64 16)))
+    (if (eq gen (const u64 0)) (do (return (const i64 -1))) (do))
+    (let hgen (shr raw (const u64 16)))
+    (if (ne gen hgen) (do (return (const i64 -1))) (do))
+    (return (cast wrap i64 slot)))
+
+  ; ---------------------------------------------------------------------------
+  ; Ready FIFO queue
+  ; ---------------------------------------------------------------------------
+
+  (fn ready_compact
+    (private)
+    (params (h i64)) (ret bool) (effects alloc)
+    (let head (call field_get h (const u64 72)))
+    (if (eq head (const u64 0)) (do (return (const bool true))) (do))
+    (let rlen (call field_get h (const u64 80)))
+    (if (eq rlen (const u64 0))
+      (do
+        (call field_set h (const u64 72) (const u64 0))
+        (return (const bool true)))
+      (do))
+    (let rb (cast wrap i64 (call field_get h (const u64 56))))
+    (if (not (bytes.copy_within rb (const u64 0) (mul head (const u64 8))
+                (mul rlen (const u64 8))))
+      (do (return (const bool false)))
+      (do))
+    (call field_set h (const u64 72) (const u64 0))
+    (return (const bool true)))
+
+  (fn ready_grow
+    (private)
+    (params (h i64)) (ret bool) (effects alloc)
+    (let cap (call field_get h (const u64 64)))
+    (if (ge cap (call max_tasks)) (do (return (const bool false))) (do))
+    (let ncap (mul cap (const u64 2)))
+    (if (gt ncap (call max_tasks)) (do (set ncap (call max_tasks))) (do))
+    (let rb (cast wrap i64 (call field_get h (const u64 56))))
+    (let total (mul ncap (const u64 8)))
+    (if (not (bytes.reserve rb total)) (do (return (const bool false))) (do))
+    (if (not (bytes.set_len rb total)) (do (return (const bool false))) (do))
+    (call field_set h (const u64 64) ncap)
+    (return (const bool true)))
+
+  (fn ready_push
+    (private)
+    (params (h i64) (task i64)) (ret bool) (effects alloc)
+    (let head (call field_get h (const u64 72)))
+    (let rlen (call field_get h (const u64 80)))
+    (let cap (call field_get h (const u64 64)))
+    (let rb (cast wrap i64 (call field_get h (const u64 56))))
+    (if (ge (add head rlen) cap)
+      (do
+        (if (gt head (const u64 0))
+          (do
+            (if (not (call ready_compact h))
+              (do (return (const bool false)))
+              (do))
+            (set head (const u64 0)))
+          (do
+            (if (not (call ready_grow h))
+              (do (return (const bool false)))
+              (do))
+            (set cap (call field_get h (const u64 64)))
+            (set rb (cast wrap i64 (call field_get h (const u64 56)))))))
+      (do))
+    (let idx (add head rlen))
+    (if (ge idx cap) (do (return (const bool false))) (do))
+    (if (not (bytes.store_u64_le rb (mul idx (const u64 8))
+                (cast wrap u64 task)))
+      (do (return (const bool false)))
+      (do))
+    (call field_set h (const u64 80) (add rlen (const u64 1)))
+    (return (const bool true)))
+
+  (fn ready_pop
+    (private)
+    (params (h i64)) (ret i64) (effects alloc)
+    (let rlen (call field_get h (const u64 80)))
+    (if (eq rlen (const u64 0)) (do (return (const i64 0))) (do))
+    (let head (call field_get h (const u64 72)))
+    (let rb (cast wrap i64 (call field_get h (const u64 56))))
+    (let raw (bytes.load_u64_le rb (mul head (const u64 8)) (const u64 0)))
+    (let task (cast wrap i64 raw))
+    (let nhead (add head (const u64 1)))
+    (let nlen (sub rlen (const u64 1)))
+    (if (eq nlen (const u64 0)) (do (set nhead (const u64 0))) (do))
+    (call field_set h (const u64 72) nhead)
+    (call field_set h (const u64 80) nlen)
+    (return task))
+
+  (fn ready_remove
+    (private)
+    (params (h i64) (task i64)) (ret bool) (effects alloc)
+    (let rlen (call field_get h (const u64 80)))
+    (if (eq rlen (const u64 0)) (do (return (const bool false))) (do))
+    (let head (call field_get h (const u64 72)))
+    (let rb (cast wrap i64 (call field_get h (const u64 56))))
+    (let target (cast wrap u64 task))
+    (let i (const u64 0))
+    (let idx (const u64 0))
+    (let found (const bool false))
+    (while (and (lt i rlen) (not found))
+      (do
+        (let raw (bytes.load_u64_le rb (mul (add head i) (const u64 8))
+                     (const u64 0)))
+        (if (eq raw target)
+          (do (set idx i) (set found (const bool true)))
+          (do (set i (add i (const u64 1)))))))
+    (if (not found) (do (return (const bool false))) (do))
+    (let after (sub (sub rlen idx) (const u64 1)))
+    (if (gt after (const u64 0))
+      (do
+        (if (not (bytes.copy_within rb
+                    (mul (add head idx) (const u64 8))
+                    (mul (add (add head idx) (const u64 1)) (const u64 8))
+                    (mul after (const u64 8))))
+          (do (return (const bool false)))
+          (do)))
+      (do))
+    (let nlen (sub rlen (const u64 1)))
+    (if (eq nlen (const u64 0)) (do (set head (const u64 0))) (do))
+    (call field_set h (const u64 72) head)
+    (call field_set h (const u64 80) nlen)
+    (return (const bool true)))
+
+  ; ---------------------------------------------------------------------------
+  ; Task table helpers
+  ; ---------------------------------------------------------------------------
+
+  (fn grow_tasks
+    (private)
+    (params (h i64)) (ret bool) (effects alloc)
+    (let cap (call field_get h (const u64 32)))
+    (if (ge cap (call max_tasks)) (do (return (const bool false))) (do))
+    (let ncap (mul cap (const u64 2)))
+    (if (gt ncap (call max_tasks)) (do (set ncap (call max_tasks))) (do))
+    (let tasks (cast wrap i64 (call field_get h (const u64 24))))
+    (let total (mul ncap (call slot_size)))
+    (if (not (bytes.reserve tasks total)) (do (return (const bool false))) (do))
+    (if (not (bytes.set_len tasks total)) (do (return (const bool false))) (do))
+    (call field_set h (const u64 32) ncap)
+    (return (const bool true)))
+
+  (fn active_dec
+    (private)
+    (params (h i64)) (ret unit) (effects alloc)
+    (let act (call field_get h (const u64 88)))
+    (if (gt act (const u64 0))
+      (do (call field_set h (const u64 88) (sub act (const u64 1))))
+      (do))
+    (return (const unit)))
+
+  (fn release_coro
+    (private)
+    (params (h i64) (slot u64)) (ret unit) (effects io alloc)
+    (let tasks (cast wrap i64 (call field_get h (const u64 24))))
+    (let flags (call slot_load tasks slot (const u64 56)))
+    (if (ne (band flags (call flag_coro_live)) (const u64 0))
+      (do
+        (let c (cast wrap i64 (call slot_load tasks slot (const u64 0))))
+        (call coro_free c)
+        (call slot_store tasks slot (const u64 0) (const u64 0))
+        (call slot_store tasks slot (const u64 56)
+          (band flags (const u64 18446744073709551614))))
+      (do))
+    (return (const unit)))
+
+  (fn unregister_io
+    (private)
+    (params (h i64) (slot u64)) (ret unit) (effects io alloc)
+    (let tasks (cast wrap i64 (call field_get h (const u64 24))))
+    (let flags (call slot_load tasks slot (const u64 56)))
+    (if (ne (band flags (call flag_registered)) (const u64 0))
+      (do
+        (let lp (cast wrap i64 (call field_get h (const u64 16))))
+        (let wh (cast wrap i64 (call slot_load tasks slot (const u64 24))))
+        (let removed (call async_remove lp wh))
+        (call slot_store tasks slot (const u64 24) (const u64 0))
+        (call slot_store tasks slot (const u64 32) (const u64 0))
+        (call slot_store tasks slot (const u64 56)
+          (band flags (const u64 18446744073709551613)))
+        (let wi (call field_get h (const u64 104)))
+        (if (gt wi (const u64 0))
+          (do (call field_set h (const u64 104) (sub wi (const u64 1))))
+          (do)))
+      (do))
+    (return (const unit)))
+
+  (fn recompute_min
+    (private)
+    (params (h i64)) (ret unit) (effects alloc)
+    (let tasks (cast wrap i64 (call field_get h (const u64 24))))
+    (let used (call field_get h (const u64 40)))
+    (let i (const u64 0))
+    (let mn (const u64 0))
+    (while (lt i used)
+      (do
+        (let st (call slot_load tasks i (const u64 8)))
+        (if (eq st (const u64 3))
+          (do
+            (let dl (call slot_load tasks i (const u64 40)))
+            (if (or (eq mn (const u64 0)) (lt dl mn))
+              (do (set mn dl))
+              (do)))
+          (do))
+        (set i (add i (const u64 1)))))
+    (call field_set h (const u64 96) mn)
+    (return (const unit)))
+
+  (fn abort_active
+    (private)
+    ; Mark an active task cancelled when it is known not to be queued and not
+    ; registered in the loop (used for ready-queue growth failure).
+    (params (h i64) (slot u64)) (ret unit) (effects io alloc)
+    (call release_coro h slot)
+    (let tasks (cast wrap i64 (call field_get h (const u64 24))))
+    (call slot_store tasks slot (const u64 8) (const u64 6))
+    (call slot_store tasks slot (const u64 24) (const u64 0))
+    (call slot_store tasks slot (const u64 32) (const u64 0))
+    (call slot_store tasks slot (const u64 40) (const u64 0))
+    (call slot_store tasks slot (const u64 48) (const u64 0))
+    (call slot_store tasks slot (const u64 56) (const u64 0))
+    (call active_dec h)
+    (return (const unit)))
+
+  (fn terminalize
+    (private)
+    (params (h i64) (slot u64) (newstate u64) (result i64)) (ret bool)
+    (effects io alloc)
+    (let tasks (cast wrap i64 (call field_get h (const u64 24))))
+    (let st (call slot_load tasks slot (const u64 8)))
+    (if (or (lt st (const u64 1)) (gt st (const u64 4)))
+      (do (return (const bool false)))
+      (do))
+    (if (eq st (const u64 2))
+      (do (call unregister_io h slot))
+      (do))
+    (if (eq st (const u64 1))
+      (do
+        (let task (call slot_handle tasks slot))
+        (let removed (call ready_remove h task))
+        (drop removed))
+      (do))
+    (call release_coro h slot)
+    (let tasks2 (cast wrap i64 (call field_get h (const u64 24))))
+    (call slot_store tasks2 slot (const u64 8) newstate)
+    (call slot_store tasks2 slot (const u64 24) (const u64 0))
+    (call slot_store tasks2 slot (const u64 32) (const u64 0))
+    (call slot_store tasks2 slot (const u64 40) (const u64 0))
+    (call slot_store tasks2 slot (const u64 48) (cast wrap u64 result))
+    (call slot_store tasks2 slot (const u64 56) (const u64 0))
+    (call active_dec h)
+    (if (eq st (const u64 3)) (do (call recompute_min h)) (do))
+    (return (const bool true)))
+
+  ; ---------------------------------------------------------------------------
+  ; Lifecycle
+  ; ---------------------------------------------------------------------------
+
+  (fn new
+    (doc "create a scheduler with a platform async loop (ANLANG_ASYNC_BACKEND provider); returns handle or 0")
+    (params) (ret i64) (effects io alloc)
+    (let lp (call async_new))
+    (if (le lp (const i64 0)) (do (return (const i64 0))) (do))
+    (let st (bytes.new (call header_len)))
+    (if (le st (const i64 0))
+      (do (call async_close lp) (return (const i64 0)))
+      (do))
+    (if (not (bytes.set_len st (call header_len)))
+      (do (bytes.free st) (call async_close lp) (return (const i64 0)))
+      (do))
+    (let tcap (call initial_tasks))
+    (let tsize (mul tcap (call slot_size)))
+    (let tasks (bytes.new tsize))
+    (if (le tasks (const i64 0))
+      (do
+        (bytes.free st)
+        (call async_close lp)
+        (return (const i64 0)))
+      (do))
+    (if (not (bytes.set_len tasks tsize))
+      (do
+        (bytes.free tasks)
+        (bytes.free st)
+        (call async_close lp)
+        (return (const i64 0)))
+      (do))
+    (let rcap (call initial_ready))
+    (let rsize (mul rcap (const u64 8)))
+    (let rb (bytes.new rsize))
+    (if (le rb (const i64 0))
+      (do
+        (bytes.free tasks)
+        (bytes.free st)
+        (call async_close lp)
+        (return (const i64 0)))
+      (do))
+    (if (not (bytes.set_len rb rsize))
+      (do
+        (bytes.free rb)
+        (bytes.free tasks)
+        (bytes.free st)
+        (call async_close lp)
+        (return (const i64 0)))
+      (do))
+    (call field_set st (const u64 0) (call magic))
+    (call field_set st (const u64 8) (call version))
+    (call field_set st (const u64 16) (cast wrap u64 lp))
+    (call field_set st (const u64 24) (cast wrap u64 tasks))
+    (call field_set st (const u64 32) tcap)
+    (call field_set st (const u64 40) (const u64 0))
+    (call field_set st (const u64 48) (const u64 0))
+    (call field_set st (const u64 56) (cast wrap u64 rb))
+    (call field_set st (const u64 64) rcap)
+    (call field_set st (const u64 72) (const u64 0))
+    (call field_set st (const u64 80) (const u64 0))
+    (call field_set st (const u64 88) (const u64 0))
+    (call field_set st (const u64 96) (const u64 0))
+    (call field_set st (const u64 104) (const u64 0))
+    (call field_set st (const u64 112) (const u64 0))
+    (call field_set st (const u64 120) (const u64 0))
+    (return st))
+
+  (fn free
+    (doc "release the scheduler, freeing all task coroutine states and closing its loop; false when invalid or already freed")
+    (params (h i64)) (ret bool) (effects io alloc)
+    (if (not (call state_valid h))
+      (do (return (const bool false)))
+      (do))
+    (let tasks (cast wrap i64 (call field_get h (const u64 24))))
+    (let used (call field_get h (const u64 40)))
+    (let i (const u64 0))
+    (while (lt i used)
+      (do
+        (let st (call slot_load tasks i (const u64 8)))
+        (if (ne st (const u64 0))
+          (do
+            (call unregister_io h i)
+            (call release_coro h i))
+          (do))
+        (set i (add i (const u64 1)))))
+    (let rb (cast wrap i64 (call field_get h (const u64 56))))
+    (let lp (cast wrap i64 (call field_get h (const u64 16))))
+    (call field_set h (const u64 0) (const u64 0))
+    (call field_set h (const u64 8) (const u64 0))
+    (call field_set h (const u64 16) (const u64 0))
+    (call field_set h (const u64 24) (const u64 0))
+    (call field_set h (const u64 32) (const u64 0))
+    (call field_set h (const u64 40) (const u64 0))
+    (call field_set h (const u64 48) (const u64 0))
+    (call field_set h (const u64 56) (const u64 0))
+    (call field_set h (const u64 64) (const u64 0))
+    (call field_set h (const u64 72) (const u64 0))
+    (call field_set h (const u64 80) (const u64 0))
+    (call field_set h (const u64 88) (const u64 0))
+    (call field_set h (const u64 96) (const u64 0))
+    (call field_set h (const u64 104) (const u64 0))
+    (bytes.free tasks)
+    (bytes.free rb)
+    (call async_close lp)
+    ; Retain the 128-byte state header as an invalid tombstone (magic 0) so
+    ; stale/double-freed scheduler handles are rejected without use-after-free.
+    (return (const bool true)))
+
+  (fn active_count
+    (doc "number of active tasks (ready, waiting or running)")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call state_valid h)) (do (return (const u64 0))) (do))
+    (return (call field_get h (const u64 88))))
+
+  (fn ready_count
+    (doc "number of tasks currently queued in the ready FIFO")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call state_valid h)) (do (return (const u64 0))) (do))
+    (return (call field_get h (const u64 80))))
+
+  ; ---------------------------------------------------------------------------
+  ; Task creation, queries, cancellation, completion
+  ; ---------------------------------------------------------------------------
+
+  (fn add
+    (doc "adopt a stackless coroutine handle and enqueue it as a ready task; returns positive task id or 0 on invalid/duplicate coroutine, full table or allocation failure")
+    (params (h i64) (coro i64)) (ret i64) (effects io alloc)
+    (if (not (call state_valid h)) (do (return (const i64 0))) (do))
+    (if (le coro (const i64 0)) (do (return (const i64 0))) (do))
+    (if (call coro_done coro) (do (return (const i64 0))) (do))
+    (let tasks (cast wrap i64 (call field_get h (const u64 24))))
+    (let used (call field_get h (const u64 40)))
+    (let i (const u64 0))
+    (let dup (const bool false))
+    (while (and (lt i used) (not dup))
+      (do
+        (let st (call slot_load tasks i (const u64 8)))
+        (if (and (ge st (const u64 1)) (le st (const u64 4)))
+          (do
+            (let flags (call slot_load tasks i (const u64 56)))
+            (if (ne (band flags (call flag_coro_live)) (const u64 0))
+              (do
+                (let c (cast wrap i64 (call slot_load tasks i (const u64 0))))
+                (if (eq c coro) (do (set dup (const bool true))) (do)))
+              (do)))
+          (do))
+        (set i (add i (const u64 1)))))
+    (if dup (do (return (const i64 0))) (do))
+    (let slot (const u64 0))
+    (let gen (const u64 1))
+    (let ok (const bool true))
+    (let freeh (call field_get h (const u64 48)))
+    (if (ne freeh (const u64 0))
+      (do
+        (set slot (sub freeh (const u64 1)))
+        (let cap0 (call field_get h (const u64 32)))
+        (if (ge slot cap0) (do (set ok (const bool false))) (do))
+        (if ok
+          (do
+            (set gen (call slot_load tasks slot (const u64 16)))
+            (let next (call slot_load tasks slot (const u64 0)))
+            (if (or (eq gen (const u64 0)) (gt next cap0))
+              (do (set ok (const bool false)))
+              (do))
+            (if ok
+              (do (call field_set h (const u64 48) next))
+              (do)))
+          (do)))
+      (do
+        (let usedn (call field_get h (const u64 40)))
+        (let capn (call field_get h (const u64 32)))
+        (if (ge usedn capn)
+          (do
+            (if (not (call grow_tasks h))
+              (do (set ok (const bool false)))
+              (do)))
+          (do))
+        (if ok
+          (do
+            (set slot usedn)
+            (call field_set h (const u64 40) (add usedn (const u64 1)))
+            (set gen (const u64 1))
+            (set tasks (cast wrap i64 (call field_get h (const u64 24)))))
+          (do))))
+    (if (not ok) (do (return (const i64 0))) (do))
+    (call slot_store tasks slot (const u64 0) (cast wrap u64 coro))
+    (call slot_store tasks slot (const u64 8) (const u64 1))
+    (call slot_store tasks slot (const u64 16) gen)
+    (call slot_store tasks slot (const u64 24) (const u64 0))
+    (call slot_store tasks slot (const u64 32) (const u64 0))
+    (call slot_store tasks slot (const u64 40) (const u64 0))
+    (call slot_store tasks slot (const u64 48) (const u64 0))
+    (call slot_store tasks slot (const u64 56) (call flag_coro_live))
+    (let task (call make_handle gen slot))
+    (if (not (call ready_push h task))
+      (do
+        (call slot_store tasks slot (const u64 0)
+          (call field_get h (const u64 48)))
+        (call slot_store tasks slot (const u64 8) (const u64 0))
+        (call slot_store tasks slot (const u64 56) (const u64 0))
+        (call field_set h (const u64 48) (add slot (const u64 1)))
+        (return (const i64 0)))
+      (do))
+    (let act (call field_get h (const u64 88)))
+    (call field_set h (const u64 88) (add act (const u64 1)))
+    (return task))
+
+  (fn task_state
+    (doc "task state value (0 unknown/free, 1 ready, 2 waiting_io, 3 waiting_timer, 4 running, 5 done, 6 cancelled)")
+    (params (h i64) (task i64)) (ret u32) (effects alloc)
+    (if (not (call state_valid h)) (do (return (const u32 0))) (do))
+    (let slot (call task_slot h task))
+    (if (lt slot (const i64 0)) (do (return (const u32 0))) (do))
+    (let st (call slot_state h (cast wrap u64 slot)))
+    (return (cast wrap u32 st)))
+
+  (fn task_coro
+    (doc "owned coroutine handle of an active task, or 0 when invalid/terminal")
+    (params (h i64) (task i64)) (ret i64) (effects alloc)
+    (if (not (call state_valid h)) (do (return (const i64 0))) (do))
+    (let slot (call task_slot h task))
+    (if (lt slot (const i64 0)) (do (return (const i64 0))) (do))
+    (let su (cast wrap u64 slot))
+    (let tasks (cast wrap i64 (call field_get h (const u64 24))))
+    (let st (call slot_load tasks su (const u64 8)))
+    (if (or (lt st (const u64 1)) (gt st (const u64 4)))
+      (do (return (const i64 0)))
+      (do))
+    (let flags (call slot_load tasks su (const u64 56)))
+    (if (eq (band flags (call flag_coro_live)) (const u64 0))
+      (do (return (const i64 0)))
+      (do))
+    (return (cast wrap i64 (call slot_load tasks su (const u64 0)))))
+
+  (fn task_result
+    (doc "stored completion result of a done task, or 0 for active/cancelled/unknown tasks")
+    (params (h i64) (task i64)) (ret i64) (effects alloc)
+    (if (not (call state_valid h)) (do (return (const i64 0))) (do))
+    (let slot (call task_slot h task))
+    (if (lt slot (const i64 0)) (do (return (const i64 0))) (do))
+    (let tasks (cast wrap i64 (call field_get h (const u64 24))))
+    (return (cast wrap i64 (call slot_load tasks (cast wrap u64 slot)
+                    (const u64 48)))))
+
+  (fn task_timed_out
+    (doc "true when the task was most recently woken by timer deadline expiry")
+    (params (h i64) (task i64)) (ret bool) (effects alloc)
+    (if (not (call state_valid h)) (do (return (const bool false))) (do))
+    (let slot (call task_slot h task))
+    (if (lt slot (const i64 0)) (do (return (const bool false))) (do))
+    (let tasks (cast wrap i64 (call field_get h (const u64 24))))
+    (let flags (call slot_load tasks (cast wrap u64 slot) (const u64 56)))
+    (return (ne (band flags (call flag_timed_out)) (const u64 0))))
+
+  (fn cancel
+    (doc "cancel an active task: unregister its wait, remove it from the ready queue and free its coroutine; false for unknown/terminal tasks")
+    (params (h i64) (task i64)) (ret bool) (effects io alloc)
+    (if (not (call state_valid h)) (do (return (const bool false))) (do))
+    (let slot (call task_slot h task))
+    (if (lt slot (const i64 0)) (do (return (const bool false))) (do))
+    (return (call terminalize h (cast wrap u64 slot) (const u64 6)
+                (const i64 0))))
+
+  (fn complete
+    (doc "complete an active task with a result: unregister its wait, remove it from the ready queue and free its coroutine; false for unknown/terminal tasks")
+    (params (h i64) (task i64) (result i64)) (ret bool) (effects io alloc)
+    (if (not (call state_valid h)) (do (return (const bool false))) (do))
+    (let slot (call task_slot h task))
+    (if (lt slot (const i64 0)) (do (return (const bool false))) (do))
+    (return (call terminalize h (cast wrap u64 slot) (const u64 5) result)))
+
+  (fn release
+    (doc "release a done or cancelled task slot and advance its generation; false for active, unknown or already-released tasks")
+    (params (h i64) (task i64)) (ret bool) (effects io alloc)
+    (if (not (call state_valid h)) (do (return (const bool false))) (do))
+    (let slot (call task_slot h task))
+    (if (lt slot (const i64 0)) (do (return (const bool false))) (do))
+    (let su (cast wrap u64 slot))
+    (let tasks (cast wrap i64 (call field_get h (const u64 24))))
+    (let st (call slot_load tasks su (const u64 8)))
+    (if (and (ne st (const u64 5)) (ne st (const u64 6)))
+      (do (return (const bool false)))
+      (do))
+    (call release_coro h su)
+    (call unregister_io h su)
+    (let gen (call slot_load tasks su (const u64 16)))
+    (let ngen (call next_generation gen))
+    (let freeh (call field_get h (const u64 48)))
+    (call slot_store tasks su (const u64 0) freeh)
+    (call slot_store tasks su (const u64 8) (const u64 0))
+    (call slot_store tasks su (const u64 16) ngen)
+    (call slot_store tasks su (const u64 24) (const u64 0))
+    (call slot_store tasks su (const u64 32) (const u64 0))
+    (call slot_store tasks su (const u64 40) (const u64 0))
+    (call slot_store tasks su (const u64 48) (const u64 0))
+    (call slot_store tasks su (const u64 56) (const u64 0))
+    (call field_set h (const u64 48) (add su (const u64 1)))
+    (return (const bool true)))
+
+  ; ---------------------------------------------------------------------------
+  ; Wait conditions
+  ; ---------------------------------------------------------------------------
+
+  (fn wait_io_impl
+    (private)
+    (params (h i64) (task i64) (handle i64) (events u32)) (ret bool)
+    (effects io alloc)
+    (if (not (call state_valid h)) (do (return (const bool false))) (do))
+    (if (or (lt events (const u32 1)) (gt events (const u32 3)))
+      (do (return (const bool false)))
+      (do))
+    (if (le handle (const i64 0)) (do (return (const bool false))) (do))
+    (let slot (call task_slot h task))
+    (if (lt slot (const i64 0)) (do (return (const bool false))) (do))
+    (let su (cast wrap u64 slot))
+    (let tasks (cast wrap i64 (call field_get h (const u64 24))))
+    (let st (call slot_load tasks su (const u64 8)))
+    (if (ne st (const u64 4)) (do (return (const bool false))) (do))
+    (let used (call field_get h (const u64 40)))
+    (let i (const u64 0))
+    (let dup (const bool false))
+    (while (and (lt i used) (not dup))
+      (do
+        (let sst (call slot_load tasks i (const u64 8)))
+        (if (eq sst (const u64 2))
+          (do
+            (let sflags (call slot_load tasks i (const u64 56)))
+            (if (ne (band sflags (call flag_registered)) (const u64 0))
+              (do
+                (let wh (cast wrap i64 (call slot_load tasks i (const u64 24))))
+                (if (eq wh handle) (do (set dup (const bool true))) (do)))
+              (do)))
+          (do))
+        (set i (add i (const u64 1)))))
+    (if dup (do (return (const bool false))) (do))
+    (let lp (cast wrap i64 (call field_get h (const u64 16))))
+    (if (not (call async_add lp handle events))
+      (do (return (const bool false)))
+      (do))
+    (let flags (call slot_load tasks su (const u64 56)))
+    (call slot_store tasks su (const u64 24) (cast wrap u64 handle))
+    (call slot_store tasks su (const u64 32) (cast wrap u64 events))
+    (call slot_store tasks su (const u64 40) (const u64 0))
+    (call slot_store tasks su (const u64 56)
+      (bor (band flags (call flag_coro_live)) (call flag_registered)))
+    (call slot_store tasks su (const u64 8) (const u64 2))
+    (let wi (call field_get h (const u64 104)))
+    (call field_set h (const u64 104) (add wi (const u64 1)))
+    (return (const bool true)))
+
+  (fn wait_io
+    (doc "suspend the running task until handle is ready for events (1 read, 2 write, 3 both); false on invalid task/handle/events or duplicate registration")
+    (params (h i64) (task i64) (handle i64) (events u32)) (ret bool)
+    (effects io alloc)
+    (return (call wait_io_impl h task handle events)))
+
+  (fn wait_read
+    (doc "suspend the running task until handle is readable (read readiness bit 1); false on invalid/duplicate registration")
+    (params (h i64) (task i64) (handle i64)) (ret bool) (effects io alloc)
+    (return (call wait_io_impl h task handle (const u32 1))))
+
+  (fn wait_write
+    (doc "suspend the running task until handle is writable (write readiness bit 2); false on invalid/duplicate registration")
+    (params (h i64) (task i64) (handle i64)) (ret bool) (effects io alloc)
+    (return (call wait_io_impl h task handle (const u32 2))))
+
+  (fn wait_timer_impl
+    (private)
+    (params (h i64) (task i64) (deadline_ms u64)) (ret bool) (effects io alloc)
+    (if (not (call state_valid h)) (do (return (const bool false))) (do))
+    (let slot (call task_slot h task))
+    (if (lt slot (const i64 0)) (do (return (const bool false))) (do))
+    (let su (cast wrap u64 slot))
+    (let tasks (cast wrap i64 (call field_get h (const u64 24))))
+    (let st (call slot_load tasks su (const u64 8)))
+    (if (ne st (const u64 4)) (do (return (const bool false))) (do))
+    (let dl deadline_ms)
+    (if (eq dl (const u64 0)) (do (set dl (const u64 1))) (do))
+    (let flags (call slot_load tasks su (const u64 56)))
+    (call slot_store tasks su (const u64 24) (const u64 0))
+    (call slot_store tasks su (const u64 32) (const u64 0))
+    (call slot_store tasks su (const u64 40) dl)
+    (call slot_store tasks su (const u64 56)
+      (band flags (call flag_coro_live)))
+    (call slot_store tasks su (const u64 8) (const u64 3))
+    (let mn (call field_get h (const u64 96)))
+    (if (or (eq mn (const u64 0)) (lt dl mn))
+      (do (call field_set h (const u64 96) dl))
+      (do))
+    (return (const bool true)))
+
+  (fn wait_timer
+    (doc "suspend the running task until delay_ms monotonic milliseconds elapse; false on invalid/non-running task")
+    (params (h i64) (task i64) (delay_ms u64)) (ret bool) (effects io alloc)
+    (let now (call monotonic_ms))
+    (let dl (add.sat now delay_ms))
+    (return (call wait_timer_impl h task dl)))
+
+  (fn wait_deadline
+    (doc "suspend the running task until absolute monotonic deadline_ms (0 is treated as already due); false on invalid/non-running task")
+    (params (h i64) (task i64) (deadline_ms u64)) (ret bool) (effects io alloc)
+    (return (call wait_timer_impl h task deadline_ms)))
+
+  ; ---------------------------------------------------------------------------
+  ; Timers and event dispatch
+  ; ---------------------------------------------------------------------------
+
+  (fn wake_due
+    (private)
+    (params (h i64) (now u64)) (ret unit) (effects io alloc)
+    (let md (call field_get h (const u64 96)))
+    (if (or (eq md (const u64 0)) (gt md now))
+      (do (return (const unit)))
+      (do))
+    (let tasks (cast wrap i64 (call field_get h (const u64 24))))
+    (let used (call field_get h (const u64 40)))
+    (let i (const u64 0))
+    (let newmin (const u64 0))
+    (while (lt i used)
+      (do
+        (let st (call slot_load tasks i (const u64 8)))
+        (if (eq st (const u64 3))
+          (do
+            (let dl (call slot_load tasks i (const u64 40)))
+            (if (le dl now)
+              (do
+                (let flags (call slot_load tasks i (const u64 56)))
+                (let task (call slot_handle tasks i))
+                (call slot_store tasks i (const u64 8) (const u64 1))
+                (call slot_store tasks i (const u64 40) (const u64 0))
+                (call slot_store tasks i (const u64 56)
+                  (bor (band flags (call flag_coro_live))
+                       (call flag_timed_out)))
+                (if (not (call ready_push h task))
+                  (do (call abort_active h i))
+                  (do)))
+              (do
+                (if (or (eq newmin (const u64 0)) (lt dl newmin))
+                  (do (set newmin dl))
+                  (do)))))
+          (do))
+        (set i (add i (const u64 1)))))
+    (call field_set h (const u64 96) newmin)
+    (return (const unit)))
+
+  (fn dispatch_handle
+    (private)
+    (params (h i64) (handle i64)) (ret unit) (effects io alloc)
+    (let tasks (cast wrap i64 (call field_get h (const u64 24))))
+    (let used (call field_get h (const u64 40)))
+    (let i (const u64 0))
+    (while (lt i used)
+      (do
+        (let st (call slot_load tasks i (const u64 8)))
+        (if (eq st (const u64 2))
+          (do
+            (let flags (call slot_load tasks i (const u64 56)))
+            (if (ne (band flags (call flag_registered)) (const u64 0))
+              (do
+                (let wh (cast wrap i64 (call slot_load tasks i (const u64 24))))
+                (if (eq wh handle)
+                  (do
+                    (call unregister_io h i)
+                    (let t2 (cast wrap i64
+                              (call field_get h (const u64 24))))
+                    (let flags2 (call slot_load t2 i (const u64 56)))
+                    (let task (call slot_handle t2 i))
+                    (call slot_store t2 i (const u64 8) (const u64 1))
+                    (call slot_store t2 i (const u64 56)
+                      (band flags2 (call flag_coro_live)))
+                    (if (not (call ready_push h task))
+                      (do (call abort_active h i))
+                      (do)))
+                  (do)))
+              (do)))
+          (do))
+        (set i (add i (const u64 1)))))
+    (return (const unit)))
+
+  (fn dispatch_events
+    (private)
+    (params (h i64) (n i64)) (ret unit) (effects io alloc)
+    (let lp (cast wrap i64 (call field_get h (const u64 16))))
+    (let i (const i64 0))
+    (while (lt i n)
+      (do
+        (let handle (call async_ready_handle lp i))
+        (if (ne handle (const i64 0))
+          (do (call dispatch_handle h handle))
+          (do))
+        (set i (add i (const i64 1)))))
+    (return (const unit)))
+
+  (fn compute_timeout
+    (private)
+    (params (h i64) (timeout_ms i64) (now u64)) (ret i64) (effects alloc)
+    (let md (call field_get h (const u64 96)))
+    (if (eq md (const u64 0))
+      (do (return timeout_ms))
+      (do))
+    (if (le md now)
+      (do (return (const i64 0)))
+      (do))
+    (let diff (sub md now))
+    (let max_i (const u64 9223372036854775807))
+    (let d (select (gt diff max_i) max_i diff))
+    (if (lt timeout_ms (const i64 0))
+      (do (return (cast wrap i64 d)))
+      (do))
+    (let tu (cast wrap u64 timeout_ms))
+    (if (lt tu d) (do (return timeout_ms)) (do))
+    (return (cast wrap i64 d)))
+
+  ; ---------------------------------------------------------------------------
+  ; Scheduling loop
+  ; ---------------------------------------------------------------------------
+
+  (fn run_once
+    (doc "run one scheduler turn: poll the platform loop (blocking up to timeout_ms, or only non-blocking while runnable tasks exist), dispatch readiness/timer wakes and resume one ready task; returns 1 when a task ran, 0 idle/timeout, -1 on invalid scheduler or poll error")
+    (params (h i64) (timeout_ms i64)
+            (step (fn (params i64 i64) (ret unit) (effects io alloc))))
+    (ret i64) (effects io alloc)
+    (if (not (call state_valid h))
+      (do (return (const i64 -1)))
+      (do))
+    (if (eq (call field_get h (const u64 88)) (const u64 0))
+      (do (return (const i64 0)))
+      (do))
+    (call wake_due h (call monotonic_ms))
+    (if (gt (call field_get h (const u64 80)) (const u64 0))
+      (do
+        (if (gt (call field_get h (const u64 104)) (const u64 0))
+          (do
+            (let lp (cast wrap i64 (call field_get h (const u64 16))))
+            (let n0 (call async_wait lp (const i64 0)))
+            (if (lt n0 (const i64 0))
+              (do (return (const i64 -1)))
+              (do))
+            (if (gt n0 (const i64 0))
+              (do (call dispatch_events h n0))
+              (do))
+            (call wake_due h (call monotonic_ms)))
+          (do)))
+      (do
+        (let now (call monotonic_ms))
+        (let wait_ms (call compute_timeout h timeout_ms now))
+        (let lp2 (cast wrap i64 (call field_get h (const u64 16))))
+        (let n (call async_wait lp2 wait_ms))
+        (if (lt n (const i64 0))
+          (do (return (const i64 -1)))
+          (do))
+        (if (gt n (const i64 0))
+          (do (call dispatch_events h n))
+          (do))
+        (call wake_due h (call monotonic_ms))))
+    (let task (const i64 0))
+    (let slot (const i64 -1))
+    (let found (const bool false))
+    (let looping (const bool true))
+    (while (and looping (gt (call field_get h (const u64 80)) (const u64 0)))
+      (do
+        (let cand (call ready_pop h))
+        (if (ne cand (const i64 0))
+          (do
+            (let sl (call task_slot h cand))
+            (if (ge sl (const i64 0))
+              (do
+                (let st (call slot_state h (cast wrap u64 sl)))
+                (if (eq st (const u64 1))
+                  (do
+                    (set task cand)
+                    (set slot sl)
+                    (set found (const bool true))
+                    (set looping (const bool false)))
+                  (do)))
+              (do)))
+          (do))))
+    (if (not found) (do (return (const i64 0))) (do))
+    (let su (cast wrap u64 slot))
+    (let tasks (cast wrap i64 (call field_get h (const u64 24))))
+    (call slot_store tasks su (const u64 8) (const u64 4))
+    (call.fn step h task)
+    (let sl2 (call task_slot h task))
+    (if (lt sl2 (const i64 0))
+      (do (return (const i64 1)))
+      (do))
+    (let su2 (cast wrap u64 sl2))
+    (let st2 (call slot_state h su2))
+    (if (ne st2 (const u64 4))
+      (do (return (const i64 1)))
+      (do))
+    (let tasks2 (cast wrap i64 (call field_get h (const u64 24))))
+    (let flags (call slot_load tasks2 su2 (const u64 56)))
+    (let live (ne (band flags (call flag_coro_live)) (const u64 0)))
+    (if live
+      (do
+        (let c (cast wrap i64 (call slot_load tasks2 su2 (const u64 0))))
+        (if (call coro_done c)
+          (do
+            (let okd (call terminalize h su2 (const u64 5) (const i64 0)))
+            (drop okd))
+          (do
+            (call slot_store tasks2 su2 (const u64 8) (const u64 1))
+            (let th (call slot_handle tasks2 su2))
+            (if (not (call ready_push h th))
+              (do (call abort_active h su2))
+              (do)))))
+      (do
+        (let okd2 (call terminalize h su2 (const u64 5) (const i64 0)))
+        (drop okd2)))
+    (return (const i64 1)))
+
+  (fn run_until_idle
+    (doc "resume ready tasks in fair FIFO order with non-blocking polling until no runnable task remains; returns number of resumed tasks or -1 on invalid scheduler/poll error")
+    (params (h i64)
+            (step (fn (params i64 i64) (ret unit) (effects io alloc))))
+    (ret i64) (effects io alloc)
+    (let steps (const i64 0))
+    (let running (const bool true))
+    (while running
+      (do
+        (let r (call run_once h (const i64 0) step))
+        (if (lt r (const i64 0))
+          (do (return (const i64 -1)))
+          (do))
+        (if (eq r (const i64 0))
+          (do (set running (const bool false)))
+          (do (set steps (add steps (const i64 1)))))))
+    (return steps))
+)
