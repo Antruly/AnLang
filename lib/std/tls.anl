@@ -1,6 +1,8 @@
 (anl 1
   (module std.tls)
 
+  (import "crypto.anl" (only pem_decode_or pem_encode))
+
   (fn connect
     (doc "TLS client connect with hostname verification and system CA store")
     (params (host string) (port u32) (timeout_ms i64)) (ret i64) (effects io alloc)
@@ -42,5 +44,198 @@
     (doc "accept TLS connection from listener (timeout_ms, <=0 blocks)")
     (params (listener i64) (timeout_ms i64)) (ret i64) (effects io alloc)
     (return (tls.accept listener timeout_ms)))
+
+  (fn connect_ex
+    (doc "TLS client connect with explicit CA/verify plus comma-separated ALPN protocols (strict match when non-empty)")
+    (params (host string) (port u32) (timeout_ms i64) (ca_file string) (verify bool) (alpn string)) (ret i64) (effects io alloc)
+    (return (tls.connect_ex host port timeout_ms ca_file verify alpn)))
+
+  (fn listen_alpn
+    (doc "create TLS server listener with comma-separated ALPN preference list")
+    (params (host string) (port u32) (backlog u32) (cert_file string) (key_file string) (alpn string)) (ret i64) (effects io alloc)
+    (return (tls.listen_alpn host port backlog cert_file key_file alpn)))
+
+  (fn version
+    (doc "negotiated TLS protocol version of a connection (empty string on invalid handle)")
+    (params (h i64)) (ret string) (effects io alloc)
+    (return (tls.query_string h (const u32 1) (const u32 0) "")))
+
+  (fn cipher
+    (doc "negotiated TLS cipher suite name of a connection (empty string on invalid handle)")
+    (params (h i64)) (ret string) (effects io alloc)
+    (return (tls.query_string h (const u32 1) (const u32 1) "")))
+
+  (fn alpn_selected
+    (doc "ALPN protocol selected for a connection (empty string if none/invalid)")
+    (params (h i64)) (ret string) (effects io alloc)
+    (return (tls.query_string h (const u32 1) (const u32 2) "")))
+
+  (fn session_reused
+    (doc "true when the connection resumed a TLS session")
+    (params (h i64)) (ret bool) (effects io alloc)
+    (return (ne (tls.query_int h (const u32 1) (const u32 0) (const i64 0)) (const i64 0))))
+
+  (fn last_error
+    (doc "last TLS transport/connection error code (0 ok, 1 invalid, 2 unavailable, 3 tcp, 4 handshake, 5 verify, 6 timeout, 7 peer_closed, 8 io)")
+    (params) (ret i64) (effects io)
+    (return (tls.last_error)))
+
+  (fn error_name
+    (doc "human-readable name for a TLS last_error code")
+    (params (code i64)) (ret string) (effects)
+    (if (eq code (const i64 0)) (do (return "ok")) (do))
+    (if (eq code (const i64 1)) (do (return "invalid_argument")) (do))
+    (if (eq code (const i64 2)) (do (return "runtime_unavailable")) (do))
+    (if (eq code (const i64 3)) (do (return "tcp_failed")) (do))
+    (if (eq code (const i64 4)) (do (return "handshake_failed")) (do))
+    (if (eq code (const i64 5)) (do (return "verify_failed")) (do))
+    (if (eq code (const i64 6)) (do (return "timeout")) (do))
+    (if (eq code (const i64 7)) (do (return "peer_closed")) (do))
+    (if (eq code (const i64 8)) (do (return "io_failed")) (do))
+    (return "unknown"))
+
+  (fn cert_pem_to_der_or
+    (doc "decode a CERTIFICATE PEM block to DER bytes; fallback on malformed input")
+    (params (pem string) (fallback string)) (ret string) (effects alloc)
+    (return (call pem_decode_or pem "CERTIFICATE" fallback)))
+
+  (fn cert_pem_to_der
+    (params (pem string)) (ret string) (effects alloc)
+    (return (call pem_decode_or pem "CERTIFICATE" "")))
+
+  (fn cert_der_to_pem
+    (doc "encode DER certificate bytes as a PEM CERTIFICATE block")
+    (params (der string)) (ret string) (effects alloc)
+    (return (call pem_encode der "CERTIFICATE")))
+
+  (fn cert_parse_pem
+    (doc "parse the first CERTIFICATE PEM block into an opaque X.509 handle (0 on malformed/unavailable)")
+    (params (pem string)) (ret i64) (effects io alloc)
+    (return (tls.x509_parse pem (const u32 0))))
+
+  (fn cert_parse_der
+    (doc "parse DER certificate bytes into an opaque X.509 handle (0 on malformed/unavailable)")
+    (params (der string)) (ret i64) (effects io alloc)
+    (return (tls.x509_parse der (const u32 1))))
+
+  (fn cert_free
+    (doc "release an X.509 handle (invalid/stale handles are ignored safely)")
+    (params (h i64)) (ret unit) (effects io alloc)
+    (tls.x509_free h)
+    (return (const unit)))
+
+  (fn cert_subject
+    (doc "subject distinguished name in OpenSSL oneline form")
+    (params (h i64)) (ret string) (effects io alloc)
+    (return (tls.query_string h (const u32 0) (const u32 0) "")))
+
+  (fn cert_issuer
+    (doc "issuer distinguished name in OpenSSL oneline form")
+    (params (h i64)) (ret string) (effects io alloc)
+    (return (tls.query_string h (const u32 0) (const u32 1) "")))
+
+  (fn cert_subject_cn
+    (doc "first CN attribute from the subject name")
+    (params (h i64)) (ret string) (effects io alloc)
+    (return (tls.query_string h (const u32 0) (const u32 2) "")))
+
+  (fn cert_issuer_cn
+    (doc "first CN attribute from the issuer name")
+    (params (h i64)) (ret string) (effects io alloc)
+    (return (tls.query_string h (const u32 0) (const u32 3) "")))
+
+  (fn cert_serial_hex
+    (doc "certificate serial number bytes as lowercase hex")
+    (params (h i64)) (ret string) (effects io alloc)
+    (return (tls.query_string h (const u32 0) (const u32 4) "")))
+
+  (fn cert_sans
+    (doc "subjectAltName entries as 'TYPE:value;...' (DNS/EMAIL/URI/IP)")
+    (params (h i64)) (ret string) (effects io alloc)
+    (return (tls.query_string h (const u32 0) (const u32 5) "")))
+
+  (fn cert_dns_sans
+    (doc "DNS subjectAltName entries separated by commas")
+    (params (h i64)) (ret string) (effects io alloc)
+    (return (tls.query_string h (const u32 0) (const u32 6) "")))
+
+  (fn cert_sha256_fingerprint
+    (doc "SHA-256 certificate fingerprint as lowercase hex")
+    (params (h i64)) (ret string) (effects io alloc)
+    (return (tls.query_string h (const u32 0) (const u32 7) "")))
+
+  (fn cert_key_algorithm
+    (doc "public key algorithm short name (e.g. rsaEncryption, id-ecPublicKey)")
+    (params (h i64)) (ret string) (effects io alloc)
+    (return (tls.query_string h (const u32 0) (const u32 8) "")))
+
+  (fn cert_signature_algorithm
+    (doc "certificate signature algorithm short name")
+    (params (h i64)) (ret string) (effects io alloc)
+    (return (tls.query_string h (const u32 0) (const u32 9) "")))
+
+  (fn cert_not_before
+    (doc "notBefore as Unix seconds (-1 on invalid handle)")
+    (params (h i64)) (ret i64) (effects io alloc)
+    (return (tls.query_int h (const u32 0) (const u32 0) (const i64 -1))))
+
+  (fn cert_not_after
+    (doc "notAfter as Unix seconds (-1 on invalid handle)")
+    (params (h i64)) (ret i64) (effects io alloc)
+    (return (tls.query_int h (const u32 0) (const u32 1) (const i64 -1))))
+
+  (fn cert_is_ca
+    (doc "true when basicConstraints CA is asserted")
+    (params (h i64)) (ret bool) (effects io alloc)
+    (return (ne (tls.query_int h (const u32 0) (const u32 2) (const i64 0)) (const i64 0))))
+
+  (fn cert_path_len
+    (doc "basicConstraints pathLenConstraint (-1 if absent or invalid handle)")
+    (params (h i64)) (ret i64) (effects io alloc)
+    (return (tls.query_int h (const u32 0) (const u32 3) (const i64 -1))))
+
+  (fn cert_key_bits
+    (doc "public key size in bits (-1 on invalid handle/error)")
+    (params (h i64)) (ret i64) (effects io alloc)
+    (return (tls.query_int h (const u32 0) (const u32 4) (const i64 -1))))
+
+  (fn cert_version
+    (doc "X.509 certificate version (1, 2 or 3; -1 on invalid handle)")
+    (params (h i64)) (ret i64) (effects io alloc)
+    (return (tls.query_int h (const u32 0) (const u32 5) (const i64 -1))))
+
+  (fn cert_san_count
+    (doc "number of subjectAltName entries (0 if absent/invalid)")
+    (params (h i64)) (ret i64) (effects io alloc)
+    (return (tls.query_int h (const u32 0) (const u32 6) (const i64 0))))
+
+  (fn cert_verify_pem
+    (doc "verify leaf PEM (optional chain) against CA PEM bundle, validity at unix_time (<0 = now) and hostname; returns 0 ok or cert error code")
+    (params (leaf_pem string) (ca_pem string) (hostname string) (unix_time i64)) (ret i64) (effects io alloc)
+    (return (tls.x509_verify leaf_pem (const u32 0) ca_pem (const u32 0) hostname unix_time)))
+
+  (fn cert_verify_der
+    (doc "verify leaf DER cert against CA DER cert at unix_time (<0 = now) and hostname; returns 0 ok or cert error code")
+    (params (leaf_der string) (ca_der string) (hostname string) (unix_time i64)) (ret i64) (effects io alloc)
+    (return (tls.x509_verify leaf_der (const u32 1) ca_der (const u32 1) hostname unix_time)))
+
+  (fn cert_verify_chain_pem
+    (doc "verify leaf PEM chain against CA PEM bundle and validity time without hostname check")
+    (params (leaf_pem string) (ca_pem string) (unix_time i64)) (ret i64) (effects io alloc)
+    (return (tls.x509_verify leaf_pem (const u32 0) ca_pem (const u32 0) "" unix_time)))
+
+  (fn cert_error_name
+    (doc "name for cert verification result: ok/malformed/expired/not_yet_valid/hostname_mismatch/untrusted_chain/invalid_ca/bad_signature/runtime_unavailable")
+    (params (code i64)) (ret string) (effects)
+    (if (eq code (const i64 0)) (do (return "ok")) (do))
+    (if (eq code (const i64 1)) (do (return "malformed")) (do))
+    (if (eq code (const i64 2)) (do (return "expired")) (do))
+    (if (eq code (const i64 3)) (do (return "not_yet_valid")) (do))
+    (if (eq code (const i64 4)) (do (return "hostname_mismatch")) (do))
+    (if (eq code (const i64 5)) (do (return "untrusted_chain")) (do))
+    (if (eq code (const i64 6)) (do (return "invalid_ca")) (do))
+    (if (eq code (const i64 7)) (do (return "bad_signature")) (do))
+    (if (eq code (const i64 8)) (do (return "runtime_unavailable")) (do))
+    (return "unknown"))
 
 )

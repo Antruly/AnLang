@@ -1,6 +1,61 @@
 (anl 1
   (module std.crypto)
 
+  (import "codec.anl" (only base64_encode base64_mime_decode_or))
+
+  (fn pem_label_valid
+    (params (label string)) (ret bool) (effects)
+    (let ll (str.len label))
+    (if (eq ll (const u64 0)) (do (return (const bool false))) (do))
+    (let i (const u64 0))
+    (let c (const u8 0))
+    (let ok (const bool true))
+    (while (and ok (lt i ll)) (do
+      (set c (str.byte_at label i))
+      (if (or (lt c (const u8 32)) (or (gt c (const u8 126)) (eq c (const u8 45))))
+        (do (set ok (const bool false)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (return ok))
+
+  (fn pem_encode
+    (doc "encode bytes as a PEM block with 64-column base64 lines and trailing LF")
+    (params (data string) (label string)) (ret string) (effects alloc)
+    (if (eq (str.len data) (const u64 0)) (do (return "")) (do))
+    (if (not (call pem_label_valid label)) (do (return "")) (do))
+    (let b64 (call base64_encode data))
+    (let bn (str.len b64))
+    (let out (str.concat "-----BEGIN " (str.concat label "-----\n")))
+    (let i (const u64 0))
+    (let nleft (const u64 0))
+    (let chunk (const u64 0))
+    (while (lt i bn) (do
+      (set nleft (sub bn i))
+      (set chunk (select (gt nleft (const u64 64)) (const u64 64) nleft))
+      (set out (str.concat out (str.slice b64 i chunk)))
+      (set out (str.concat out "\n"))
+      (set i (add i chunk))))
+    (set out (str.concat out (str.concat "-----END " (str.concat label "-----\n"))))
+    (return out))
+
+  (fn pem_decode_or
+    (doc "decode base64 PEM block for label; fallback on malformed input or wrong label")
+    (params (pem string) (label string) (fallback string)) (ret string) (effects alloc)
+    (if (eq (str.len pem) (const u64 0)) (do (return fallback)) (do))
+    (if (not (call pem_label_valid label)) (do (return fallback)) (do))
+    (let begin (str.concat "-----BEGIN " (str.concat label "-----")))
+    (let end (str.concat "-----END " (str.concat label "-----")))
+    (let bi (str.find pem begin (const u64 0)))
+    (if (eq bi (const u64 18446744073709551615)) (do (return fallback)) (do))
+    (let start (add bi (str.len begin)))
+    (let ei (str.find pem end start))
+    (if (eq ei (const u64 18446744073709551615)) (do (return fallback)) (do))
+    (if (le ei start) (do (return fallback)) (do))
+    (let body (str.slice pem start (sub ei start)))
+    (let out (call base64_mime_decode_or body fallback))
+    (if (eq (str.len out) (const u64 0)) (do (return fallback)) (do))
+    (return out))
+
   (fn sha256_hex_or
     (doc "SHA-256 digest as lowercase hex; fallback on crypto runtime error")
     (params (data string) (fallback string)) (ret string) (effects alloc)
