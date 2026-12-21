@@ -67,6 +67,14 @@
   ; because v1 has exact effect matching; loops that need I/O or allocation
   ; use iter/iter_next/iter_free. Borrow/ref element accessors and further
   ; containers are intentionally left for later 12(f2b) work.
+  ; Phase 12(f2b2) part 4e-1 adds borrowed element accessors: get_ref<T>
+  ; and get_mut<T> take a shared or mutable reference to a Vec<T>, validate
+  ; the vector with the same header/field/stride rules as valid<T>, and
+  ; return (result (ref r T))/(result (ref-mut r T)) where the element
+  ; reference is valid only while the caller's loan on the Vec is active.
+  ; Invalid vectors or out-of-range indices return the err result without
+  ; creating a reference or modifying the buffer. Both are pure AnLang
+  ; templates that require no unsafe code, ptr.* or new C runtime.
   ; Every function that touches bytes declares (effects alloc).
 
   (type struct Vec
@@ -645,5 +653,23 @@
     (drop fallback)
     (drop v)
     (return acc))
+
+  (fn get_ref
+    (doc "borrow a shared reference to the element at index, or return err for an invalid vector or out-of-range index")
+    (type-params (T))
+    (regions r)
+    (params (v (ref r (Vec T))) (idx u64))
+    (ret (result (ref r T)))
+    (effects alloc)
+    (return (bytes.borrow_elem.shared v idx)))
+
+  (fn get_mut
+    (doc "borrow a mutable reference to the element at index, or return err for an invalid vector or out-of-range index")
+    (type-params (T))
+    (regions r)
+    (params (v (ref-mut r (Vec T))) (idx u64))
+    (ret (result (ref-mut r T)))
+    (effects alloc)
+    (return (bytes.borrow_elem.mut v idx)))
 
 )
