@@ -1,0 +1,430 @@
+(anl 1
+  (module std.gdeque)
+
+  ; std.gdeque: pure-AnLang generic ring deque Deque<T> (gap plan 12(f2b2)
+  ; implementation stage A; spec frozen in docs/GENERIC_CONTAINERS.md
+  ; sections 3 and 5).
+  ; Deque<T> is a linear struct holding the bytes handle buf i64 plus len
+  ; u64, cap u64 and head u64. The bytes buffer has a 24-byte header:
+  ; cap u64 at offset 0, len u64 at offset 8 and head u64 at offset 16
+  ; (little-endian), followed by cap element slots starting at offset 24,
+  ; where slot s lives at 24 + s * (sizeof T). Logical index i maps to
+  ; physical slot (head + i) mod cap, computed with one conditional
+  ; subtraction because head < cap and i < len <= cap.
+  ; Supported element types are u8, u32 and u64, read and written with
+  ; bytes.get_u8/set_u8, bytes.load_u32_le/store_u32_le and
+  ; bytes.load_u64_le/store_u64_le selected by the monomorphized
+  ; (sizeof T) constant. No raw-pointer operations or new C primitives are used.
+  ; Initial capacity is 8, max capacity is 1048576, and capacity is always
+  ; a power of two. valid<T> checks h > 0, bytes.len(h) == 24 + cap *
+  ; (sizeof T), 1 <= cap <= 1048576, cap is a power of two, len <= cap and
+  ; head < cap, without touching the element area or modifying the buffer.
+  ; new<T>() returns an all-zero sentinel Deque when the element stride is
+  ; unsupported (for example u16) or allocation fails.
+  ; *_h helpers take the Copy bytes handle and validate only the bytes
+  ; header: len_h/capacity_h return 0 for invalid or corrupted headers,
+  ; get_or_h returns fallback. Value APIs consume Deque<T> and return it
+  ; unchanged on invalid headers, mismatched Deque fields or failures.
+  ; Stage A provides new/len_h/capacity_h/get_or_h/len/capacity/get_or/
+  ; push_back/push_front/free plus the helpers; pop_*/set*/clear and
+  ; DequePop<T>, iterators, callbacks and borrow/ref accessors are left
+  ; for later stages. Every function that touches bytes declares
+  ; (effects alloc).
+
+  (type struct Deque
+    (type-params (T))
+    (field buf i64)
+    (field len u64)
+    (field cap u64)
+    (field head u64))
+
+  (fn max_cap
+    (doc "maximum slot capacity")
+    (params) (ret u64) (effects)
+    (return (const u64 1048576)))
+
+  (fn initial_cap
+    (doc "initial capacity used by new")
+    (params) (ret u64) (effects)
+    (return (const u64 8)))
+
+  (fn header_len
+    (doc "bytes header size before the element slots")
+    (params) (ret u64) (effects)
+    (return (const u64 24)))
+
+  (fn supported
+    (doc "true when the monomorphized element type has supported stride 1, 4 or 8")
+    (type-params (T))
+    (params) (ret bool) (effects)
+    (let sz (sizeof T))
+    (if (eq sz (const u64 1)) (do (return (const bool true))) (do))
+    (if (eq sz (const u64 4)) (do (return (const bool true))) (do))
+    (if (eq sz (const u64 8)) (do (return (const bool true))) (do))
+    (return (const bool false)))
+
+  (fn slot_of
+    (doc "physical slot for logical index; one conditional subtraction when head + index reaches cap")
+    (params (cap u64) (head u64) (index u64)) (ret u64) (effects)
+    (let s (add head index))
+    (if (ge s cap) (do (set s (sub s cap))) (do))
+    (return s))
+
+  (fn elem_offset
+    (doc "byte offset of a physical slot: 24 + slot * (sizeof T)")
+    (type-params (T))
+    (params (slot u64)) (ret u64) (effects)
+    (return (add (call header_len) (mul slot (sizeof T)))))
+
+  (fn valid
+    (doc "validate a bytes deque handle and its 24-byte header; false for invalid handles")
+    (type-params (T))
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (not (call (inst supported T)))
+      (do (return (const bool false)))
+      (do))
+    (if (le h (const i64 0)) (do (return (const bool false))) (do))
+    (let blen (bytes.len h))
+    (if (lt blen (call header_len)) (do (return (const bool false))) (do))
+    (let cap (bytes.load_u64_le h (const u64 0) (const u64 0)))
+    (if (or (lt cap (const u64 1)) (gt cap (call max_cap)))
+      (do (return (const bool false)))
+      (do))
+    (if (ne (band cap (sub cap (const u64 1))) (const u64 0))
+      (do (return (const bool false)))
+      (do))
+    (let sz (sizeof T))
+    (let want (add (call header_len) (mul cap sz)))
+    (if (ne blen want) (do (return (const bool false))) (do))
+    (let n (bytes.load_u64_le h (const u64 8) (const u64 1048577)))
+    (if (gt n cap) (do (return (const bool false))) (do))
+    (let head (bytes.load_u64_le h (const u64 16) (const u64 1048577)))
+    (if (ge head cap) (do (return (const bool false))) (do))
+    (return (const bool true)))
+
+  (fn grow_h
+    (doc "double capacity up to max_cap and linearize the ring to slots 0..len-1 with head 0; false on invalid handle, max cap or failure with length rolled back")
+    (type-params (T))
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (not (call (inst valid T) h))
+      (do (return (const bool false)))
+      (do))
+    (let cap (bytes.load_u64_le h (const u64 0) (const u64 0)))
+    (if (ge cap (call max_cap)) (do (return (const bool false))) (do))
+    (let ncap (mul cap (const u64 2)))
+    (if (gt ncap (call max_cap)) (do (set ncap (call max_cap))) (do))
+    (let sz (sizeof T))
+    (let old_total (add (call header_len) (mul cap sz)))
+    (let total (add (call header_len) (mul ncap sz)))
+    (if (not (bytes.reserve h total))
+      (do (return (const bool false)))
+      (do))
+    (if (not (bytes.set_len h total))
+      (do (return (const bool false)))
+      (do))
+    (let n (bytes.load_u64_le h (const u64 8) (const u64 0)))
+    (let head (bytes.load_u64_le h (const u64 16) (const u64 0)))
+    (let ok (const bool true))
+    (if (ne head (const u64 0))
+      (do
+        (if (le (add head n) cap)
+          (do
+            (let c1
+              (bytes.copy_within h (const u64 24)
+                (add (const u64 24) (mul head sz))
+                (mul n sz)))
+            (if (not c1) (do (set ok (const bool false))) (do)))
+          (do
+            (let a (sub cap head))
+            (let b (sub n a))
+            (let cw1
+              (bytes.copy_within h
+                (add (const u64 24) (mul cap sz))
+                (add (const u64 24) (mul head sz))
+                (mul a sz)))
+            (if (not cw1) (do (set ok (const bool false))) (do))
+            (if ok
+              (do
+                (let c2
+                  (bytes.copy_within h
+                    (add (const u64 24) (mul (add cap a) sz))
+                    (const u64 24)
+                    (mul b sz)))
+                (if (not c2) (do (set ok (const bool false))) (do)))
+              (do))
+            (if ok
+              (do
+                (let c3
+                  (bytes.copy_within h
+                    (const u64 24)
+                    (add (const u64 24) (mul cap sz))
+                    (mul n sz)))
+                (if (not c3) (do (set ok (const bool false))) (do)))
+              (do)))))
+      (do))
+    (if (not ok)
+      (do
+        (let rt (bytes.truncate h old_total))
+        (return (const bool false)))
+      (do))
+    (let s1 (bytes.store_u64_le h (const u64 0) ncap))
+    (let s2 (bytes.store_u64_le h (const u64 16) (const u64 0)))
+    (if (not (and s1 s2))
+      (do
+        (if s1
+          (do (set s1 (bytes.store_u64_le h (const u64 0) cap)))
+          (do))
+        (let rt2 (bytes.truncate h old_total))
+        (return (const bool false)))
+      (do))
+    (return (const bool true)))
+
+  (fn load_elem
+    (doc "load one element at byte offset off, converting fallback to T when out of range or invalid")
+    (type-params (T))
+    (params (h i64) (off u64) (fallback T)) (ret T) (effects alloc)
+    (let sz (sizeof T))
+    (if (eq sz (const u64 1))
+      (do
+        (return
+          (cast wrap T
+            (bytes.get_u8 h off (cast wrap u32 fallback)))))
+      (do))
+    (if (eq sz (const u64 4))
+      (do
+        (return
+          (cast wrap T
+            (bytes.load_u32_le h off (cast wrap u64 fallback)))))
+      (do))
+    (return
+      (cast wrap T
+        (bytes.load_u64_le h off (cast wrap u64 fallback)))))
+
+  (fn store_elem
+    (doc "store one element at byte offset off; false on out-of-range or invalid handle with no write")
+    (type-params (T))
+    (params (h i64) (off u64) (value T)) (ret bool) (effects alloc)
+    (let sz (sizeof T))
+    (if (eq sz (const u64 1))
+      (do
+        (return
+          (bytes.set_u8 h off (cast wrap u32 value))))
+      (do))
+    (if (eq sz (const u64 4))
+      (do
+        (return
+          (bytes.store_u32_le h off (cast wrap u32 value))))
+      (do))
+    (return (bytes.store_u64_le h off (cast wrap u64 value))))
+
+  (fn invalid
+    (doc "construct the all-zero invalid Deque sentinel")
+    (type-params (T))
+    (params) (ret (Deque T)) (effects)
+    (return
+      (make (Deque T)
+        (field buf (const i64 0))
+        (field len (const u64 0))
+        (field cap (const u64 0))
+        (field head (const u64 0)))))
+
+  (fn new
+    (doc "create a Deque<T> with initial capacity 8 and empty header; all-zero sentinel on unsupported stride or failure")
+    (type-params (T))
+    (params) (ret (Deque T)) (effects alloc)
+    (if (not (call (inst supported T)))
+      (do (return (call (inst invalid T))))
+      (do))
+    (let c (call initial_cap))
+    (let total (add (call header_len) (mul c (sizeof T))))
+    (let h (bytes.new total))
+    (if (le h (const i64 0))
+      (do (return (call (inst invalid T))))
+      (do))
+    (if (not (bytes.set_len h total))
+      (do (bytes.free h) (return (call (inst invalid T))))
+      (do))
+    (let s1 (bytes.store_u64_le h (const u64 0) c))
+    (let s2 (bytes.store_u64_le h (const u64 8) (const u64 0)))
+    (let s3 (bytes.store_u64_le h (const u64 16) (const u64 0)))
+    (if (not (and s1 (and s2 s3)))
+      (do (bytes.free h) (return (call (inst invalid T))))
+      (do))
+    (return
+      (make (Deque T)
+        (field buf h)
+        (field len (const u64 0))
+        (field cap c)
+        (field head (const u64 0)))))
+
+  (fn len_h
+    (doc "element count from a bytes deque handle; 0 for an invalid or corrupted header")
+    (type-params (T))
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call (inst valid T) h))
+      (do (return (const u64 0)))
+      (do))
+    (return (bytes.load_u64_le h (const u64 8) (const u64 0))))
+
+  (fn capacity_h
+    (doc "slot capacity from a bytes deque handle; 0 for an invalid or corrupted header")
+    (type-params (T))
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call (inst valid T) h))
+      (do (return (const u64 0)))
+      (do))
+    (return (bytes.load_u64_le h (const u64 0) (const u64 0))))
+
+  (fn get_or_h
+    (doc "read logical element at index from a bytes deque handle, or fallback when out of range or invalid")
+    (type-params (T))
+    (params (h i64) (index u64) (fallback T)) (ret T) (effects alloc)
+    (if (not (call (inst valid T) h))
+      (do (return fallback))
+      (do))
+    (let cap (bytes.load_u64_le h (const u64 0) (const u64 0)))
+    (let n (bytes.load_u64_le h (const u64 8) (const u64 0)))
+    (if (ge index n) (do (return fallback)) (do))
+    (let head (bytes.load_u64_le h (const u64 16) (const u64 0)))
+    (let slot (call slot_of cap head index))
+    (let off (call (inst elem_offset T) slot))
+    (return (call (inst load_elem T) h off fallback)))
+
+  (fn len
+    (doc "number of elements in the deque; invalid handle returns 0")
+    (type-params (T))
+    (params (v (Deque T))) (ret u64) (effects alloc)
+    (let h (get v buf))
+    (drop v)
+    (return (call (inst len_h T) h)))
+
+  (fn capacity
+    (doc "current slot capacity of the deque; invalid handle returns 0")
+    (type-params (T))
+    (params (v (Deque T))) (ret u64) (effects alloc)
+    (let h (get v buf))
+    (drop v)
+    (return (call (inst capacity_h T) h)))
+
+  (fn get_or
+    (doc "read logical element at index, or fallback when out of range or invalid")
+    (type-params (T))
+    (params (v (Deque T)) (index u64) (fallback T)) (ret T) (effects alloc)
+    (let h (get v buf))
+    (drop v)
+    (return (call (inst get_or_h T) h index fallback)))
+
+  (fn push_back
+    (doc "append an element at the back, growing and linearizing when full; invalid or mismatched deques return the input unchanged and consume x")
+    (type-params (T))
+    (params (v (Deque T)) (x T)) (ret (Deque T)) (effects alloc)
+    (let h (get v buf))
+    (let vlen (get v len))
+    (let vcap (get v cap))
+    (let vhead (get v head))
+    (if (not (call (inst valid T) h))
+      (do (drop x) (return v))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 0) (const u64 0)) vcap)
+      (do (drop x) (return v))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 8) (const u64 0)) vlen)
+      (do (drop x) (return v))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 16) (const u64 0)) vhead)
+      (do (drop x) (return v))
+      (do))
+    (if (eq vlen vcap)
+      (do
+        (if (not (call (inst grow_h T) h))
+          (do (drop x) (return v))
+          (do))
+        (set vcap (bytes.load_u64_le h (const u64 0) (const u64 0)))
+        (set vlen (bytes.load_u64_le h (const u64 8) (const u64 0)))
+        (set vhead (bytes.load_u64_le h (const u64 16) (const u64 0))))
+      (do))
+    (if (ge vlen vcap)
+      (do (drop x) (return v))
+      (do))
+    (let slot (call slot_of vcap vhead vlen))
+    (let off (call (inst elem_offset T) slot))
+    (if (not (call (inst store_elem T) h off x))
+      (do (return v))
+      (do))
+    (let nlen (add vlen (const u64 1)))
+    (if (not (bytes.store_u64_le h (const u64 8) nlen))
+      (do (return v))
+      (do))
+    (drop v)
+    (return
+      (make (Deque T)
+        (field buf h)
+        (field len nlen)
+        (field cap vcap)
+        (field head vhead))))
+
+  (fn push_front
+    (doc "prepend an element at the front, growing and linearizing when full; invalid or mismatched deques return the input unchanged and consume x")
+    (type-params (T))
+    (params (v (Deque T)) (x T)) (ret (Deque T)) (effects alloc)
+    (let h (get v buf))
+    (let vlen (get v len))
+    (let vcap (get v cap))
+    (let vhead (get v head))
+    (if (not (call (inst valid T) h))
+      (do (drop x) (return v))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 0) (const u64 0)) vcap)
+      (do (drop x) (return v))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 8) (const u64 0)) vlen)
+      (do (drop x) (return v))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 16) (const u64 0)) vhead)
+      (do (drop x) (return v))
+      (do))
+    (if (eq vlen vcap)
+      (do
+        (if (not (call (inst grow_h T) h))
+          (do (drop x) (return v))
+          (do))
+        (set vcap (bytes.load_u64_le h (const u64 0) (const u64 0)))
+        (set vlen (bytes.load_u64_le h (const u64 8) (const u64 0)))
+        (set vhead (bytes.load_u64_le h (const u64 16) (const u64 0))))
+      (do))
+    (if (ge vlen vcap)
+      (do (drop x) (return v))
+      (do))
+    (let nh
+      (if (eq vhead (const u64 0))
+        (sub vcap (const u64 1))
+        (sub vhead (const u64 1))))
+    (let off (call (inst elem_offset T) nh))
+    (if (not (call (inst store_elem T) h off x))
+      (do (return v))
+      (do))
+    (if (not (bytes.store_u64_le h (const u64 16) nh))
+      (do (return v))
+      (do))
+    (let nlen (add vlen (const u64 1)))
+    (if (not (bytes.store_u64_le h (const u64 8) nlen))
+      (do (return v))
+      (do))
+    (drop v)
+    (return
+      (make (Deque T)
+        (field buf h)
+        (field len nlen)
+        (field cap vcap)
+        (field head nh))))
+
+  (fn free
+    (doc "release the deque backing buffer once when valid; invalid handles are a safe no-op")
+    (type-params (T))
+    (params (v (Deque T))) (ret unit) (effects alloc)
+    (let h (get v buf))
+    (if (call (inst valid T) h) (do (bytes.free h)) (do))
+    (drop v)
+    (return (const unit)))
+
+)
