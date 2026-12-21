@@ -13,10 +13,12 @@
   ; separate bytes handles owned by their slots; free releases the data
   ; buffer and tombstones the slot. Maximum live string capacity is 16 MiB.
   ;
-  ; This stage implements pools, slot lifecycle, append/append_byte/
+  ; The public surface covers pools and slot lifecycle, append/append_byte/
   ; append_slice/append_range, replace, trim/trim_end, slice/view/finish/dup,
-  ; len/capacity, clear/reset/reuse and free. The std.strbuf engine
-  ; unification and benchmark remain planned for stage 11(d2).
+  ; len/capacity, clear/reset/reuse, free, detach (ownership transfer of the
+  ; content into an independent immutable string with immediate slot release)
+  ; and clear_and_release (drop content and capacity while keeping the live
+  ; handle reusable).
 
   (fn max_cap
     (params) (ret u64) (effects)
@@ -641,21 +643,14 @@
     (params (pool i64) (h u64)) (ret bool) (effects alloc)
     (return (call clear_live pool h)))
 
-  (fn free
-    (doc "release the data buffer, mark the slot tombstone, advance its generation (skipping 0), and push the slot onto the free list; repeated or stale handles return false without touching freed memory")
-    (params (pool i64) (h u64)) (ret bool) (effects alloc)
-    (let so (call slot_resolve pool h))
-    (if (eq so (const u64 0)) (do (return (const bool false))) (do))
-    (let data (cast wrap i64
-      (bytes.load_u64_le pool (add so (const u64 8)) (const u64 0))))
-    (if (le data (const i64 0)) (do (return (const bool false))) (do))
+  (fn release_slot
+    (doc "tombstone a resolved live slot, clear its data handle and length, advance the generation (skipping 0), push the slot onto the free list and decrement the live count")
+    (params (pool i64) (so u64) (slot u64)) (ret bool) (effects alloc)
     (let live (bytes.load_u64_le pool (const u64 24) (const u64 0)))
     (if (eq live (const u64 0)) (do (return (const bool false))) (do))
     (let fhead (bytes.load_u64_le pool (const u64 32) (const u64 0)))
-    (let slot (sub (band h (const u64 4294967295)) (const u64 1)))
     (let gen (bytes.load_u32_le pool (add so (const u64 4)) (const u64 0)))
     (let newgen (call next_generation (cast wrap u32 gen)))
-    (bytes.free data)
     (let w1 (bytes.store_u32_le pool so (call state_tombstone)))
     (let w2 (bytes.store_u32_le pool (add so (const u64 4)) newgen))
     (let w3 (bytes.store_u64_le pool (add so (const u64 8)) (const u64 0)))
@@ -664,4 +659,56 @@
     (let w6 (bytes.store_u64_le pool (const u64 24) (sub live (const u64 1))))
     (let w7 (bytes.store_u64_le pool (const u64 32) (add slot (const u64 1))))
     (return (and w1 (and w2 (and w3 (and w4 (and w5 (and w6 w7))))))))
+
+  (fn free
+    (doc "release the data buffer, mark the slot tombstone, advance its generation (skipping 0), and push the slot onto the free list; repeated or stale handles return false without touching freed memory")
+    (params (pool i64) (h u64)) (ret bool) (effects alloc)
+    (let so (call slot_resolve pool h))
+    (if (eq so (const u64 0)) (do (return (const bool false))) (do))
+    (let data (cast wrap i64
+      (bytes.load_u64_le pool (add so (const u64 8)) (const u64 0))))
+    (if (le data (const i64 0)) (do (return (const bool false))) (do))
+    (let slot (sub (band h (const u64 4294967295)) (const u64 1)))
+    (bytes.free data)
+    (return (call release_slot pool so slot)))
+
+  (fn detach
+    (doc "transfer the current content into an independent immutable string and immediately release the slot (same generation invalidation and free-list reuse as free, without copying on native); returns the content, or empty for invalid/stale/forged handles; check is_live afterwards to distinguish a detached empty string from failure; the returned string is independent of the pool and later handle reuse")
+    (params (pool i64) (h u64)) (ret string) (effects alloc)
+    (let so (call slot_resolve pool h))
+    (if (eq so (const u64 0)) (do (return "")) (do))
+    (let data (call slot_data pool so))
+    (if (le data (const i64 0)) (do (return "")) (do))
+    (let slot (sub (band h (const u64 4294967295)) (const u64 1)))
+    (let out (bytes.take_string data))
+    ; bytes.take_string transfers the byte buffer (native zero-copy, interpreter
+    ; copies into the arena); release the remaining bytes handle without touching
+    ; the transferred data, then tombstone the slot.
+    (bytes.free data)
+    (let released (call release_slot pool so slot))
+    (drop released)
+    (return out))
+
+  (fn clear_and_release
+    (doc "set logical length to 0 and release the backing data buffer, replacing it with a fresh minimum-capacity (8 byte) buffer; the handle stays live with the same generation and reusable capacity 8; returns false without modifying state on invalid/stale handles or allocation failure")
+    (params (pool i64) (h u64)) (ret bool) (effects alloc)
+    (let so (call slot_resolve pool h))
+    (if (eq so (const u64 0)) (do (return (const bool false))) (do))
+    (let old (cast wrap i64
+      (bytes.load_u64_le pool (add so (const u64 8)) (const u64 0))))
+    (if (le old (const i64 0)) (do (return (const bool false))) (do))
+    (let fresh (bytes.new (call min_data_cap)))
+    (if (le fresh (const i64 0)) (do (return (const bool false))) (do))
+    (let w1 (bytes.store_u64_le pool (add so (const u64 8))
+      (cast wrap u64 fresh)))
+    (let w2 (bytes.store_u64_le pool (add so (const u64 16)) (const u64 0)))
+    (if (not (and w1 w2)) (do
+      (let restore (bytes.store_u64_le pool (add so (const u64 8))
+        (cast wrap u64 old)))
+      (drop restore)
+      (bytes.free fresh)
+      (return (const bool false)))
+      (do))
+    (bytes.free old)
+    (return (const bool true)))
 )
