@@ -1,0 +1,375 @@
+(anl 1
+  (module std.gpq)
+
+  ; std.gpq: pure-AnLang generic priority queue GPQ<T> (gap plan 12(f2b2)
+  ; remaining containers; implementation stage A; spec frozen in
+  ; docs/GENERIC_PQ.md sections 3 through 6, 9 and 10).
+  ; GPQ<T> is a linear struct holding the bytes handle buf i64 plus len
+  ; u64, cap u64, stride u32 and flags u32. The bytes buffer has a 32-byte
+  ; header: cap u64 at offset 0, len u64 at offset 8, seq u64 at offset 16,
+  ; stride u32 at offset 24 and flags u32 at offset 28 (little-endian),
+  ; followed by cap fixed 16-byte slots starting at offset 32. Slot i lives
+  ; at 32 + i * 16: its low stride bytes store the Copy scalar element
+  ; value and the u64 at slot offset + 8 stores its insertion sequence.
+  ; Supported element types are u8, u32 and u64, read and written with
+  ; bytes.get_u8/set_u8, bytes.load_u32_le/store_u32_le and
+  ; bytes.load_u64_le/store_u64_le selected by the monomorphized
+  ; (sizeof T) constant. No raw-pointer operations or new C primitives are used.
+  ; Initial capacity is 8, max capacity is 1048576, and capacity is always
+  ; a power of two; total buffer length is exactly 32 + cap * 16.
+  ; valid<T> checks supported<T>, h > 0, bytes.len(h) == 32 + cap * 16,
+  ; 1 <= cap <= 1048576, cap is a power of two, len <= cap, stride equals
+  ; (sizeof T) and flags == 0, reading only the header without modifying
+  ; anything. new<T>() returns an all-zero sentinel GPQ when the element
+  ; stride is unsupported (for example u16) or allocation fails.
+  ; Value APIs consume GPQ<T> and return it unchanged on invalid headers,
+  ; mismatched GPQ fields or failures, consuming x exactly once. The
+  ; comparator (fn (params T T) (ret bool) (effects)) returns true when
+  ; its first argument should be popped before its second; ties break by
+  ; smaller insertion sequence (stable FIFO). push<T> maintains a binary
+  ; heap by sift-up with parent index (i - 1) >> 1 and saturates the header
+  ; insertion sequence at u64::MAX. Stage A provides new/len_h/capacity_h/
+  ; len/capacity/push/free plus the layout, validation, element, ordering
+  ; and growth helpers; pop/peek_or/clear, GPQPop<T>/GPQPeek<T>,
+  ; iterators, callbacks and borrow APIs are left for later stages.
+  ; Every function that touches bytes declares (effects alloc).
+
+  (type struct GPQ
+    (type-params (T))
+    (field buf i64)
+    (field len u64)
+    (field cap u64)
+    (field stride u32)
+    (field flags u32))
+
+  (fn max_cap
+    (doc "maximum slot capacity")
+    (params) (ret u64) (effects)
+    (return (const u64 1048576)))
+
+  (fn initial_cap
+    (doc "initial capacity used by new")
+    (params) (ret u64) (effects)
+    (return (const u64 8)))
+
+  (fn header_len
+    (doc "bytes header size before the heap slots")
+    (params) (ret u64) (effects)
+    (return (const u64 32)))
+
+  (fn slot_size
+    (doc "fixed byte size of one heap slot")
+    (params) (ret u64) (effects)
+    (return (const u64 16)))
+
+  (fn slot_off
+    (doc "byte offset of slot index: 32 + index * 16")
+    (params (index u64)) (ret u64) (effects)
+    (return (add (call header_len) (mul index (call slot_size)))))
+
+  (fn supported
+    (doc "true when the monomorphized element type has supported stride 1, 4 or 8")
+    (type-params (T))
+    (params) (ret bool) (effects)
+    (let sz (sizeof T))
+    (if (eq sz (const u64 1)) (do (return (const bool true))) (do))
+    (if (eq sz (const u64 4)) (do (return (const bool true))) (do))
+    (if (eq sz (const u64 8)) (do (return (const bool true))) (do))
+    (return (const bool false)))
+
+  (fn valid
+    (doc "validate a bytes gpq handle and its 32-byte header without touching slots; false for invalid handles")
+    (type-params (T))
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (not (call (inst supported T)))
+      (do (return (const bool false)))
+      (do))
+    (if (le h (const i64 0)) (do (return (const bool false))) (do))
+    (let blen (bytes.len h))
+    (if (lt blen (call header_len))
+      (do (return (const bool false)))
+      (do))
+    (let cap (bytes.load_u64_le h (const u64 0) (const u64 0)))
+    (if (or (lt cap (const u64 1)) (gt cap (call max_cap)))
+      (do (return (const bool false)))
+      (do))
+    (if (ne (band cap (sub cap (const u64 1))) (const u64 0))
+      (do (return (const bool false)))
+      (do))
+    (let want (add (call header_len) (mul cap (call slot_size))))
+    (if (ne blen want) (do (return (const bool false))) (do))
+    (let n (bytes.load_u64_le h (const u64 8) (const u64 0)))
+    (if (gt n cap) (do (return (const bool false))) (do))
+    (let stride (bytes.load_u32_le h (const u64 24) (const u64 0)))
+    (if (ne stride (sizeof T)) (do (return (const bool false))) (do))
+    (let flags (bytes.load_u32_le h (const u64 28) (const u64 0)))
+    (if (ne flags (const u64 0)) (do (return (const bool false))) (do))
+    (return (const bool true)))
+
+  (fn load_elem
+    (doc "load one element of type T at byte offset off, defaulting to 0 when out of range or invalid")
+    (type-params (T))
+    (params (h i64) (off u64)) (ret T) (effects alloc)
+    (let sz (sizeof T))
+    (if (eq sz (const u64 1))
+      (do
+        (return
+          (cast wrap T
+            (bytes.get_u8 h off (const u32 0)))))
+      (do))
+    (if (eq sz (const u64 4))
+      (do
+        (return
+          (cast wrap T
+            (bytes.load_u32_le h off (const u64 0)))))
+      (do))
+    (return
+      (cast wrap T
+        (bytes.load_u64_le h off (const u64 0)))))
+
+  (fn store_elem
+    (doc "store one element of type T at byte offset off; false on out-of-range or invalid handle with no write")
+    (type-params (T))
+    (params (h i64) (off u64) (value T)) (ret bool) (effects alloc)
+    (let sz (sizeof T))
+    (if (eq sz (const u64 1))
+      (do
+        (return
+          (bytes.set_u8 h off (cast wrap u32 value))))
+      (do))
+    (if (eq sz (const u64 4))
+      (do
+        (return
+          (bytes.store_u32_le h off (cast wrap u32 value))))
+      (do))
+    (return (bytes.store_u64_le h off (cast wrap u64 value))))
+
+  (fn before
+    (doc "record order: cmp(a, b) or, when the comparator considers them equal, smaller insertion sequence first")
+    (type-params (T))
+    (params
+      (a T)
+      (sa u64)
+      (b T)
+      (sb u64)
+      (cmp (fn (params T T) (ret bool) (effects))))
+    (ret bool)
+    (effects)
+    (if (call.fn cmp a b) (do (return (const bool true))) (do))
+    (if (call.fn cmp b a) (do (return (const bool false))) (do))
+    (return (lt sa sb)))
+
+  (fn invalid
+    (doc "construct the all-zero invalid GPQ sentinel")
+    (type-params (T))
+    (params) (ret (GPQ T)) (effects)
+    (return
+      (make (GPQ T)
+        (field buf (const i64 0))
+        (field len (const u64 0))
+        (field cap (const u64 0))
+        (field stride (const u32 0))
+        (field flags (const u32 0)))))
+
+  (fn grow_h
+    (doc "double capacity up to max_cap and append zeroed slots; false on invalid handle, max cap, reserve/set_len failure or header rollback")
+    (type-params (T))
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (not (call (inst valid T) h))
+      (do (return (const bool false)))
+      (do))
+    (let cap (bytes.load_u64_le h (const u64 0) (const u64 0)))
+    (if (ge cap (call max_cap)) (do (return (const bool false))) (do))
+    (let ncap (mul cap (const u64 2)))
+    (if (gt ncap (call max_cap)) (do (set ncap (call max_cap))) (do))
+    (let old_total (add (call header_len) (mul cap (call slot_size))))
+    (let total (add (call header_len) (mul ncap (call slot_size))))
+    (if (not (bytes.reserve h total))
+      (do (return (const bool false)))
+      (do))
+    (if (not (bytes.set_len h total))
+      (do (return (const bool false)))
+      (do))
+    (if (not (bytes.store_u64_le h (const u64 0) ncap))
+      (do
+        (let rt (bytes.truncate h old_total))
+        (drop rt)
+        (return (const bool false)))
+      (do))
+    (return (const bool true)))
+
+  (fn new
+    (doc "create a GPQ<T> with initial capacity 8 and empty header; all-zero sentinel on unsupported stride or failure")
+    (type-params (T))
+    (params) (ret (GPQ T)) (effects alloc)
+    (if (not (call (inst supported T)))
+      (do (return (call (inst invalid T))))
+      (do))
+    (let c (call initial_cap))
+    (let total (add (call header_len) (mul c (call slot_size))))
+    (let h (bytes.new total))
+    (if (le h (const i64 0))
+      (do (return (call (inst invalid T))))
+      (do))
+    (if (not (bytes.set_len h total))
+      (do (bytes.free h) (return (call (inst invalid T))))
+      (do))
+    (let s1 (bytes.store_u64_le h (const u64 0) c))
+    (let s2 (bytes.store_u64_le h (const u64 8) (const u64 0)))
+    (let s3 (bytes.store_u64_le h (const u64 16) (const u64 0)))
+    (let s4 (bytes.store_u32_le h (const u64 24) (cast wrap u32 (sizeof T))))
+    (let s5 (bytes.store_u32_le h (const u64 28) (const u32 0)))
+    (if (not (and (and s1 s2) (and s3 (and s4 s5))))
+      (do (bytes.free h) (return (call (inst invalid T))))
+      (do))
+    (return
+      (make (GPQ T)
+        (field buf h)
+        (field len (const u64 0))
+        (field cap c)
+        (field stride (cast wrap u32 (sizeof T)))
+        (field flags (const u32 0)))))
+
+  (fn len_h
+    (doc "element count from a bytes gpq handle; 0 for an invalid or corrupted header")
+    (type-params (T))
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call (inst valid T) h))
+      (do (return (const u64 0)))
+      (do))
+    (return (bytes.load_u64_le h (const u64 8) (const u64 0))))
+
+  (fn capacity_h
+    (doc "slot capacity from a bytes gpq handle; 0 for an invalid or corrupted header")
+    (type-params (T))
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call (inst valid T) h))
+      (do (return (const u64 0)))
+      (do))
+    (return (bytes.load_u64_le h (const u64 0) (const u64 0))))
+
+  (fn len
+    (doc "number of elements in the priority queue; invalid handle returns 0")
+    (type-params (T))
+    (params (v (GPQ T))) (ret u64) (effects alloc)
+    (let h (get v buf))
+    (drop v)
+    (return (call (inst len_h T) h)))
+
+  (fn capacity
+    (doc "current slot capacity of the priority queue; invalid handle returns 0")
+    (type-params (T))
+    (params (v (GPQ T))) (ret u64) (effects alloc)
+    (let h (get v buf))
+    (drop v)
+    (return (call (inst capacity_h T) h)))
+
+  (fn push
+    (doc "insert an element with sift-up and stable insertion sequence, growing when full; invalid, mismatched or max-capacity-failed queues return the input unchanged and consume x")
+    (type-params (T))
+    (params
+      (v (GPQ T))
+      (x T)
+      (cmp (fn (params T T) (ret bool) (effects))))
+    (ret (GPQ T))
+    (effects alloc)
+    (let h (get v buf))
+    (let vlen (get v len))
+    (let vcap (get v cap))
+    (let vstride (get v stride))
+    (let vflags (get v flags))
+    (if (not (call (inst valid T) h))
+      (do (drop x) (return v))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 0) (const u64 0)) vcap)
+      (do (drop x) (return v))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 8) (const u64 0)) vlen)
+      (do (drop x) (return v))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 24) (const u64 0))
+            (cast wrap u64 vstride))
+      (do (drop x) (return v))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 28) (const u64 0))
+            (cast wrap u64 vflags))
+      (do (drop x) (return v))
+      (do))
+    (if (eq vlen vcap)
+      (do
+        (if (not (call (inst grow_h T) h))
+          (do (drop x) (return v))
+          (do))
+        (set vcap (bytes.load_u64_le h (const u64 0) (const u64 0)))
+        (set vlen (bytes.load_u64_le h (const u64 8) (const u64 0))))
+      (do))
+    (if (ge vlen vcap)
+      (do (drop x) (return v))
+      (do))
+    (let s (bytes.load_u64_le h (const u64 16) (const u64 0)))
+    (let old_len vlen)
+    (let i vlen)
+    (let going (const bool true))
+    (let failed (const bool false))
+    (while (and going (gt i (const u64 0))) (do
+      (let p (shr (sub i (const u64 1)) (const u64 1)))
+      (let poff (call slot_off p))
+      (let pv (call (inst load_elem T) h poff))
+      (let ps (bytes.load_u64_le h (add poff (const u64 8)) (const u64 0)))
+      (if (call (inst before T) x s pv ps cmp)
+        (do
+          (let ioff (call slot_off i))
+          (let okv (call (inst store_elem T) h ioff pv))
+          (let oks (bytes.store_u64_le h (add ioff (const u64 8)) ps))
+          (if (not (and okv oks))
+            (do
+              (set failed (const bool true))
+              (set going (const bool false)))
+            (do))
+          (set i p))
+        (do (set going (const bool false))))
+      (drop pv)))
+    (if failed
+      (do (drop x) (return v))
+      (do))
+    (let foff (call slot_off i))
+    (if (not (call (inst store_elem T) h foff x))
+      (do (return v))
+      (do))
+    (if (not (bytes.store_u64_le h (add foff (const u64 8)) s))
+      (do (return v))
+      (do))
+    (let nseq
+      (if (eq s (const u64 18446744073709551615))
+        (const u64 18446744073709551615)
+        (add s (const u64 1))))
+    (let nlen (add old_len (const u64 1)))
+    (if (not (bytes.store_u64_le h (const u64 16) nseq))
+      (do (return v))
+      (do))
+    (if (not (bytes.store_u64_le h (const u64 8) nlen))
+      (do
+        (let rb (bytes.store_u64_le h (const u64 16) s))
+        (drop rb)
+        (return v))
+      (do))
+    (drop v)
+    (return
+      (make (GPQ T)
+        (field buf h)
+        (field len nlen)
+        (field cap vcap)
+        (field stride vstride)
+        (field flags vflags))))
+
+  (fn free
+    (doc "release the priority queue backing buffer once when valid; invalid handles are a safe no-op")
+    (type-params (T))
+    (params (v (GPQ T))) (ret unit) (effects alloc)
+    (let h (get v buf))
+    (drop v)
+    (if (call (inst valid T) h)
+      (do (bytes.free h))
+      (do))
+    (return (const unit)))
+)
