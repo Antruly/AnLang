@@ -10,6 +10,10 @@ Entries are generated from conventional commit subjects.
 
 ### Changed
 
+- Added a canonical `VERSION` file (`0.1.0`) so the standard-library version is
+  machine-checkable and kept in sync with the compiler version and this
+  changelog by the release-readiness gate.
+
 - Re-synced `lib/vendor/anio/` from Antruly/anio `ecb4328` to `245d051`
   (`245d051d9cfdcda94a82030f5b97c9eafc9cfee7`) with all five source modules
   (`anio.anl`, `anio_tcp.anl`, `anio_udp.anl`, `anio_pipe.anl`,
