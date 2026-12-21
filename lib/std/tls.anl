@@ -131,6 +131,41 @@
     (params (host string) (port u32) (backlog u32) (cert_file string) (key_file string) (alpn string)) (ret i64) (effects io alloc)
     (return (tls.listen_alpn host port backlog cert_file key_file alpn)))
 
+  (fn listen_add_sni
+    (doc "register an SNI hostname (exact or *.domain) certificate/key override on a listener; call before accept")
+    (params (listener i64) (hostname string) (cert_file string) (key_file string)) (ret bool) (effects io alloc)
+    (return (ne (tls.listen_add_sni listener hostname cert_file key_file) (const i64 0))))
+
+  (fn listen_set_client_ca
+    (doc "request and verify client certificates on a listener against a CA PEM file; require=true fails handshakes without a trusted client certificate")
+    (params (listener i64) (ca_file string) (require bool)) (ret bool) (effects io alloc)
+    (return (ne (tls.listen_set_client_ca listener ca_file require) (const i64 0))))
+
+  (fn server_ctx_add_sni
+    (doc "register an SNI hostname (exact or *.domain) certificate/key override on a stepwise server context; call before server_new")
+    (params (ctx i64) (hostname string) (cert_file string) (key_file string)) (ret bool) (effects io alloc)
+    (return (ne (tls.server_ctx_add_sni ctx hostname cert_file key_file) (const i64 0))))
+
+  (fn server_ctx_set_client_ca
+    (doc "request and verify client certificates on a stepwise server context against a CA PEM file; require=true fails handshakes without a trusted client certificate")
+    (params (ctx i64) (ca_file string) (require bool)) (ret bool) (effects io alloc)
+    (return (ne (tls.server_ctx_set_client_ca ctx ca_file require) (const i64 0))))
+
+  (fn peer_cert_subject
+    (doc "peer certificate subject distinguished name in OpenSSL oneline form (empty if none/invalid)")
+    (params (h i64)) (ret string) (effects io alloc)
+    (return (tls.query_string h (const u32 1) (const u32 4) "")))
+
+  (fn peer_cert_cn
+    (doc "peer certificate subject common name (empty if none/invalid)")
+    (params (h i64)) (ret string) (effects io alloc)
+    (return (tls.query_string h (const u32 1) (const u32 5) "")))
+
+  (fn peer_cert_verified
+    (doc "true when peer certificate verification is enabled and the peer chain verified successfully")
+    (params (h i64)) (ret bool) (effects io alloc)
+    (return (ne (tls.query_int h (const u32 1) (const u32 1) (const i64 0)) (const i64 0))))
+
   (fn version
     (doc "negotiated TLS protocol version of a connection (empty string on invalid handle)")
     (params (h i64)) (ret string) (effects io alloc)
