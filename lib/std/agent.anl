@@ -1,0 +1,2060 @@
+(anl 1
+  (module std.agent)
+
+  ; std.agent: first Agent-Native vertical slice (Antruly/AnLang Issue #18).
+  ; Pure AnLang primitives for typed tool schemas and canonical argument
+  ; validation, least-privilege declarative permission policies, and a
+  ; tamper-evident deterministic audit journal with policy replay.
+  ; No compiler or runtime primitives are added; everything is built on
+  ; std.json, std.crypto and core string/checksum primitives.
+  ; All canonical JSON output uses fixed lexicographic key order, normalized
+  ; defaults and schema field order so identical inputs serialize to identical
+  ; bytes on the interpreter and native backends.
+
+  (import "json.anl"
+    (only
+      parse_result free_handle ptr_get ptr_exists pointer_len quote valid))
+
+  ; ------------------------------------------------------------------------
+  ; Public result types
+  ; ------------------------------------------------------------------------
+
+  (type enum schema_result
+    (variant ok (field canonical string))
+    (variant err (field code u64) (field detail string)))
+
+  (type enum args_result
+    (variant ok (field canonical string))
+    (variant err (field code u64) (field detail string)))
+
+  (type enum policy_result
+    (variant ok (field canonical string))
+    (variant err (field code u64) (field detail string)))
+
+  (type enum decision
+    (variant allow)
+    (variant deny (field code u64) (field detail string)))
+
+  (type enum gate_result
+    (variant allow (field log string))
+    (variant deny (field log string) (field code u64) (field detail string))
+    (variant err (field code u64) (field detail string)))
+
+  (type enum replay_result
+    (variant ok (field events u64) (field head string))
+    (variant err (field code u64) (field seq u64) (field detail string)))
+
+  ; ------------------------------------------------------------------------
+  ; Limits, tags and error codes
+  ; ------------------------------------------------------------------------
+
+  (fn max_fields
+    (doc "maximum input fields in one tool schema")
+    (params) (ret u64) (effects)
+    (return (const u64 32)))
+
+  (fn max_schema_bytes
+    (doc "maximum schema declaration JSON input size in bytes")
+    (params) (ret u64) (effects)
+    (return (const u64 65536)))
+
+  (fn max_args_bytes
+    (doc "maximum argument JSON input size in bytes")
+    (params) (ret u64) (effects)
+    (return (const u64 65536)))
+
+  (fn max_policy_rules
+    (doc "maximum allow rules in one permission policy")
+    (params) (ret u64) (effects)
+    (return (const u64 64)))
+
+  (fn max_policy_calls
+    (doc "maximum allowed max_calls budget value in a policy")
+    (params) (ret u64) (effects)
+    (return (const u64 1000000)))
+
+  (fn max_events
+    (doc "maximum events in one audit journal")
+    (params) (ret u64) (effects)
+    (return (const u64 1024)))
+
+  (fn max_log_bytes
+    (doc "maximum audit journal size in bytes")
+    (params) (ret u64) (effects)
+    (return (const u64 4194304)))
+
+  (fn max_name_len
+    (doc "maximum tool/effect name or field identifier length in bytes")
+    (params) (ret u64) (effects)
+    (return (const u64 64)))
+
+  (fn max_actor_len
+    (doc "maximum audit actor identifier length in bytes")
+    (params) (ret u64) (effects)
+    (return (const u64 128)))
+
+  (fn max_key_len
+    (doc "maximum audit HMAC key length in bytes")
+    (params) (ret u64) (effects)
+    (return (const u64 1024)))
+
+  (fn max_string_len
+    (doc "maximum allowed max_len bound for a string field")
+    (params) (ret u64) (effects)
+    (return (const u64 65536)))
+
+  (fn default_string_max
+    (doc "default max_len bound for a string field when omitted")
+    (params) (ret u64) (effects)
+    (return (const u64 4096)))
+
+  (fn max_version
+    (doc "maximum tool schema version")
+    (params) (ret u64) (effects)
+    (return (const u64 4294967295)))
+
+  (fn tag_schema
+    (doc "canonical schema format tag")
+    (params) (ret string) (effects)
+    (return "anlang.tool/1"))
+
+  (fn tag_policy
+    (doc "canonical policy format tag")
+    (params) (ret string) (effects)
+    (return "anlang.policy/1"))
+
+  (fn zero_hash
+    (doc "initial chain hash: 64 lowercase zero hex digits")
+    (params) (ret string) (effects)
+    (return "0000000000000000000000000000000000000000000000000000000000000000"))
+
+  (fn code_ok
+    (doc "error code 0: success")
+    (params) (ret u64) (effects)
+    (return (const u64 0)))
+
+  (fn code_invalid_json
+    (doc "error code 1: malformed JSON input")
+    (params) (ret u64) (effects)
+    (return (const u64 1)))
+
+  (fn code_invalid_argument
+    (doc "error code 2: invalid API argument (key, actor, etc.)")
+    (params) (ret u64) (effects)
+    (return (const u64 2)))
+
+  (fn code_invalid_schema
+    (doc "error code 3: invalid tool schema declaration")
+    (params) (ret u64) (effects)
+    (return (const u64 3)))
+
+  (fn code_unknown_field
+    (doc "error code 4: unknown object member or field")
+    (params) (ret u64) (effects)
+    (return (const u64 4)))
+
+  (fn code_missing_field
+    (doc "error code 5: missing required member or field")
+    (params) (ret u64) (effects)
+    (return (const u64 5)))
+
+  (fn code_type_mismatch
+    (doc "error code 6: JSON/typological type mismatch")
+    (params) (ret u64) (effects)
+    (return (const u64 6)))
+
+  (fn code_range
+    (doc "error code 7: value out of allowed range")
+    (params) (ret u64) (effects)
+    (return (const u64 7)))
+
+  (fn code_denied_tool
+    (doc "error code 8: policy denies the tool (not listed)")
+    (params) (ret u64) (effects)
+    (return (const u64 8)))
+
+  (fn code_denied_effect
+    (doc "error code 9: policy denies the effect for a listed tool")
+    (params) (ret u64) (effects)
+    (return (const u64 9)))
+
+  (fn code_budget_exceeded
+    (doc "error code 10: policy max_calls budget exhausted")
+    (params) (ret u64) (effects)
+    (return (const u64 10)))
+
+  (fn code_audit_format
+    (doc "error code 11: malformed or non-canonical audit journal")
+    (params) (ret u64) (effects)
+    (return (const u64 11)))
+
+  (fn code_audit_tampered
+    (doc "error code 12: audit journal hash-chain verification failed")
+    (params) (ret u64) (effects)
+    (return (const u64 12)))
+
+  (fn code_replay_mismatch
+    (doc "error code 13: recorded decision differs from deterministic replay")
+    (params) (ret u64) (effects)
+    (return (const u64 13)))
+
+  (fn code_limit_exceeded
+    (doc "error code 14: configured bound exceeded")
+    (params) (ret u64) (effects)
+    (return (const u64 14)))
+
+  (fn code_invalid_policy
+    (doc "error code 15: invalid permission policy declaration")
+    (params) (ret u64) (effects)
+    (return (const u64 15)))
+
+  (fn error_name
+    (doc "human-readable stable name of a std.agent error code")
+    (params (code u64)) (ret string) (effects)
+    (if (eq code (call code_ok)) (do (return "ok")) (do))
+    (if (eq code (call code_invalid_json)) (do (return "invalid_json")) (do))
+    (if (eq code (call code_invalid_argument)) (do (return "invalid_argument")) (do))
+    (if (eq code (call code_invalid_schema)) (do (return "invalid_schema")) (do))
+    (if (eq code (call code_unknown_field)) (do (return "unknown_field")) (do))
+    (if (eq code (call code_missing_field)) (do (return "missing_field")) (do))
+    (if (eq code (call code_type_mismatch)) (do (return "type_mismatch")) (do))
+    (if (eq code (call code_range)) (do (return "range")) (do))
+    (if (eq code (call code_denied_tool)) (do (return "denied_tool")) (do))
+    (if (eq code (call code_denied_effect)) (do (return "denied_effect")) (do))
+    (if (eq code (call code_budget_exceeded)) (do (return "budget_exceeded")) (do))
+    (if (eq code (call code_audit_format)) (do (return "audit_format")) (do))
+    (if (eq code (call code_audit_tampered)) (do (return "audit_tampered")) (do))
+    (if (eq code (call code_replay_mismatch)) (do (return "replay_mismatch")) (do))
+    (if (eq code (call code_limit_exceeded)) (do (return "limit_exceeded")) (do))
+    (if (eq code (call code_invalid_policy)) (do (return "invalid_policy")) (do))
+    (return "unknown"))
+
+  ; ------------------------------------------------------------------------
+  ; Internal structs
+  ; ------------------------------------------------------------------------
+
+  (type struct str_get
+    (field ok bool)
+    (field missing bool)
+    (field value string))
+
+  (type struct u64_get
+    (field ok bool)
+    (field missing bool)
+    (field value u64))
+
+  (type struct bool_get
+    (field ok bool)
+    (field missing bool)
+    (field value bool))
+
+  (type struct schema_check
+    (field ok bool)
+    (field code u64)
+    (field detail string)
+    (field name string)
+    (field version u64)
+    (field effect string)
+    (field nfields u64))
+
+  (type struct schema_dom
+    (field ok bool)
+    (field code u64)
+    (field detail string)
+    (field handle i64)
+    (field name string)
+    (field version u64)
+    (field effect string)
+    (field nfields u64))
+
+  (type struct policy_check
+    (field ok bool)
+    (field code u64)
+    (field detail string)
+    (field max_calls u64)
+    (field nrules u64))
+
+  (type struct policy_dom
+    (field ok bool)
+    (field code u64)
+    (field detail string)
+    (field handle i64)
+    (field max_calls u64)
+    (field nrules u64))
+
+  (type struct decision_parts
+    (field decision string)
+    (field code u64)
+    (field detail string))
+
+  (type struct tail_info
+    (field ok bool)
+    (field code u64)
+    (field detail string)
+    (field count u64)
+    (field head string))
+
+  (type struct event_fields
+    (field ok bool)
+    (field actor string)
+    (field args string)
+    (field code u64)
+    (field decision string)
+    (field detail string)
+    (field effect string)
+    (field seq u64)
+    (field tool string)
+    (field version u64))
+
+  (type struct event_check
+    (field ok bool)
+    (field code u64)
+    (field detail string))
+
+  (type struct line_check
+    (field ok bool)
+    (field code u64)
+    (field detail string)
+    (field head string))
+
+  (type struct log_check
+    (field ok bool)
+    (field events u64)
+    (field head string)
+    (field code u64)
+    (field detail string))
+
+  ; ------------------------------------------------------------------------
+  ; Small validators and JSON helpers
+  ; ------------------------------------------------------------------------
+
+  (fn is_digit_byte
+    (private)
+    (doc "true for ASCII digits")
+    (params (c u8)) (ret bool) (effects)
+    (return (and (ge c (const u8 48)) (le c (const u8 57)))))
+
+  (fn is_lower_hex_byte
+    (private)
+    (doc "true for lowercase hex digits")
+    (params (c u8)) (ret bool) (effects)
+    (return (or (call is_digit_byte c)
+      (and (ge c (const u8 97)) (le c (const u8 102))))))
+
+  (fn is_name_byte
+    (private)
+    (doc "true for tool/effect name bytes")
+    (params (c u8)) (ret bool) (effects)
+    (return (or (call is_digit_byte c)
+      (or (and (ge c (const u8 65)) (le c (const u8 90)))
+        (or (and (ge c (const u8 97)) (le c (const u8 122)))
+          (or (eq c (const u8 95)) (or (eq c (const u8 46)) (eq c (const u8 45)))))))))
+
+  (fn is_ident_first
+    (private)
+    (doc "true for identifier first bytes")
+    (params (c u8)) (ret bool) (effects)
+    (return (or (eq c (const u8 95))
+      (or (and (ge c (const u8 65)) (le c (const u8 90)))
+        (and (ge c (const u8 97)) (le c (const u8 122)))))))
+
+  (fn is_ident_byte
+    (private)
+    (doc "true for identifier continuation bytes")
+    (params (c u8)) (ret bool) (effects)
+    (return (or (call is_ident_first c) (call is_digit_byte c))))
+
+  (fn valid_name
+    (private)
+    (doc "validate a bounded tool/effect name")
+    (params (s string)) (ret bool) (effects)
+    (let n (str.len s))
+    (if (eq n (const u64 0)) (do (return (const bool false))) (do))
+    (if (gt n (call max_name_len)) (do (return (const bool false))) (do))
+    (let i (const u64 0))
+    (let ok (const bool true))
+    (while (and ok (lt i n)) (do
+      (if (not (call is_name_byte (str.byte_at s i)))
+        (do (set ok (const bool false)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (return ok))
+
+  (fn valid_ident
+    (private)
+    (doc "validate a bounded field identifier")
+    (params (s string)) (ret bool) (effects)
+    (let n (str.len s))
+    (if (eq n (const u64 0)) (do (return (const bool false))) (do))
+    (if (gt n (call max_name_len)) (do (return (const bool false))) (do))
+    (if (not (call is_ident_first (str.byte_at s (const u64 0))))
+      (do (return (const bool false)))
+      (do))
+    (let i (const u64 1))
+    (let ok (const bool true))
+    (while (and ok (lt i n)) (do
+      (if (not (call is_ident_byte (str.byte_at s i)))
+        (do (set ok (const bool false)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (return ok))
+
+  (fn valid_actor
+    (private)
+    (doc "validate a bounded audit actor identifier")
+    (params (s string)) (ret bool) (effects)
+    (let n (str.len s))
+    (if (eq n (const u64 0)) (do (return (const bool false))) (do))
+    (if (gt n (call max_actor_len)) (do (return (const bool false))) (do))
+    (let i (const u64 0))
+    (let ok (const bool true))
+    (while (and ok (lt i n)) (do
+      (let c (str.byte_at s i))
+      (if (or (lt c (const u8 32)) (eq c (const u8 127)))
+        (do (set ok (const bool false)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (return ok))
+
+  (fn valid_key
+    (private)
+    (doc "validate an HMAC journal key")
+    (params (s string)) (ret bool) (effects)
+    (let n (str.len s))
+    (if (eq n (const u64 0)) (do (return (const bool false))) (do))
+    (if (gt n (call max_key_len)) (do (return (const bool false))) (do))
+    (let i (const u64 0))
+    (let ok (const bool true))
+    (while (and ok (lt i n)) (do
+      (if (eq (str.byte_at s i) (const u8 0))
+        (do (set ok (const bool false)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (return ok))
+
+  (fn is_lower_hex64
+    (private)
+    (doc "true for exactly 64 lowercase hex digits")
+    (params (s string)) (ret bool) (effects)
+    (if (ne (str.len s) (const u64 64)) (do (return (const bool false))) (do))
+    (let i (const u64 0))
+    (let ok (const bool true))
+    (while (and ok (lt i (const u64 64))) (do
+      (if (not (call is_lower_hex_byte (str.byte_at s i)))
+        (do (set ok (const bool false)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (return ok))
+
+  (fn bool_str
+    (private)
+    (doc "serialize bool as JSON literal")
+    (params (b bool)) (ret string) (effects)
+    (if b (do (return "true")) (do))
+    (return "false"))
+
+  (fn jstr_get
+    (private)
+    (doc "read a string member via RFC 6901 pointer with missing/type distinction")
+    (params (h i64) (ptr string)) (ret str_get) (effects alloc)
+    (return (match (call ptr_get h ptr)
+      (ok_string v) (make str_get
+        (field ok (const bool true))
+        (field missing (const bool false))
+        (field value v))
+      (err_missing) (make str_get
+        (field ok (const bool false))
+        (field missing (const bool true))
+        (field value ""))
+      _ (make str_get
+        (field ok (const bool false))
+        (field missing (const bool false))
+        (field value "")))))
+
+  (fn ju64_get
+    (private)
+    (doc "read a non-negative integer member via RFC 6901 pointer with missing/type distinction")
+    (params (h i64) (ptr string)) (ret u64_get) (effects alloc)
+    (return (match (call ptr_get h ptr)
+      (ok_uint v) (make u64_get
+        (field ok (const bool true))
+        (field missing (const bool false))
+        (field value v))
+      (err_missing) (make u64_get
+        (field ok (const bool false))
+        (field missing (const bool true))
+        (field value (const u64 0)))
+      _ (make u64_get
+        (field ok (const bool false))
+        (field missing (const bool false))
+        (field value (const u64 0))))))
+
+  (fn jbool_get
+    (private)
+    (doc "read a bool member via RFC 6901 pointer with missing/type distinction")
+    (params (h i64) (ptr string)) (ret bool_get) (effects alloc)
+    (return (match (call ptr_get h ptr)
+      (ok_bool v) (make bool_get
+        (field ok (const bool true))
+        (field missing (const bool false))
+        (field value v))
+      (err_missing) (make bool_get
+        (field ok (const bool false))
+        (field missing (const bool true))
+        (field value (const bool false)))
+      _ (make bool_get
+        (field ok (const bool false))
+        (field missing (const bool false))
+        (field value (const bool false))))))
+
+  (fn jobject_len
+    (private)
+    (doc "object child count or -1")
+    (params (h i64) (ptr string)) (ret i64) (effects alloc)
+    (return (match (call ptr_get h ptr)
+      (ok_object n) (cast wrap i64 n)
+      _ (const i64 -1))))
+
+  (fn jarray_len
+    (private)
+    (doc "array child count or -1")
+    (params (h i64) (ptr string)) (ret i64) (effects alloc)
+    (return (match (call ptr_get h ptr)
+      (ok_array n) (cast wrap i64 n)
+      _ (const i64 -1))))
+
+  (fn field_where
+    (private)
+    (doc "format fields[i] detail")
+    (params (i u64)) (ret string) (effects alloc)
+    (return (str.concat "fields[" (str.concat (str.from_u64 i) "]"))))
+
+  (fn field_detail
+    (private)
+    (doc "format fields[i].key detail")
+    (params (i u64) (what string)) (ret string) (effects alloc)
+    (return (str.concat (call field_where i) (str.concat "." what))))
+
+  (fn rule_where
+    (private)
+    (doc "format allow[i] detail")
+    (params (i u64)) (ret string) (effects alloc)
+    (return (str.concat "allow[" (str.concat (str.from_u64 i) "]"))))
+
+  (fn field_ptr
+    (private)
+    (doc "construct /fields/i suffix pointer")
+    (params (i u64) (suffix string)) (ret string) (effects alloc)
+    (return (str.concat "/fields/" (str.concat (str.from_u64 i) suffix))))
+
+  (fn field_name
+    (private)
+    (doc "read validated field name")
+    (params (sh i64) (i u64)) (ret string) (effects alloc)
+    (let r (call jstr_get sh (call field_ptr i "/name")))
+    (let v (get r value))
+    (drop r)
+    (return v))
+
+  (fn field_type
+    (private)
+    (doc "read validated field type")
+    (params (sh i64) (i u64)) (ret string) (effects alloc)
+    (let r (call jstr_get sh (call field_ptr i "/type")))
+    (let v (get r value))
+    (drop r)
+    (return v))
+
+  (fn field_required
+    (private)
+    (doc "read validated field required flag")
+    (params (sh i64) (i u64)) (ret bool) (effects alloc)
+    (let r (call jbool_get sh (call field_ptr i "/required")))
+    (let v (get r value))
+    (drop r)
+    (return v))
+
+  (fn field_bound
+    (private)
+    (doc "read optional numeric field bound with default")
+    (params (sh i64) (i u64) (key string) (fallback u64)) (ret u64) (effects alloc)
+    (let p (call field_ptr i (str.concat "/" key)))
+    (if (not (call ptr_exists sh p)) (do (return fallback)) (do))
+    (let r (call ju64_get sh p))
+    (let v (get r value))
+    (drop r)
+    (return v))
+
+  ; ------------------------------------------------------------------------
+  ; Tool schema parsing and canonicalization
+  ; ------------------------------------------------------------------------
+
+  (fn schema_check_err
+    (private)
+    (doc "construct failed schema check")
+    (params (code u64) (detail string)) (ret schema_check) (effects)
+    (return (make schema_check
+      (field ok (const bool false))
+      (field code code)
+      (field detail detail)
+      (field name "")
+      (field version (const u64 0))
+      (field effect "")
+      (field nfields (const u64 0)))))
+
+  (fn schema_check_ok
+    (private)
+    (doc "construct successful schema check")
+    (params (name string) (version u64) (effect string) (nfields u64))
+    (ret schema_check) (effects)
+    (return (make schema_check
+      (field ok (const bool true))
+      (field code (const u64 0))
+      (field detail "")
+      (field name name)
+      (field version version)
+      (field effect effect)
+      (field nfields nfields))))
+
+  (fn schema_dom_err
+    (private)
+    (doc "construct failed schema parse result")
+    (params (code u64) (detail string)) (ret schema_dom) (effects)
+    (return (make schema_dom
+      (field ok (const bool false))
+      (field code code)
+      (field detail detail)
+      (field handle (const i64 0))
+      (field name "")
+      (field version (const u64 0))
+      (field effect "")
+      (field nfields (const u64 0)))))
+
+  (fn validate_schema_header
+    (private)
+    (doc "validate schema root, format tag, name, version and effect")
+    (params (h i64)) (ret schema_check) (effects alloc)
+    (let root_len (call jobject_len h ""))
+    (if (lt root_len (const i64 0))
+      (do (return (call schema_check_err (call code_type_mismatch) "schema")))
+      (do))
+    (let has_tag (call ptr_exists h "/schema"))
+    (let expect (select has_tag (const i64 5) (const i64 4)))
+    (if (ne root_len expect) (do
+      (if (gt root_len expect)
+        (do (return (call schema_check_err (call code_unknown_field) "schema")))
+        (do (return (call schema_check_err (call code_missing_field) "schema")))))
+      (do))
+    (if has_tag (do
+      (let sr (call jstr_get h "/schema"))
+      (let sok (get sr ok))
+      (let smiss (get sr missing))
+      (let sv (get sr value))
+      (drop sr)
+      (if (not sok)
+        (do
+          (if smiss
+            (do (return (call schema_check_err (call code_missing_field) "schema")))
+            (do (return (call schema_check_err (call code_type_mismatch) "schema")))))
+        (do))
+      (if (not (str.eq sv (call tag_schema)))
+        (do (return (call schema_check_err (call code_invalid_schema) "schema")))
+        (do)))
+      (do))
+    (let nr (call jstr_get h "/name"))
+    (let nok (get nr ok))
+    (let nmiss (get nr missing))
+    (let name (get nr value))
+    (drop nr)
+    (if (not nok)
+      (do
+        (if nmiss
+          (do (return (call schema_check_err (call code_missing_field) "name")))
+          (do (return (call schema_check_err (call code_type_mismatch) "name")))))
+      (do))
+    (if (not (call valid_name name))
+      (do (return (call schema_check_err (call code_invalid_schema) "name")))
+      (do))
+    (let vr (call ju64_get h "/version"))
+    (let vok (get vr ok))
+    (let vmiss (get vr missing))
+    (let version (get vr value))
+    (drop vr)
+    (if (not vok)
+      (do
+        (if vmiss
+          (do (return (call schema_check_err (call code_missing_field) "version")))
+          (do (return (call schema_check_err (call code_type_mismatch) "version")))))
+      (do))
+    (if (or (lt version (const u64 1)) (gt version (call max_version)))
+      (do (return (call schema_check_err (call code_range) "version")))
+      (do))
+    (let er (call jstr_get h "/effect"))
+    (let eok (get er ok))
+    (let emiss (get er missing))
+    (let effect (get er value))
+    (drop er)
+    (if (not eok)
+      (do
+        (if emiss
+          (do (return (call schema_check_err (call code_missing_field) "effect")))
+          (do (return (call schema_check_err (call code_type_mismatch) "effect")))))
+      (do))
+    (if (not (call valid_name effect))
+      (do (return (call schema_check_err (call code_invalid_schema) "effect")))
+      (do))
+    (return (call schema_check_ok name version effect (const u64 0))))
+
+  (fn validate_schema_fields_len
+    (private)
+    (doc "validate schema fields array presence, type and length bound")
+    (params (h i64)) (ret schema_check) (effects alloc)
+    (if (not (call ptr_exists h "/fields"))
+      (do (return (call schema_check_err (call code_missing_field) "fields")))
+      (do))
+    (let flen (call jarray_len h "/fields"))
+    (if (lt flen (const i64 0))
+      (do (return (call schema_check_err (call code_type_mismatch) "fields")))
+      (do))
+    (if (gt (cast wrap u64 flen) (call max_fields))
+      (do (return (call schema_check_err (call code_limit_exceeded) "fields")))
+      (do))
+    (return (call schema_check_ok "" (const u64 0) "" (cast wrap u64 flen))))
+
+  (fn validate_schema_field_basic
+    (private)
+    (doc "validate one field object's name, type, required flag and uniqueness")
+    (params (h i64) (i u64)) (ret schema_check) (effects alloc)
+    (let fp (str.concat "/fields/" (str.from_u64 i)))
+    (let olen (call jobject_len h fp))
+    (if (lt olen (const i64 0))
+      (do (return (call schema_check_err (call code_type_mismatch) (call field_where i))))
+      (do))
+    (let fnr (call jstr_get h (str.concat fp "/name")))
+    (let fnok (get fnr ok))
+    (let fnmiss (get fnr missing))
+    (let fname (get fnr value))
+    (drop fnr)
+    (if (not fnok)
+      (do
+        (if fnmiss
+          (do (return (call schema_check_err (call code_missing_field) (call field_detail i "name"))))
+          (do (return (call schema_check_err (call code_type_mismatch) (call field_detail i "name"))))))
+      (do))
+    (if (not (call valid_ident fname))
+      (do (return (call schema_check_err (call code_invalid_schema) (call field_detail i "name"))))
+      (do))
+    (let tr (call jstr_get h (str.concat fp "/type")))
+    (let tok (get tr ok))
+    (let tmiss (get tr missing))
+    (let ftype (get tr value))
+    (drop tr)
+    (if (not tok)
+      (do
+        (if tmiss
+          (do (return (call schema_check_err (call code_missing_field) (call field_detail i "type"))))
+          (do (return (call schema_check_err (call code_type_mismatch) (call field_detail i "type"))))))
+      (do))
+    (if (not (or (str.eq ftype "string") (or (str.eq ftype "u64") (str.eq ftype "bool"))))
+      (do (return (call schema_check_err (call code_invalid_schema) (call field_detail i "type"))))
+      (do))
+    (let rr (call jbool_get h (str.concat fp "/required")))
+    (let rok (get rr ok))
+    (let rmiss (get rr missing))
+    (drop rr)
+    (if (not rok)
+      (do
+        (if rmiss
+          (do (return (call schema_check_err (call code_missing_field) (call field_detail i "required"))))
+          (do (return (call schema_check_err (call code_type_mismatch) (call field_detail i "required"))))))
+      (do))
+    (let jj (const u64 0))
+    (while (lt jj i) (do
+      (let prev (call field_name h jj))
+      (if (str.eq prev fname)
+        (do (return (call schema_check_err (call code_invalid_schema) fname)))
+        (do))
+      (set jj (add jj (const u64 1)))))
+    (return (call schema_check_ok "" (const u64 0) "" (const u64 0))))
+
+  (fn validate_string_bounds
+    (private)
+    (doc "validate string field min_len/max_len bounds and key set")
+    (params (h i64) (i u64) (olen i64) (fp string)) (ret schema_check) (effects alloc)
+    (let mr (call ju64_get h (str.concat fp "/min_len")))
+    (let mok (get mr ok))
+    (let mmiss (get mr missing))
+    (let mv (get mr value))
+    (drop mr)
+    (let xr (call ju64_get h (str.concat fp "/max_len")))
+    (let xok (get xr ok))
+    (let xmiss (get xr missing))
+    (let xv (get xr value))
+    (drop xr)
+    (let has_min (or mok (not mmiss)))
+    (let has_max (or xok (not xmiss)))
+    (let extra (add (select has_min (const u64 1) (const u64 0))
+      (select has_max (const u64 1) (const u64 0))))
+    (let expected (cast wrap i64 (add (const u64 3) extra)))
+    (if (gt olen expected)
+      (do (return (call schema_check_err (call code_unknown_field) (call field_where i))))
+      (do))
+    (if (and has_min (not mok))
+      (do (return (call schema_check_err (call code_type_mismatch) (call field_detail i "min_len"))))
+      (do))
+    (if (and has_max (not xok))
+      (do (return (call schema_check_err (call code_type_mismatch) (call field_detail i "max_len"))))
+      (do))
+    (let minv (select mok mv (const u64 0)))
+    (let maxv (select xok xv (call default_string_max)))
+    (if (or (gt minv maxv) (gt maxv (call max_string_len)))
+      (do (return (call schema_check_err (call code_range) (call field_where i))))
+      (do))
+    (return (call schema_check_ok "" (const u64 0) "" (const u64 0))))
+
+  (fn validate_u64_bounds
+    (private)
+    (doc "validate u64 field min/max bounds and key set")
+    (params (h i64) (i u64) (olen i64) (fp string)) (ret schema_check) (effects alloc)
+    (let mr (call ju64_get h (str.concat fp "/min")))
+    (let mok (get mr ok))
+    (let mmiss (get mr missing))
+    (let mv (get mr value))
+    (drop mr)
+    (let xr (call ju64_get h (str.concat fp "/max")))
+    (let xok (get xr ok))
+    (let xmiss (get xr missing))
+    (let xv (get xr value))
+    (drop xr)
+    (let has_min (or mok (not mmiss)))
+    (let has_max (or xok (not xmiss)))
+    (let extra (add (select has_min (const u64 1) (const u64 0))
+      (select has_max (const u64 1) (const u64 0))))
+    (let expected (cast wrap i64 (add (const u64 3) extra)))
+    (if (gt olen expected)
+      (do (return (call schema_check_err (call code_unknown_field) (call field_where i))))
+      (do))
+    (if (and has_min (not mok))
+      (do (return (call schema_check_err (call code_type_mismatch) (call field_detail i "min"))))
+      (do))
+    (if (and has_max (not xok))
+      (do (return (call schema_check_err (call code_type_mismatch) (call field_detail i "max"))))
+      (do))
+    (let minv (select mok mv (const u64 0)))
+    (let maxv (select xok xv (const u64 18446744073709551615)))
+    (if (gt minv maxv)
+      (do (return (call schema_check_err (call code_range) (call field_where i))))
+      (do))
+    (return (call schema_check_ok "" (const u64 0) "" (const u64 0))))
+
+  (fn validate_bool_bounds
+    (private)
+    (doc "validate bool field has no extra bound keys")
+    (params (i u64) (olen i64)) (ret schema_check) (effects alloc)
+    (if (gt olen (const i64 3))
+      (do (return (call schema_check_err (call code_unknown_field) (call field_where i))))
+      (do))
+    (return (call schema_check_ok "" (const u64 0) "" (const u64 0))))
+
+  (fn validate_schema_field_bounds
+    (private)
+    (doc "dispatch field bound validation by type")
+    (params (h i64) (i u64) (ftype string) (olen i64) (fp string))
+    (ret schema_check) (effects alloc)
+    (if (str.eq ftype "string")
+      (do (return (call validate_string_bounds h i olen fp)))
+      (do))
+    (if (str.eq ftype "u64")
+      (do (return (call validate_u64_bounds h i olen fp)))
+      (do))
+    (return (call validate_bool_bounds i olen)))
+
+  (fn validate_schema_handle
+    (private)
+    (doc "validate a parsed schema JSON DOM handle")
+    (params (h i64)) (ret schema_check) (effects alloc)
+    (let hc (call validate_schema_header h))
+    (let hok (get hc ok))
+    (let hcode (get hc code))
+    (let hdetail (get hc detail))
+    (let name (get hc name))
+    (let version (get hc version))
+    (let effect (get hc effect))
+    (drop hc)
+    (if (not hok)
+      (do (return (call schema_check_err hcode hdetail)))
+      (do))
+    (let fc (call validate_schema_fields_len h))
+    (let fok (get fc ok))
+    (let fcode (get fc code))
+    (let fdetail (get fc detail))
+    (let nf (get fc nfields))
+    (drop fc)
+    (if (not fok)
+      (do (return (call schema_check_err fcode fdetail)))
+      (do))
+    (let i (const u64 0))
+    (while (lt i nf) (do
+      (let bc (call validate_schema_field_basic h i))
+      (let bok (get bc ok))
+      (let bcode (get bc code))
+      (let bdetail (get bc detail))
+      (drop bc)
+      (if (not bok)
+        (do (return (call schema_check_err bcode bdetail)))
+        (do))
+      (let ftype (call field_type h i))
+      (let fp (str.concat "/fields/" (str.from_u64 i)))
+      (let olen (call jobject_len h fp))
+      (let rc (call validate_schema_field_bounds h i ftype olen fp))
+      (let rok (get rc ok))
+      (let rcode (get rc code))
+      (let rdetail (get rc detail))
+      (drop rc)
+      (if (not rok)
+        (do (return (call schema_check_err rcode rdetail)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (return (call schema_check_ok name version effect nf)))
+
+  (fn parse_schema_dom
+    (private)
+    (doc "parse and validate a schema JSON declaration into a DOM handle")
+    (params (text string)) (ret schema_dom) (effects alloc)
+    (if (gt (str.len text) (call max_schema_bytes))
+      (do (return (call schema_dom_err (call code_limit_exceeded) "schema")))
+      (do))
+    (let pr (call parse_result text))
+    (return (match pr
+      (err off) (do (drop off)
+        (call schema_dom_err (call code_invalid_json) "schema"))
+      (ok h) (do
+        (let sc (call validate_schema_handle h))
+        (let ok (get sc ok))
+        (let code (get sc code))
+        (let detail (get sc detail))
+        (let name (get sc name))
+        (let version (get sc version))
+        (let effect (get sc effect))
+        (let nf (get sc nfields))
+        (drop sc)
+        (if ok
+          (do (make schema_dom
+            (field ok (const bool true))
+            (field code (const u64 0))
+            (field detail "")
+            (field handle h)
+            (field name name)
+            (field version version)
+            (field effect effect)
+            (field nfields nf)))
+          (do
+            (call free_handle h)
+            (call schema_dom_err code detail)))))))
+
+  (fn field_canonical
+    (private)
+    (doc "emit one canonical field descriptor")
+    (params (h i64) (i u64)) (ret string) (effects alloc)
+    (let ft (call field_type h i))
+    (let name (call field_name h i))
+    (let req (call field_required h i))
+    (if (str.eq ft "string") (do
+      (let smn (call field_bound h i "min_len" (const u64 0)))
+      (let smx (call field_bound h i "max_len" (call default_string_max)))
+      (let sout "{\"max_len\":")
+      (set sout (str.concat sout (str.from_u64 smx)))
+      (set sout (str.concat sout ",\"min_len\":"))
+      (set sout (str.concat sout (str.from_u64 smn)))
+      (set sout (str.concat sout ",\"name\":"))
+      (set sout (str.concat sout (call quote name)))
+      (set sout (str.concat sout ",\"required\":"))
+      (set sout (str.concat sout (call bool_str req)))
+      (set sout (str.concat sout ",\"type\":\"string\"}"))
+      (return sout))
+      (do))
+    (if (str.eq ft "u64") (do
+      (let umn (call field_bound h i "min" (const u64 0)))
+      (let umx (call field_bound h i "max" (const u64 18446744073709551615)))
+      (let uout "{\"max\":")
+      (set uout (str.concat uout (str.from_u64 umx)))
+      (set uout (str.concat uout ",\"min\":"))
+      (set uout (str.concat uout (str.from_u64 umn)))
+      (set uout (str.concat uout ",\"name\":"))
+      (set uout (str.concat uout (call quote name)))
+      (set uout (str.concat uout ",\"required\":"))
+      (set uout (str.concat uout (call bool_str req)))
+      (set uout (str.concat uout ",\"type\":\"u64\"}"))
+      (return uout))
+      (do))
+    (let out "{\"name\":")
+    (set out (str.concat out (call quote name)))
+    (set out (str.concat out ",\"required\":"))
+    (set out (str.concat out (call bool_str req)))
+    (set out (str.concat out ",\"type\":\"bool\"}"))
+    (return out))
+
+  (fn tool_schema_canonical
+    (doc "validate a typed tool schema declaration (name/version/effect/fields) and return its canonical JSON; canonical output is a fixed-point and rejects unknown keys, duplicates, bad identifiers and out-of-range bounds")
+    (params (spec_json string)) (ret schema_result) (effects alloc)
+    (let sd (call parse_schema_dom spec_json))
+    (let ok (get sd ok))
+    (let code (get sd code))
+    (let detail (get sd detail))
+    (let h (get sd handle))
+    (let name (get sd name))
+    (let version (get sd version))
+    (let effect (get sd effect))
+    (let nf (get sd nfields))
+    (drop sd)
+    (if (not ok)
+      (do (return (make schema_result err (field code code) (field detail detail))))
+      (do))
+    (let out "{\"effect\":")
+    (set out (str.concat out (call quote effect)))
+    (set out (str.concat out ",\"fields\":["))
+    (let i (const u64 0))
+    (while (lt i nf) (do
+      (if (gt i (const u64 0)) (do (set out (str.concat out ","))) (do))
+      (set out (str.concat out (call field_canonical h i)))
+      (set i (add i (const u64 1)))))
+    (set out (str.concat out "],\"name\":"))
+    (set out (str.concat out (call quote name)))
+    (set out (str.concat out ",\"schema\":"))
+    (set out (str.concat out (call quote (call tag_schema))))
+    (set out (str.concat out ",\"version\":"))
+    (set out (str.concat out (str.from_u64 version)))
+    (set out (str.concat out "}"))
+    (call free_handle h)
+    (return (make schema_result ok (field canonical out))))
+
+  ; ------------------------------------------------------------------------
+  ; Argument validation
+  ; ------------------------------------------------------------------------
+
+  (fn args_err
+    (private)
+    (doc "construct failed args result")
+    (params (code u64) (detail string)) (ret args_result) (effects)
+    (return (make args_result err (field code code) (field detail detail))))
+
+  (fn args_validate_handle
+    (private)
+    (doc "validate parsed argument JSON DOM against a validated schema handle")
+    (params (sh i64) (nf u64) (ah i64)) (ret args_result) (effects alloc)
+    (let args_len (call jobject_len ah ""))
+    (if (lt args_len (const i64 0))
+      (do (return (call args_err (call code_type_mismatch) "args")))
+      (do))
+    (let out "{")
+    (let sep "")
+    (let present (const u64 0))
+    (let i (const u64 0))
+    (while (lt i nf) (do
+      (let fname (call field_name sh i))
+      (let ftype (call field_type sh i))
+      (let req (call field_required sh i))
+      (let ptr (str.concat "/" fname))
+      (if (str.eq ftype "string") (do
+        (let sv (call jstr_get ah ptr))
+        (let sok (get sv ok))
+        (let smiss (get sv missing))
+        (let sval (get sv value))
+        (drop sv)
+        (if sok (do
+          (set present (add present (const u64 1)))
+          (let smn (call field_bound sh i "min_len" (const u64 0)))
+          (let smx (call field_bound sh i "max_len" (call default_string_max)))
+          (let vl (str.len sval))
+          (if (or (lt vl smn) (gt vl smx))
+            (do (return (call args_err (call code_range) fname)))
+            (do))
+          (set out (str.concat out sep))
+          (set out (str.concat out (call quote fname)))
+          (set out (str.concat out ":"))
+          (set out (str.concat out (call quote sval)))
+          (set sep ","))
+          (do
+            (if smiss
+              (do (if req
+                (do (return (call args_err (call code_missing_field) fname)))
+                (do)))
+              (do (return (call args_err (call code_type_mismatch) fname)))))))
+        (do))
+      (if (str.eq ftype "u64") (do
+        (let uv (call ju64_get ah ptr))
+        (let uok (get uv ok))
+        (let umiss (get uv missing))
+        (let uval (get uv value))
+        (drop uv)
+        (if uok (do
+          (set present (add present (const u64 1)))
+          (let umn (call field_bound sh i "min" (const u64 0)))
+          (let umx (call field_bound sh i "max" (const u64 18446744073709551615)))
+          (if (or (lt uval umn) (gt uval umx))
+            (do (return (call args_err (call code_range) fname)))
+            (do))
+          (set out (str.concat out sep))
+          (set out (str.concat out (call quote fname)))
+          (set out (str.concat out ":"))
+          (set out (str.concat out (str.from_u64 uval)))
+          (set sep ","))
+          (do
+            (if umiss
+              (do (if req
+                (do (return (call args_err (call code_missing_field) fname)))
+                (do)))
+              (do (return (call args_err (call code_type_mismatch) fname)))))))
+        (do))
+      (if (str.eq ftype "bool") (do
+        (let bv (call jbool_get ah ptr))
+        (let bok (get bv ok))
+        (let bmiss (get bv missing))
+        (let bval (get bv value))
+        (drop bv)
+        (if bok (do
+          (set present (add present (const u64 1)))
+          (set out (str.concat out sep))
+          (set out (str.concat out (call quote fname)))
+          (set out (str.concat out ":"))
+          (set out (str.concat out (call bool_str bval)))
+          (set sep ","))
+          (do
+            (if bmiss
+              (do (if req
+                (do (return (call args_err (call code_missing_field) fname)))
+                (do)))
+              (do (return (call args_err (call code_type_mismatch) fname)))))))
+        (do))
+      (set i (add i (const u64 1)))))
+    (if (gt (cast wrap u64 args_len) present)
+      (do (return (call args_err (call code_unknown_field) "args")))
+      (do))
+    (set out (str.concat out "}"))
+    (return (make args_result ok (field canonical out))))
+
+  (fn args_validate_dom
+    (private)
+    (doc "parse argument JSON and validate it")
+    (params (sh i64) (nf u64) (args_json string)) (ret args_result) (effects alloc)
+    (if (gt (str.len args_json) (call max_args_bytes))
+      (do (return (call args_err (call code_limit_exceeded) "args")))
+      (do))
+    (let pr (call parse_result args_json))
+    (return (match pr
+      (err off) (do (drop off)
+        (call args_err (call code_invalid_json) "args"))
+      (ok h) (do
+        (let rr (call args_validate_handle sh nf h))
+        (call free_handle h)
+        rr))))
+
+  (fn tool_args_validate
+    (doc "validate argument JSON against a validated/canonical tool schema; returns canonical argument JSON with fields in schema order and only provided fields")
+    (params (schema_json string) (args_json string)) (ret args_result) (effects alloc)
+    (let sd (call parse_schema_dom schema_json))
+    (let ok (get sd ok))
+    (let code (get sd code))
+    (let detail (get sd detail))
+    (let sh (get sd handle))
+    (let nf (get sd nfields))
+    (drop sd)
+    (if (not ok)
+      (do (return (call args_err code detail)))
+      (do))
+    (let rr (call args_validate_dom sh nf args_json))
+    (call free_handle sh)
+    (return rr))
+
+  ; ------------------------------------------------------------------------
+  ; Permission policy parsing and canonicalization
+  ; ------------------------------------------------------------------------
+
+  (fn policy_check_err
+    (private)
+    (doc "construct failed policy check")
+    (params (code u64) (detail string)) (ret policy_check) (effects)
+    (return (make policy_check
+      (field ok (const bool false))
+      (field code code)
+      (field detail detail)
+      (field max_calls (const u64 0))
+      (field nrules (const u64 0)))))
+
+  (fn policy_check_ok
+    (private)
+    (doc "construct successful policy check")
+    (params (max_calls u64) (nrules u64)) (ret policy_check) (effects)
+    (return (make policy_check
+      (field ok (const bool true))
+      (field code (const u64 0))
+      (field detail "")
+      (field max_calls max_calls)
+      (field nrules nrules))))
+
+  (fn policy_dom_err
+    (private)
+    (doc "construct failed policy parse result")
+    (params (code u64) (detail string)) (ret policy_dom) (effects)
+    (return (make policy_dom
+      (field ok (const bool false))
+      (field code code)
+      (field detail detail)
+      (field handle (const i64 0))
+      (field max_calls (const u64 0))
+      (field nrules (const u64 0)))))
+
+  (fn rule_tool
+    (private)
+    (doc "read validated rule tool name")
+    (params (ph i64) (i u64)) (ret string) (effects alloc)
+    (let r (call jstr_get ph (str.concat "/allow/" (str.concat (str.from_u64 i) "/tool"))))
+    (let v (get r value))
+    (drop r)
+    (return v))
+
+  (fn rule_effect
+    (private)
+    (doc "read validated rule effect name")
+    (params (ph i64) (i u64)) (ret string) (effects alloc)
+    (let r (call jstr_get ph (str.concat "/allow/" (str.concat (str.from_u64 i) "/effect"))))
+    (let v (get r value))
+    (drop r)
+    (return v))
+
+  (fn validate_policy_handle
+    (private)
+    (doc "validate a parsed policy JSON DOM handle")
+    (params (h i64)) (ret policy_check) (effects alloc)
+    (let root_len (call jobject_len h ""))
+    (if (lt root_len (const i64 0))
+      (do (return (call policy_check_err (call code_type_mismatch) "policy")))
+      (do))
+    (let has_tag (call ptr_exists h "/policy"))
+    (let expect (select has_tag (const i64 3) (const i64 2)))
+    (if (ne root_len expect) (do
+      (if (gt root_len expect)
+        (do (return (call policy_check_err (call code_unknown_field) "policy")))
+        (do (return (call policy_check_err (call code_missing_field) "policy")))))
+      (do))
+    (if has_tag (do
+      (let tag_r (call jstr_get h "/policy"))
+      (let tag_ok (get tag_r ok))
+      (let tag_miss (get tag_r missing))
+      (let tv (get tag_r value))
+      (drop tag_r)
+      (if (not tag_ok)
+        (do
+          (if tag_miss
+            (do (return (call policy_check_err (call code_missing_field) "policy")))
+            (do (return (call policy_check_err (call code_type_mismatch) "policy")))))
+        (do))
+      (if (not (str.eq tv (call tag_policy)))
+        (do (return (call policy_check_err (call code_invalid_policy) "policy")))
+        (do)))
+      (do))
+    (let mr (call ju64_get h "/max_calls"))
+    (let mok (get mr ok))
+    (let mmiss (get mr missing))
+    (let maxc (get mr value))
+    (drop mr)
+    (if (not mok)
+      (do
+        (if mmiss
+          (do (return (call policy_check_err (call code_missing_field) "max_calls")))
+          (do (return (call policy_check_err (call code_type_mismatch) "max_calls")))))
+      (do))
+    (if (gt maxc (call max_policy_calls))
+      (do (return (call policy_check_err (call code_range) "max_calls")))
+      (do))
+    (if (not (call ptr_exists h "/allow"))
+      (do (return (call policy_check_err (call code_missing_field) "allow")))
+      (do))
+    (let alen (call jarray_len h "/allow"))
+    (if (lt alen (const i64 0))
+      (do (return (call policy_check_err (call code_type_mismatch) "allow")))
+      (do))
+    (if (gt (cast wrap u64 alen) (call max_policy_rules))
+      (do (return (call policy_check_err (call code_limit_exceeded) "allow")))
+      (do))
+    (let nr (cast wrap u64 alen))
+    (let i (const u64 0))
+    (while (lt i nr) (do
+      (let rp (str.concat "/allow/" (str.from_u64 i)))
+      (let olen (call jobject_len h rp))
+      (if (lt olen (const i64 0))
+        (do (return (call policy_check_err (call code_type_mismatch) (call rule_where i))))
+        (do))
+      (let tr (call jstr_get h (str.concat rp "/tool")))
+      (let tok (get tr ok))
+      (let tmiss (get tr missing))
+      (let tool (get tr value))
+      (drop tr)
+      (if (not tok)
+        (do
+          (if tmiss
+            (do (return (call policy_check_err (call code_missing_field) (str.concat (call rule_where i) ".tool"))))
+            (do (return (call policy_check_err (call code_type_mismatch) (str.concat (call rule_where i) ".tool"))))))
+        (do))
+      (let er (call jstr_get h (str.concat rp "/effect")))
+      (let eok (get er ok))
+      (let emiss (get er missing))
+      (let eff (get er value))
+      (drop er)
+      (if (not eok)
+        (do
+          (if emiss
+            (do (return (call policy_check_err (call code_missing_field) (str.concat (call rule_where i) ".effect"))))
+            (do (return (call policy_check_err (call code_type_mismatch) (str.concat (call rule_where i) ".effect"))))))
+        (do))
+      (if (gt olen (const i64 2))
+        (do (return (call policy_check_err (call code_unknown_field) (call rule_where i))))
+        (do))
+      (if (not (call valid_name tool))
+        (do (return (call policy_check_err (call code_invalid_policy) (str.concat (call rule_where i) ".tool"))))
+        (do))
+      (if (not (call valid_name eff))
+        (do (return (call policy_check_err (call code_invalid_policy) (str.concat (call rule_where i) ".effect"))))
+        (do))
+      (let jj (const u64 0))
+      (while (lt jj i) (do
+        (let pt (call rule_tool h jj))
+        (let pe (call rule_effect h jj))
+        (if (and (str.eq pt tool) (str.eq pe eff))
+          (do (return (call policy_check_err (call code_invalid_policy) "duplicate rule")))
+          (do))
+        (set jj (add jj (const u64 1)))))
+      (set i (add i (const u64 1)))))
+    (return (call policy_check_ok maxc nr)))
+
+  (fn parse_policy_dom
+    (private)
+    (doc "parse and validate a policy JSON declaration into a DOM handle")
+    (params (text string)) (ret policy_dom) (effects alloc)
+    (if (gt (str.len text) (call max_schema_bytes))
+      (do (return (call policy_dom_err (call code_limit_exceeded) "policy")))
+      (do))
+    (let pr (call parse_result text))
+    (return (match pr
+      (err off) (do (drop off)
+        (call policy_dom_err (call code_invalid_json) "policy"))
+      (ok h) (do
+        (let pc (call validate_policy_handle h))
+        (let ok (get pc ok))
+        (let code (get pc code))
+        (let detail (get pc detail))
+        (let maxc (get pc max_calls))
+        (let nr (get pc nrules))
+        (drop pc)
+        (if ok
+          (do (make policy_dom
+            (field ok (const bool true))
+            (field code (const u64 0))
+            (field detail "")
+            (field handle h)
+            (field max_calls maxc)
+            (field nrules nr)))
+          (do
+            (call free_handle h)
+            (call policy_dom_err code detail)))))))
+
+  (fn policy_canonical
+    (doc "validate and canonicalize a permission policy declaration (allow rules are exact tool+effect pairs with no wildcards, plus a max_calls budget; unknown keys and duplicate rules are rejected)")
+    (params (spec_json string)) (ret policy_result) (effects alloc)
+    (let pd (call parse_policy_dom spec_json))
+    (let ok (get pd ok))
+    (let code (get pd code))
+    (let detail (get pd detail))
+    (let h (get pd handle))
+    (let maxc (get pd max_calls))
+    (let nr (get pd nrules))
+    (drop pd)
+    (if (not ok)
+      (do (return (make policy_result err (field code code) (field detail detail))))
+      (do))
+    (let out "{\"allow\":[")
+    (let i (const u64 0))
+    (while (lt i nr) (do
+      (if (gt i (const u64 0)) (do (set out (str.concat out ","))) (do))
+      (set out (str.concat out "{\"effect\":"))
+      (set out (str.concat out (call quote (call rule_effect h i))))
+      (set out (str.concat out ",\"tool\":"))
+      (set out (str.concat out (call quote (call rule_tool h i))))
+      (set out (str.concat out "}"))
+      (set i (add i (const u64 1)))))
+    (set out (str.concat out "],\"max_calls\":"))
+    (set out (str.concat out (str.from_u64 maxc)))
+    (set out (str.concat out ",\"policy\":"))
+    (set out (str.concat out (call quote (call tag_policy))))
+    (set out (str.concat out "}"))
+    (call free_handle h)
+    (return (make policy_result ok (field canonical out))))
+
+  ; ------------------------------------------------------------------------
+  ; Policy decision
+  ; ------------------------------------------------------------------------
+
+  (fn decision_to_parts
+    (private)
+    (doc "flatten a decision enum")
+    (params (d decision)) (ret decision_parts) (effects)
+    (return (match d
+      (allow) (make decision_parts
+        (field decision "allow")
+        (field code (const u64 0))
+        (field detail ""))
+      (deny code detail) (make decision_parts
+        (field decision "deny")
+        (field code code)
+        (field detail detail)))))
+
+  (fn decide_with_policy
+    (private)
+    (doc "evaluate allow rules and budget against a parsed policy DOM")
+    (params (ph i64) (maxc u64) (nr u64) (tool string) (effect string) (calls_so_far u64))
+    (ret decision) (effects alloc)
+    (if (ge calls_so_far maxc)
+      (do (return (make decision deny
+        (field code (call code_budget_exceeded))
+        (field detail "budget"))))
+      (do))
+    (let matched (const bool false))
+    (let i (const u64 0))
+    (while (lt i nr) (do
+      (let rt (call rule_tool ph i))
+      (let re (call rule_effect ph i))
+      (if (str.eq rt tool) (do
+        (set matched (const bool true))
+        (if (str.eq re effect)
+          (do (return (make decision allow)))
+          (do)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (if matched
+      (do (return (make decision deny
+        (field code (call code_denied_effect))
+        (field detail tool))))
+      (do))
+    (return (make decision deny
+      (field code (call code_denied_tool))
+      (field detail tool))))
+
+  (fn policy_authorize
+    (doc "authorize a tool/effect call against a canonical policy and schema given the number of prior audited call attempts; default deny, exact tool+effect matching, budget checked first; malformation returns deny with invalid_schema/invalid_policy")
+    (params (policy_json string) (schema_json string) (calls_so_far u64))
+    (ret decision) (effects alloc)
+    (let sd (call parse_schema_dom schema_json))
+    (let sok (get sd ok))
+    (let scode (get sd code))
+    (let sdetail (get sd detail))
+    (let sh (get sd handle))
+    (let tool (get sd name))
+    (let effect (get sd effect))
+    (drop sd)
+    (if (not sok)
+      (do (return (make decision deny (field code scode) (field detail sdetail))))
+      (do))
+    (let pd (call parse_policy_dom policy_json))
+    (let pok (get pd ok))
+    (let pcode (get pd code))
+    (let pdetail (get pd detail))
+    (let ph (get pd handle))
+    (let maxc (get pd max_calls))
+    (let nr (get pd nrules))
+    (drop pd)
+    (if (not pok) (do
+      (call free_handle sh)
+      (return (make decision deny (field code pcode) (field detail pdetail))))
+      (do))
+    (let dec (call decide_with_policy ph maxc nr tool effect calls_so_far))
+    (call free_handle sh)
+    (call free_handle ph)
+    (return dec))
+
+  ; ------------------------------------------------------------------------
+  ; Audit journal
+  ; ------------------------------------------------------------------------
+
+  (fn event_body
+    (private)
+    (doc "serialize one canonical audit event body (no hash)")
+    (params (actor string) (args string) (code u64) (decision string)
+            (detail string) (effect string) (seq u64) (tool string)
+            (version u64)) (ret string) (effects alloc)
+    (let out "{\"actor\":")
+    (set out (str.concat out (call quote actor)))
+    (set out (str.concat out ",\"args\":"))
+    (set out (str.concat out (call quote args)))
+    (set out (str.concat out ",\"code\":"))
+    (set out (str.concat out (str.from_u64 code)))
+    (set out (str.concat out ",\"decision\":"))
+    (set out (str.concat out (call quote decision)))
+    (set out (str.concat out ",\"detail\":"))
+    (set out (str.concat out (call quote detail)))
+    (set out (str.concat out ",\"effect\":"))
+    (set out (str.concat out (call quote effect)))
+    (set out (str.concat out ",\"seq\":"))
+    (set out (str.concat out (str.from_u64 seq)))
+    (set out (str.concat out ",\"tool\":"))
+    (set out (str.concat out (call quote tool)))
+    (set out (str.concat out ",\"version\":"))
+    (set out (str.concat out (str.from_u64 version)))
+    (set out (str.concat out "}"))
+    (return out))
+
+  (fn gate_err
+    (private)
+    (doc "construct gate error result")
+    (params (code u64) (detail string)) (ret gate_result) (effects)
+    (return (make gate_result err (field code code) (field detail detail))))
+
+  (fn event_err
+    (private)
+    (doc "construct event check error")
+    (params (code u64) (detail string)) (ret event_check) (effects)
+    (return (make event_check
+      (field ok (const bool false))
+      (field code code)
+      (field detail detail))))
+
+  (fn event_ok
+    (private)
+    (doc "construct event check success")
+    (params) (ret event_check) (effects)
+    (return (make event_check
+      (field ok (const bool true))
+      (field code (const u64 0))
+      (field detail ""))))
+
+  (fn line_err
+    (private)
+    (doc "construct line verification error")
+    (params (code u64) (detail string) (prev string)) (ret line_check) (effects)
+    (return (make line_check
+      (field ok (const bool false))
+      (field code code)
+      (field detail detail)
+      (field head prev))))
+
+  (fn json_first_nonspace
+    (private)
+    (doc "index of first non-whitespace byte or length")
+    (params (s string)) (ret u64) (effects)
+    (let n (str.len s))
+    (let i (const u64 0))
+    (while (lt i n) (do
+      (let c (str.byte_at s i))
+      (if (or (eq c (const u8 32)) (or (eq c (const u8 9)) (or (eq c (const u8 10)) (eq c (const u8 13)))))
+        (do (set i (add i (const u64 1))))
+        (do (return i)))))
+    (return n))
+
+  (fn json_object_text_valid
+    (private)
+    (doc "true when text is strict JSON whose root is an object")
+    (params (text string)) (ret bool) (effects alloc)
+    (if (not (call valid text)) (do (return (const bool false))) (do))
+    (let pos (call json_first_nonspace text))
+    (if (ge pos (str.len text)) (do (return (const bool false))) (do))
+    (return (eq (str.byte_at text pos) (const u8 123))))
+
+  (fn args_shape_code
+    (private)
+    (doc "return 0 for a JSON object, invalid_json or type_mismatch otherwise")
+    (params (args_json string)) (ret u64) (effects alloc)
+    (if (not (call valid args_json)) (do (return (call code_invalid_json))) (do))
+    (let pos (call json_first_nonspace args_json))
+    (if (ge pos (str.len args_json)) (do (return (call code_invalid_json))) (do))
+    (if (eq (str.byte_at args_json pos) (const u8 123))
+      (do (return (call code_ok)))
+      (do))
+    (return (call code_type_mismatch)))
+
+  (fn audit_tail
+    (private)
+    (doc "parse and validate the journal tail")
+    (params (log string)) (ret tail_info) (effects alloc)
+    (let n (str.len log))
+    (if (eq n (const u64 0))
+      (do (return (make tail_info
+        (field ok (const bool true))
+        (field code (const u64 0))
+        (field detail "")
+        (field count (const u64 0))
+        (field head (call zero_hash)))))
+      (do))
+    (if (ne (str.byte_at log (sub n (const u64 1))) (const u8 10))
+      (do (return (make tail_info
+        (field ok (const bool false))
+        (field code (call code_audit_format))
+        (field detail "unterminated")
+        (field count (const u64 0))
+        (field head ""))))
+      (do))
+    (let count (const u64 0))
+    (let i (const u64 0))
+    (while (lt i n) (do
+      (if (eq (str.byte_at log i) (const u8 10))
+        (do (set count (add count (const u64 1))))
+        (do))
+      (set i (add i (const u64 1)))))
+    (let start (const u64 0))
+    (if (gt n (const u64 1)) (do
+      (let ln (str.rfind log "\n" (sub n (const u64 2))))
+      (if (ne ln (const u64 18446744073709551615))
+        (do (set start (add ln (const u64 1))))
+        (do)))
+      (do))
+    (let end (sub n (const u64 1)))
+    (if (gt start end)
+      (do (return (make tail_info
+        (field ok (const bool false))
+        (field code (call code_audit_format))
+        (field detail "line")
+        (field count count)
+        (field head ""))))
+      (do))
+    (let line (str.slice log start (sub end start)))
+    (let tab (str.find line "\t" (const u64 0)))
+    (if (eq tab (const u64 18446744073709551615))
+      (do (return (make tail_info
+        (field ok (const bool false))
+        (field code (call code_audit_format))
+        (field detail "tab")
+        (field count count)
+        (field head ""))))
+      (do))
+    (let second (str.find line "\t" (add tab (const u64 1))))
+    (if (ne second (const u64 18446744073709551615))
+      (do (return (make tail_info
+        (field ok (const bool false))
+        (field code (call code_audit_format))
+        (field detail "tab")
+        (field count count)
+        (field head ""))))
+      (do))
+    (let hl (sub (str.len line) (add tab (const u64 1))))
+    (if (ne hl (const u64 64))
+      (do (return (make tail_info
+        (field ok (const bool false))
+        (field code (call code_audit_format))
+        (field detail "hash")
+        (field count count)
+        (field head ""))))
+      (do))
+    (let hash (str.slice line (add tab (const u64 1)) hl))
+    (if (not (call is_lower_hex64 hash))
+      (do (return (make tail_info
+        (field ok (const bool false))
+        (field code (call code_audit_format))
+        (field detail "hash")
+        (field count count)
+        (field head ""))))
+      (do))
+    (return (make tail_info
+      (field ok (const bool true))
+      (field code (const u64 0))
+      (field detail "")
+      (field count count)
+      (field head hash))))
+
+  (fn audit_count
+    (doc "number of valid journal events (0 for empty or malformed journals)")
+    (params (log string)) (ret u64) (effects alloc)
+    (let ti (call audit_tail log))
+    (let ok (get ti ok))
+    (let count (get ti count))
+    (drop ti)
+    (if ok (do (return count)) (do))
+    (return (const u64 0)))
+
+  (fn audit_head
+    (doc "head chain hash (64 zero hex digits for an empty journal, empty string for malformed journals)")
+    (params (log string)) (ret string) (effects alloc)
+    (let ti (call audit_tail log))
+    (let ok (get ti ok))
+    (let head (get ti head))
+    (drop ti)
+    (if ok (do (return head)) (do))
+    (return ""))
+
+  (fn read_event_fields
+    (private)
+    (doc "extract typed fields from a parsed canonical event JSON DOM")
+    (params (h i64)) (ret event_fields) (effects alloc)
+    (let oks (const bool true))
+    (let r1 (call jstr_get h "/actor"))
+    (let actor (get r1 value))
+    (if (not (get r1 ok)) (do (set oks (const bool false))) (do))
+    (drop r1)
+    (let r2 (call jstr_get h "/args"))
+    (let args (get r2 value))
+    (if (not (get r2 ok)) (do (set oks (const bool false))) (do))
+    (drop r2)
+    (let r3 (call ju64_get h "/code"))
+    (let code (get r3 value))
+    (if (not (get r3 ok)) (do (set oks (const bool false))) (do))
+    (drop r3)
+    (let r4 (call jstr_get h "/decision"))
+    (let decision (get r4 value))
+    (if (not (get r4 ok)) (do (set oks (const bool false))) (do))
+    (drop r4)
+    (let r5 (call jstr_get h "/detail"))
+    (let detail (get r5 value))
+    (if (not (get r5 ok)) (do (set oks (const bool false))) (do))
+    (drop r5)
+    (let r6 (call jstr_get h "/effect"))
+    (let effect (get r6 value))
+    (if (not (get r6 ok)) (do (set oks (const bool false))) (do))
+    (drop r6)
+    (let r7 (call ju64_get h "/seq"))
+    (let seq (get r7 value))
+    (if (not (get r7 ok)) (do (set oks (const bool false))) (do))
+    (drop r7)
+    (let r8 (call jstr_get h "/tool"))
+    (let tool (get r8 value))
+    (if (not (get r8 ok)) (do (set oks (const bool false))) (do))
+    (drop r8)
+    (let r9 (call ju64_get h "/version"))
+    (let version (get r9 value))
+    (if (not (get r9 ok)) (do (set oks (const bool false))) (do))
+    (drop r9)
+    (return (make event_fields
+      (field ok oks)
+      (field actor actor)
+      (field args args)
+      (field code code)
+      (field decision decision)
+      (field detail detail)
+      (field effect effect)
+      (field seq seq)
+      (field tool tool)
+      (field version version))))
+
+  (fn check_event_dom
+    (private)
+    (doc "verify canonical form and optional policy replay for a parsed event DOM")
+    (params (h i64) (event_json string) (expected_seq u64) (enforce bool)
+            (ph i64) (maxc u64) (nr u64)) (ret event_check) (effects alloc)
+    (let ef (call read_event_fields h))
+    (let efok (get ef ok))
+    (let actor (get ef actor))
+    (let args (get ef args))
+    (let code (get ef code))
+    (let decision (get ef decision))
+    (let detail (get ef detail))
+    (let effect (get ef effect))
+    (let seq (get ef seq))
+    (let tool (get ef tool))
+    (let version (get ef version))
+    (drop ef)
+    (if (not efok) (do (return (call event_err (call code_audit_format) "fields"))) (do))
+    (if (not (call valid_actor actor))
+      (do (return (call event_err (call code_audit_format) "actor")))
+      (do))
+    (if (not (call valid_name tool))
+      (do (return (call event_err (call code_audit_format) "tool")))
+      (do))
+    (if (not (call valid_name effect))
+      (do (return (call event_err (call code_audit_format) "effect")))
+      (do))
+    (if (or (lt version (const u64 1)) (gt version (call max_version)))
+      (do (return (call event_err (call code_audit_format) "version")))
+      (do))
+    (if (ne seq expected_seq)
+      (do (return (call event_err (call code_audit_format) "seq")))
+      (do))
+    (if (gt (str.len args) (call max_args_bytes))
+      (do (return (call event_err (call code_audit_format) "args")))
+      (do))
+    (if (not (call json_object_text_valid args))
+      (do (return (call event_err (call code_audit_format) "args")))
+      (do))
+    (if (and (str.eq decision "allow") (or (ne code (const u64 0)) (ne (str.len detail) (const u64 0))))
+      (do (return (call event_err (call code_audit_format) "decision")))
+      (do))
+    (if (and (str.eq decision "deny") (eq code (const u64 0)))
+      (do (return (call event_err (call code_audit_format) "decision")))
+      (do))
+    (if (and (not (str.eq decision "allow")) (not (str.eq decision "deny")))
+      (do (return (call event_err (call code_audit_format) "decision")))
+      (do))
+    (let canonical (call event_body actor args code decision detail effect seq tool version))
+    (if (not (str.eq canonical event_json))
+      (do (return (call event_err (call code_audit_format) "canonical")))
+      (do))
+    (if enforce (do
+      (let dec (call decide_with_policy ph maxc nr tool effect (sub seq (const u64 1))))
+      (let dp (call decision_to_parts dec))
+      (let ed (get dp decision))
+      (let ec (get dp code))
+      (let et (get dp detail))
+      (drop dp)
+      (if (or (not (str.eq ed decision)) (or (ne ec code) (not (str.eq et detail))))
+        (do (return (call event_err (call code_replay_mismatch) "policy")))
+        (do)))
+      (do))
+    (return (call event_ok)))
+
+  (fn check_event
+    (private)
+    (doc "parse and check one canonical event")
+    (params (event_json string) (expected_seq u64) (enforce bool)
+            (ph i64) (maxc u64) (nr u64)) (ret event_check) (effects alloc)
+    (let pr (call parse_result event_json))
+    (return (match pr
+      (err off) (do (drop off)
+        (call event_err (call code_audit_format) "json"))
+      (ok h) (do
+        (let rr (call check_event_dom h event_json expected_seq enforce ph maxc nr))
+        (call free_handle h)
+        rr))))
+
+  (fn verify_line
+    (private)
+    (doc "verify one journal line (separator, hash, canonical event, optional policy)")
+    (params (line string) (expected_seq u64) (prev string) (key string)
+            (enforce bool) (ph i64) (maxc u64) (nr u64)) (ret line_check) (effects alloc)
+    (let tab (str.find line "\t" (const u64 0)))
+    (if (eq tab (const u64 18446744073709551615))
+      (do (return (call line_err (call code_audit_format) "tab" prev)))
+      (do))
+    (let second (str.find line "\t" (add tab (const u64 1))))
+    (if (ne second (const u64 18446744073709551615))
+      (do (return (call line_err (call code_audit_format) "tab" prev)))
+      (do))
+    (let hl (sub (str.len line) (add tab (const u64 1))))
+    (if (ne hl (const u64 64))
+      (do (return (call line_err (call code_audit_format) "hash" prev)))
+      (do))
+    (let body (str.slice line (const u64 0) tab))
+    (let hash (str.slice line (add tab (const u64 1)) hl))
+    (if (not (call is_lower_hex64 hash))
+      (do (return (call line_err (call code_audit_format) "hash" prev)))
+      (do))
+    (let msg (str.concat prev (str.concat "\n" body)))
+    (let expected (crypto.hmac_sha256_hex_or key msg "!"))
+    (if (ne (str.len expected) (const u64 64))
+      (do (return (call line_err (call code_invalid_argument) "hmac" prev)))
+      (do))
+    (if (not (crypto.ct_equal expected hash))
+      (do (return (call line_err (call code_audit_tampered) "hash" prev)))
+      (do))
+    (let ec (call check_event body expected_seq enforce ph maxc nr))
+    (let eok (get ec ok))
+    (let ecode (get ec code))
+    (let edetail (get ec detail))
+    (drop ec)
+    (if (not eok)
+      (do (return (call line_err ecode edetail prev)))
+      (do))
+    (return (make line_check
+      (field ok (const bool true))
+      (field code (const u64 0))
+      (field detail "")
+      (field head hash))))
+
+  (fn verify_chain
+    (private)
+    (doc "verify journal chain, canonical events and optional policy replay")
+    (params (log string) (key string) (policy_json string) (enforce bool))
+    (ret replay_result) (effects alloc)
+    (if (not (call valid_key key))
+      (do (return (make replay_result err
+        (field code (call code_invalid_argument))
+        (field seq (const u64 0))
+        (field detail "key"))))
+      (do))
+    (let ph (const i64 0))
+    (let maxc (const u64 0))
+    (let nr (const u64 0))
+    (if enforce (do
+      (let pd (call parse_policy_dom policy_json))
+      (let pok (get pd ok))
+      (let pcode (get pd code))
+      (let pdetail (get pd detail))
+      (let pkh (get pd handle))
+      (let pmc (get pd max_calls))
+      (let pnr (get pd nrules))
+      (drop pd)
+      (if (not pok)
+        (do (return (make replay_result err
+          (field code pcode)
+          (field seq (const u64 0))
+          (field detail pdetail))))
+        (do))
+      (set ph pkh)
+      (set maxc pmc)
+      (set nr pnr))
+      (do))
+    (if (eq (str.len log) (const u64 0)) (do
+      (call free_handle ph)
+      (return (make replay_result ok
+        (field events (const u64 0))
+        (field head (call zero_hash)))))
+      (do))
+    (let n (str.len log))
+    (let pos (const u64 0))
+    (let count (const u64 0))
+    (let head (call zero_hash))
+    (let bad (const bool false))
+    (let errcode (const u64 0))
+    (let errseq (const u64 0))
+    (let errdetail "")
+    (while (and (not bad) (lt pos n)) (do
+      (let nl (str.find log "\n" pos))
+      (if (eq nl (const u64 18446744073709551615)) (do
+        (set bad (const bool true))
+        (set errcode (call code_audit_format))
+        (set errseq (add count (const u64 1)))
+        (set errdetail "unterminated"))
+        (do
+          (let ll (sub nl pos))
+          (if (eq ll (const u64 0)) (do
+            (set bad (const bool true))
+            (set errcode (call code_audit_format))
+            (set errseq (add count (const u64 1)))
+            (set errdetail "empty"))
+            (do
+              (let line (str.slice log pos ll))
+              (let seqn (add count (const u64 1)))
+              (let lc (call verify_line line seqn head key enforce ph maxc nr))
+              (let lok (get lc ok))
+              (let lcode (get lc code))
+              (let ldetail (get lc detail))
+              (let lhead (get lc head))
+              (drop lc)
+              (if lok
+                (do
+                  (set head lhead)
+                  (set count seqn))
+                (do
+                  (set bad (const bool true))
+                  (set errcode lcode)
+                  (set errseq seqn)
+                  (set errdetail ldetail)))))
+          (set pos (add nl (const u64 1)))))))
+    (call free_handle ph)
+    (if bad
+      (do (return (make replay_result err
+        (field code errcode)
+        (field seq errseq)
+        (field detail errdetail))))
+      (do))
+    (return (make replay_result ok
+      (field events count)
+      (field head head))))
+
+  (fn audit_verify
+    (doc "verify audit journal format, canonical events and HMAC-SHA256 hash chain without policy re-evaluation; returns event count and head hash")
+    (params (log string) (key string)) (ret replay_result) (effects alloc)
+    (return (call verify_chain log key "" (const bool false))))
+
+  (fn audit_replay
+    (doc "verify the journal chain and deterministically re-evaluate every recorded tool decision against the given policy; mismatch returns replay_mismatch with the event sequence number")
+    (params (log string) (key string) (policy_json string)) (ret replay_result) (effects alloc)
+    (return (call verify_chain log key policy_json (const bool true))))
+
+  (fn log_check_of
+    (private)
+    (doc "verify existing journal into a log_check")
+    (params (log string) (key string)) (ret log_check) (effects alloc)
+    (return (match (call verify_chain log key "" (const bool false))
+      (ok events head) (make log_check
+        (field ok (const bool true))
+        (field events events)
+        (field head head)
+        (field code (const u64 0))
+        (field detail ""))
+      (err code seq detail) (do (drop seq)
+        (make log_check
+          (field ok (const bool false))
+          (field events (const u64 0))
+          (field head "")
+          (field code code)
+          (field detail detail))))))
+
+  (fn audit_gate
+    (doc "runtime enforcement: validate inputs, verify existing journal, evaluate policy (default deny + max_calls), and append a canonical HMAC-chained audit event recording allow/deny; returns the new journal or a structured error without modifying the input journal")
+    (params (log string) (key string) (actor string) (policy_json string)
+            (schema_json string) (args_json string))
+    (ret gate_result) (effects alloc)
+    (if (not (call valid_key key))
+      (do (return (call gate_err (call code_invalid_argument) "key")))
+      (do))
+    (if (not (call valid_actor actor))
+      (do (return (call gate_err (call code_invalid_argument) "actor")))
+      (do))
+    (if (gt (str.len args_json) (call max_args_bytes))
+      (do (return (call gate_err (call code_limit_exceeded) "args")))
+      (do))
+    (let acode (call args_shape_code args_json))
+    (if (ne acode (call code_ok))
+      (do (return (call gate_err acode "args")))
+      (do))
+    (let lc (call log_check_of log key))
+    (let lok (get lc ok))
+    (let events (get lc events))
+    (let head (get lc head))
+    (let lcode (get lc code))
+    (let ldetail (get lc detail))
+    (drop lc)
+    (if (not lok)
+      (do (return (call gate_err lcode ldetail)))
+      (do))
+    (if (ge events (call max_events))
+      (do (return (call gate_err (call code_limit_exceeded) "events")))
+      (do))
+    (let sd (call parse_schema_dom schema_json))
+    (let sok (get sd ok))
+    (let scode (get sd code))
+    (let sdetail (get sd detail))
+    (let sh (get sd handle))
+    (let tool (get sd name))
+    (let version (get sd version))
+    (let effect (get sd effect))
+    (drop sd)
+    (if (not sok)
+      (do (return (call gate_err scode sdetail)))
+      (do))
+    (let pd (call parse_policy_dom policy_json))
+    (let pok (get pd ok))
+    (let pcode (get pd code))
+    (let pdetail (get pd detail))
+    (let ph (get pd handle))
+    (let maxc (get pd max_calls))
+    (let nr (get pd nrules))
+    (drop pd)
+    (if (not pok) (do
+      (call free_handle sh)
+      (return (call gate_err pcode pdetail)))
+      (do))
+    (let dec (call decide_with_policy ph maxc nr tool effect events))
+    (let dp (call decision_to_parts dec))
+    (let dstr (get dp decision))
+    (let dcode (get dp code))
+    (let ddetail (get dp detail))
+    (drop dp)
+    (call free_handle sh)
+    (call free_handle ph)
+    (let seq (add events (const u64 1)))
+    (let body (call event_body actor args_json dcode dstr ddetail effect seq tool version))
+    (let newlen (add (str.len log) (add (str.len body) (const u64 66))))
+    (if (gt newlen (call max_log_bytes))
+      (do (return (call gate_err (call code_limit_exceeded) "log")))
+      (do))
+    (let msg (str.concat head (str.concat "\n" body)))
+    (let hash (crypto.hmac_sha256_hex_or key msg "!"))
+    (if (ne (str.len hash) (const u64 64))
+      (do (return (call gate_err (call code_invalid_argument) "hmac")))
+      (do))
+    (let newlog (str.concat log
+      (str.concat body (str.concat "\t" (str.concat hash "\n")))))
+    (if (str.eq dstr "allow")
+      (do (return (make gate_result allow (field log newlog))))
+      (do))
+    (return (make gate_result deny
+      (field log newlog)
+      (field code dcode)
+      (field detail ddetail))))
+)
