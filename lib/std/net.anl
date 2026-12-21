@@ -54,6 +54,11 @@
     (net.close h)
     (return (const unit)))
 
+  (fn fd
+    (doc "underlying OS descriptor for a live socket handle, or -1 (errno=EBADF) for invalid/closed handles; provider adapter capability, ownership stays with the handle")
+    (params (h i64)) (ret i64) (effects io)
+    (return (net.fd h)))
+
   (fn resolve_or
     (doc "resolve hostname to an IP address string; fallback on failure")
     (params (host string) (fallback string)) (ret string) (effects io alloc)

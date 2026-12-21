@@ -66,6 +66,11 @@
     (params) (ret i64) (effects io)
     (return (os.errno)))
 
+  (fn set_errno
+    (doc "set current thread errno value for provider adapters; returns previous value")
+    (params (value i64)) (ret i64) (effects io)
+    (return (os.set_errno value)))
+
   (fn read
     (doc "single read(2) up to min(max_len, 16 MiB), retrying EINTR; returns empty string on EOF or error (errno preserved)")
     (params (fd i64) (max_len u64)) (ret string) (effects io)

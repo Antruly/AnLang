@@ -17,15 +17,20 @@
   ;   0 magic        8 version     16 loop_handle  24 tasks_handle
   ;  32 task_cap    40 task_used   48 free_head    56 ready_handle
   ;  64 ready_cap   72 ready_head  80 ready_len    88 active_count
-  ;  96 min_deadline 104 wait_io_count 112 reserved 120 reserved
+  ;  96 min_deadline 104 wait_io_count 112 provider_anio 120 reserved
   ;
   ; Task slot (64 bytes):
-  ;   0 coro_handle  8 state       16 generation   24 wait_handle
+  ;   0 coro_handle  8 state       16 generation   24 wait_handle/op_id
   ;  32 wait_events 40 deadline_ms 48 result       56 flags
   ;
   ; Task states: 0 free/unknown, 1 ready, 2 waiting_io, 3 waiting_timer,
   ; 4 running, 5 done, 6 cancelled.
-  ; Flags bits: 1 coro_live, 2 registered_in_loop, 4 timed_out.
+  ; Flags bits: 1 coro_live, 2 registered_in_loop, 4 timed_out,
+  ; 8 anio_op_live. On the anio provider each waiting_timer task owns a
+  ; pending std.anio operation whose stable token is the task handle and whose
+  ; deadline is the absolute monotonic deadline; expiry arrives through the
+  ; anio completion queue with err_timeout() == 110 and cancel calls
+  ; std.anio.op_cancel deterministically.
   ; Task handles are (generation << 16) | (slot + 1), always positive and
   ; never reused after release. The ready queue is a FIFO ring (linear span in
   ; a bytes buffer with head/len fields) so runnable tasks are resumed in
@@ -44,6 +49,21 @@
       (wait async_wait)
       (ready_handle async_ready_handle)
       (close async_close)))
+
+  (import "backend.anl"
+    (only
+      (is backend_is)))
+
+  (import "anio.anl"
+    (only
+      (op_begin anio_op_begin)
+      (op_cancel anio_op_cancel)
+      (completion_count anio_completion_count)
+      (completion_op anio_completion_op)
+      (completion_token anio_completion_token)
+      (completion_kind anio_completion_kind)
+      (completion_error anio_completion_error)
+      (clear_completions anio_clear_completions)))
 
   (import "time.anl" (only monotonic_ms))
 
@@ -141,6 +161,26 @@
     (private)
     (params) (ret u64) (effects)
     (return (const u64 4)))
+
+  (fn flag_op_live
+    (private)
+    (params) (ret u64) (effects)
+    (return (const u64 8)))
+
+  (fn provider_anio_off
+    (private)
+    (params) (ret u64) (effects)
+    (return (const u64 112)))
+
+  (fn timer_op_kind
+    (private)
+    (params) (ret u32) (effects)
+    (return (const u32 2)))
+
+  (fn is_anio
+    (private)
+    (params (h i64)) (ret bool) (effects alloc)
+    (return (eq (call field_get h (call provider_anio_off)) (const u64 1))))
 
   (fn is_pow2
     (private)
@@ -448,6 +488,26 @@
       (do))
     (return (const unit)))
 
+  (fn unregister_timer_op
+    (private)
+    (params (h i64) (slot u64)) (ret unit) (effects io alloc)
+    (let tasks (cast wrap i64 (call field_get h (const u64 24))))
+    (let flags (call slot_load tasks slot (const u64 56)))
+    (if (ne (band flags (call flag_op_live)) (const u64 0))
+      (do
+        (let op (cast wrap i64 (call slot_load tasks slot (const u64 24))))
+        (if (gt op (const i64 0))
+          (do
+            (let lp (cast wrap i64 (call field_get h (const u64 16))))
+            (let okc (call anio_op_cancel lp op))
+            (drop okc))
+          (do))
+        (call slot_store tasks slot (const u64 24) (const u64 0))
+        (call slot_store tasks slot (const u64 56)
+          (band flags (const u64 18446744073709551607))))
+      (do))
+    (return (const unit)))
+
   (fn recompute_min
     (private)
     (params (h i64)) (ret unit) (effects alloc)
@@ -476,6 +536,7 @@
     (params (h i64) (slot u64)) (ret unit) (effects io alloc)
     (call release_coro h slot)
     (let tasks (cast wrap i64 (call field_get h (const u64 24))))
+    (call unregister_timer_op h slot)
     (call slot_store tasks slot (const u64 8) (const u64 6))
     (call slot_store tasks slot (const u64 24) (const u64 0))
     (call slot_store tasks slot (const u64 32) (const u64 0))
@@ -496,6 +557,9 @@
       (do))
     (if (eq st (const u64 2))
       (do (call unregister_io h slot))
+      (do))
+    (if (eq st (const u64 3))
+      (do (call unregister_timer_op h slot))
       (do))
     (if (eq st (const u64 1))
       (do
@@ -579,7 +643,8 @@
     (call field_set st (const u64 88) (const u64 0))
     (call field_set st (const u64 96) (const u64 0))
     (call field_set st (const u64 104) (const u64 0))
-    (call field_set st (const u64 112) (const u64 0))
+    (call field_set st (const u64 112)
+      (select (call backend_is "async" "anio") (const u64 1) (const u64 0)))
     (call field_set st (const u64 120) (const u64 0))
     (return st))
 
@@ -598,6 +663,7 @@
         (if (ne st (const u64 0))
           (do
             (call unregister_io h i)
+            (call unregister_timer_op h i)
             (call release_coro h i))
           (do))
         (set i (add i (const u64 1)))))
@@ -905,6 +971,30 @@
     (if (or (eq mn (const u64 0)) (lt dl mn))
       (do (call field_set h (const u64 96) dl))
       (do))
+    (if (call is_anio h)
+      (do
+        (let tnow (call monotonic_ms))
+        (let diff (const u64 0))
+        (if (gt dl tnow)
+          (do (set diff (sub dl tnow)))
+          (do))
+        (let wcap (const u64 9223372036854))
+        (let delay (select (gt diff wcap) wcap diff))
+        (let dms (select (eq delay (const u64 0))
+                    (const i64 1)
+                    (cast wrap i64 delay)))
+        (let taskh (call slot_handle tasks su))
+        (let oplp (cast wrap i64 (call field_get h (const u64 16))))
+        (let opid (call anio_op_begin oplp (call timer_op_kind)
+                     (cast wrap u64 taskh) dms))
+        (if (gt opid (const i64 0))
+          (do
+            (call slot_store tasks su (const u64 24) (cast wrap u64 opid))
+            (let fl2 (call slot_load tasks su (const u64 56)))
+            (call slot_store tasks su (const u64 56)
+              (bor fl2 (call flag_op_live))))
+          (do)))
+      (do))
     (return (const bool true)))
 
   (fn wait_timer
@@ -940,22 +1030,28 @@
         (if (eq st (const u64 3))
           (do
             (let dl (call slot_load tasks i (const u64 40)))
-            (if (le dl now)
-              (do
-                (let flags (call slot_load tasks i (const u64 56)))
-                (let task (call slot_handle tasks i))
-                (call slot_store tasks i (const u64 8) (const u64 1))
-                (call slot_store tasks i (const u64 40) (const u64 0))
-                (call slot_store tasks i (const u64 56)
-                  (bor (band flags (call flag_coro_live))
-                       (call flag_timed_out)))
-                (if (not (call ready_push h task))
-                  (do (call abort_active h i))
-                  (do)))
+            (let flags (call slot_load tasks i (const u64 56)))
+            (if (ne (band flags (call flag_op_live)) (const u64 0))
               (do
                 (if (or (eq newmin (const u64 0)) (lt dl newmin))
                   (do (set newmin dl))
-                  (do)))))
+                  (do)))
+              (do
+                (if (le dl now)
+                  (do
+                    (let task (call slot_handle tasks i))
+                    (call slot_store tasks i (const u64 8) (const u64 1))
+                    (call slot_store tasks i (const u64 40) (const u64 0))
+                    (call slot_store tasks i (const u64 56)
+                      (bor (band flags (call flag_coro_live))
+                           (call flag_timed_out)))
+                    (if (not (call ready_push h task))
+                      (do (call abort_active h i))
+                      (do)))
+                  (do
+                    (if (or (eq newmin (const u64 0)) (lt dl newmin))
+                      (do (set newmin dl))
+                      (do)))))))
           (do))
         (set i (add i (const u64 1)))))
     (call field_set h (const u64 96) newmin)
@@ -1009,6 +1105,60 @@
         (set i (add i (const i64 1)))))
     (return (const unit)))
 
+  (fn drain_timer_completions
+    (private)
+    (params (h i64)) (ret unit) (effects io alloc)
+    (if (not (call is_anio h))
+      (do (return (const unit)))
+      (do))
+    (let lp (cast wrap i64 (call field_get h (const u64 16))))
+    (let cc (call anio_completion_count lp))
+    (if (eq cc (const u64 0))
+      (do (return (const unit)))
+      (do))
+    (let i (const u64 0))
+    (while (lt i cc)
+      (do
+        (let cop (call anio_completion_op lp i))
+        (let tok (call anio_completion_token lp i))
+        (let kind (call anio_completion_kind lp i))
+        (if (eq kind (call timer_op_kind))
+          (do
+            (let task (cast wrap i64 tok))
+            (let slot (call task_slot h task))
+            (if (ge slot (const i64 0))
+              (do
+                (let su (cast wrap u64 slot))
+                (let t2 (cast wrap i64 (call field_get h (const u64 24))))
+                (let st (call slot_load t2 su (const u64 8)))
+                (let flags (call slot_load t2 su (const u64 56)))
+                (let opid (cast wrap i64 (call slot_load t2 su (const u64 24))))
+                (if (and (eq st (const u64 3))
+                         (and (ne (band flags (call flag_op_live))
+                                  (const u64 0))
+                              (eq opid cop)))
+                  (do
+                    (let cerr (call anio_completion_error lp i))
+                    (let told (select (eq cerr (call err_timeout))
+                                  (call flag_timed_out)
+                                  (const u64 0)))
+                    (call slot_store t2 su (const u64 8) (const u64 1))
+                    (call slot_store t2 su (const u64 24) (const u64 0))
+                    (call slot_store t2 su (const u64 40) (const u64 0))
+                    (call slot_store t2 su (const u64 56)
+                      (bor (band flags (call flag_coro_live)) told))
+                    (if (not (call ready_push h task))
+                      (do (call abort_active h su))
+                      (do)))
+                  (do)))
+              (do)))
+          (do))
+        (set i (add i (const u64 1)))))
+    (let cleared (call anio_clear_completions lp))
+    (drop cleared)
+    (call recompute_min h)
+    (return (const unit)))
+
   (fn compute_timeout
     (private)
     (params (h i64) (timeout_ms i64) (now u64)) (ret i64) (effects alloc)
@@ -1044,10 +1194,12 @@
     (if (eq (call field_get h (const u64 88)) (const u64 0))
       (do (return (const i64 0)))
       (do))
+    (call drain_timer_completions h)
     (call wake_due h (call monotonic_ms))
     (if (gt (call field_get h (const u64 80)) (const u64 0))
       (do
-        (if (gt (call field_get h (const u64 104)) (const u64 0))
+        (if (or (gt (call field_get h (const u64 104)) (const u64 0))
+                (call is_anio h))
           (do
             (let lp (cast wrap i64 (call field_get h (const u64 16))))
             (let n0 (call async_wait lp (const i64 0)))
@@ -1056,9 +1208,10 @@
               (do))
             (if (gt n0 (const i64 0))
               (do (call dispatch_events h n0))
-              (do))
-            (call wake_due h (call monotonic_ms)))
-          (do)))
+              (do)))
+          (do))
+        (call drain_timer_completions h)
+        (call wake_due h (call monotonic_ms)))
       (do
         (let now (call monotonic_ms))
         (let wait_ms (call compute_timeout h timeout_ms now))
@@ -1070,6 +1223,7 @@
         (if (gt n (const i64 0))
           (do (call dispatch_events h n))
           (do))
+        (call drain_timer_completions h)
         (call wake_due h (call monotonic_ms))))
     (let task (const i64 0))
     (let slot (const i64 -1))

@@ -1,40 +1,208 @@
 (anl 1
   (module std.async)
 
+  ; std.async public API over two platform providers:
+  ;   - epoll / io_uring: C runtime event loop in runtime/anl_async_runtime.c
+  ;     (default epoll on Linux; explicit selection via ANLANG_ASYNC_BACKEND or
+  ;     backends.conf, no silent fallback on unknown providers);
+  ;   - anio: pure-AnLang epoll loop from std.anio (vendored Antruly/anio).
+  ;     std.async.new returns the anio loop handle; add/remove/wait/ready_* and
+  ;     close route through std.anio loop_new/loop_free/add_fd/remove_fd/poll/
+  ;     ready_token/ready_events. Handles keep stable tokens (the opaque
+  ;     std.net/std.async timer handle value) on the anio loop. Socket handles
+  ;     are mapped through the minimal std.net.fd capability and timerfd
+  ;     handles through std.async.timer_fd; TLS handles without a std.net fd
+  ;     mapping are intentionally out of scope for the anio provider.
+
+  (import "backend.anl"
+    (only
+      (is backend_is)))
+
+  (import "anio.anl"
+    (only
+      (loop_new anio_loop_new)
+      (loop_free anio_loop_free)
+      (poll anio_poll)
+      (ready_token anio_ready_token)
+      (ready_events anio_ready_events)
+      (add_fd anio_add_fd)
+      (remove_fd anio_remove_fd)))
+
+  (import "errno.anl"
+    (only
+      ebadf einval enomem))
+
   (fn new
-    (doc "create an async platform event loop (Linux epoll default, optional io_uring provider); returns handle or 0")
+    (doc "create an async platform event loop (Linux epoll default, optional io_uring or anio provider); returns handle or 0")
     (params) (ret i64) (effects io alloc)
-    (return (async.new)))
+    (if (call backend_is "async" "anio")
+      (do
+        (let lp (call anio_loop_new))
+        (if (le lp (const i64 0))
+          (do (return (const i64 0)))
+          (do))
+        (let marked (bytes.store_u64_le lp (const u64 152)
+                       (const u64 1095337295)))
+        (if (not marked)
+          (do
+            (call anio_loop_free lp)
+            (let old1 (os.set_errno (call enomem)))
+            (return (const i64 0)))
+          (do))
+        (return lp))
+      (do (return (async.new)))))
+
+  (fn anio_loop_ok
+    (private)
+    (params (loop i64)) (ret bool) (effects alloc)
+    (if (not (bytes.is_live loop))
+      (do (return (const bool false)))
+      (do))
+    (if (ne (bytes.len loop) (const u64 160))
+      (do (return (const bool false)))
+      (do))
+    (let marker (bytes.load_u64_le loop (const u64 152) (const u64 0)))
+    (if (ne marker (const u64 1095337295))
+      (do (return (const bool false)))
+      (do))
+    (let epfd (bytes.load_u64_le loop (const u64 0)
+                (const u64 18446744073709551615)))
+    (if (eq epfd (const u64 18446744073709551615))
+      (do (return (const bool false)))
+      (do))
+    (let heap (bytes.load_u64_le loop (const u64 16) (const u64 0)))
+    (let ready (bytes.load_u64_le loop (const u64 64) (const u64 0)))
+    (let optab (bytes.load_u64_le loop (const u64 80) (const u64 0)))
+    (let compq (bytes.load_u64_le loop (const u64 112) (const u64 0)))
+    (return (and (and (ne heap (const u64 0)) (ne ready (const u64 0)))
+                 (and (ne optab (const u64 0)) (ne compq (const u64 0))))))
+
+  (fn handle_fd
+    (private)
+    (params (h i64)) (ret i64) (effects io)
+    (let fd (net.fd h))
+    (if (ge fd (const i64 0))
+      (do (return fd))
+      (do))
+    (return (async.timer_fd h)))
 
   (fn add
     (doc "register a net handle for events bitmask (1=read, 2=write); returns true on success")
     (params (loop i64) (h i64) (events u32)) (ret bool) (effects io alloc)
-    (return (async.add loop h events)))
+    (if (not (call backend_is "async" "anio"))
+      (do (return (async.add loop h events)))
+      (do))
+    (if (or (lt events (const u32 1)) (gt events (const u32 3)))
+      (do
+        (let old1 (os.set_errno (call einval)))
+        (return (const bool false)))
+      (do))
+    (if (not (call anio_loop_ok loop))
+      (do
+        (let old2 (os.set_errno (call ebadf)))
+        (return (const bool false)))
+      (do))
+    (let fd (call handle_fd h))
+    (if (lt fd (const i64 0))
+      (do
+        (let old3 (os.set_errno (call ebadf)))
+        (return (const bool false)))
+      (do))
+    (let tok (cast wrap u64 h))
+    (if (eq tok (const u64 0))
+      (do
+        (let old4 (os.set_errno (call ebadf)))
+        (return (const bool false)))
+      (do))
+    (return (call anio_add_fd loop fd events tok)))
 
   (fn remove
     (doc "unregister a net handle from the async loop")
     (params (loop i64) (h i64)) (ret bool) (effects io alloc)
-    (return (async.remove loop h)))
+    (if (not (call backend_is "async" "anio"))
+      (do (return (async.remove loop h)))
+      (do))
+    (if (not (call anio_loop_ok loop))
+      (do
+        (let old1 (os.set_errno (call ebadf)))
+        (return (const bool false)))
+      (do))
+    (let fd (call handle_fd h))
+    (if (lt fd (const i64 0))
+      (do
+        (let old2 (os.set_errno (call ebadf)))
+        (return (const bool false)))
+      (do))
+    (return (call anio_remove_fd loop fd)))
 
   (fn wait
     (doc "wait for events with timeout_ms; returns ready count (0 timeout, -1 error)")
     (params (loop i64) (timeout_ms i64)) (ret i64) (effects io alloc)
-    (return (async.wait loop timeout_ms)))
+    (if (not (call backend_is "async" "anio"))
+      (do (return (async.wait loop timeout_ms)))
+      (do))
+    (if (not (call anio_loop_ok loop))
+      (do
+        (let old1 (os.set_errno (call ebadf)))
+        (return (const i64 -1)))
+      (do))
+    (let t timeout_ms)
+    (if (gt t (const i64 1000000))
+      (do (set t (const i64 1000000)))
+      (do))
+    (return (call anio_poll loop t)))
 
   (fn ready_handle
     (doc "net handle for ready event at index")
     (params (loop i64) (index i64)) (ret i64) (effects io alloc)
-    (return (async.ready_handle loop index)))
+    (if (not (call backend_is "async" "anio"))
+      (do (return (async.ready_handle loop index)))
+      (do))
+    (if (not (call anio_loop_ok loop))
+      (do (return (const i64 0)))
+      (do))
+    (if (lt index (const i64 0))
+      (do (return (const i64 0)))
+      (do))
+    (let tok (call anio_ready_token loop (cast wrap u64 index)))
+    (return (cast wrap i64 tok)))
 
   (fn ready_events
     (doc "event mask for ready event at index (1=read, 2=write)")
     (params (loop i64) (index i64)) (ret u32) (effects io alloc)
-    (return (async.ready_events loop index)))
+    (if (not (call backend_is "async" "anio"))
+      (do (return (async.ready_events loop index)))
+      (do))
+    (if (not (call anio_loop_ok loop))
+      (do (return (const u32 0)))
+      (do))
+    (if (lt index (const i64 0))
+      (do (return (const u32 0)))
+      (do))
+    (let ev (call anio_ready_events loop (cast wrap u64 index)))
+    (let out (const u32 0))
+    (if (ne (band ev (const u32 1)) (const u32 0))
+      (do (set out (bor out (const u32 1))))
+      (do))
+    (if (ne (band ev (const u32 2)) (const u32 0))
+      (do (set out (bor out (const u32 2))))
+      (do))
+    (if (ne (band ev (const u32 4)) (const u32 0))
+      (do (set out (bor out (const u32 1))))
+      (do))
+    (return out))
 
   (fn close
     (doc "release async loop handle safely")
     (params (loop i64)) (ret unit) (effects io alloc)
-    (async.close loop)
+    (if (not (call backend_is "async" "anio"))
+      (do
+        (async.close loop)
+        (return (const unit)))
+      (do))
+    (if (call anio_loop_ok loop)
+      (do (call anio_loop_free loop))
+      (do))
     (return (const unit)))
 
   (fn read_event
@@ -56,8 +224,13 @@
     (return (async.timer_read h)))
 
   (fn timer_close
-    (doc "release timer handle safely")
+    (doc "release timerfd timer handle safely")
     (params (h i64)) (ret unit) (effects io alloc)
     (async.timer_close h)
     (return (const unit)))
+
+  (fn timer_fd
+    (doc "underlying timerfd descriptor for a live timer handle, or -1 (errno=EBADF); provider adapter capability, ownership stays with the handle")
+    (params (h i64)) (ret i64) (effects io)
+    (return (async.timer_fd h)))
 )
