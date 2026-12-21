@@ -1,0 +1,583 @@
+(anl 1
+  (module std.gstrmap)
+
+  ; std.gstrmap: pure-AnLang generic string-keyed open-addressing hash map
+  ; (gap plan 12(f2b2), implementation stage A; spec frozen in
+  ; docs/GENERIC_STRMAP.md).
+  ; Keys are fixed built-in string values hashed locally with FNV-1a 64-bit
+  ; and bit mixing and compared byte by byte. Values are generic Copy
+  ; scalars T with supported stride (sizeof T) in {1, 4, 8} (u8/u32/u64),
+  ; read and written with bytes.get_u8/set_u8, bytes.load_u32_le/
+  ; store_u32_le and bytes.load_u64_le/store_u64_le selected by the
+  ; monomorphized (sizeof T) constant. No trait/bounds or closures are used,
+  ; and no raw-pointer operations or new C primitives are introduced.
+  ; State lives in a 72-byte bytes header (little-endian u64 fields):
+  ; magic@0, cap@8, len@16, tombs@24, stride@32 (0 = unbound, else 1/4/8),
+  ; seg1@40, keys@48, keylen@56, seg2@64.
+  ; Slot segments are std.mem arena buffers (32-byte arena header plus a
+  ; power-of-two payload) holding fixed 32-byte slots: tag@0, key_off@8,
+  ; key_len@16, value@24 (the low stride bytes are valid and the remaining
+  ; bytes stay zero). Slot offset is 32 + local * 32, with local = slot
+  ; for slot < 524288 and slot - 524288 for the second segment at capacity
+  ; 1048576. Keys are copied into a separate bytes buffer (header keylen
+  ; always equals bytes.len(keys)); keys support empty strings, embedded
+  ; NUL bytes and arbitrary bytes.
+  ; Stage A provides new/len/capacity/contains/get_or/put/free plus the
+  ; layout, validation, hashing, comparison and probing helpers. Capacity is
+  ; fixed at creation (put returns false when the table is full and no empty
+  ; or tombstone slot is available); remove/clear, rehash/tombstone
+  ; compaction and growth are stage B, iterators/callbacks/borrows are out
+  ; of scope. Invalid, forged or corrupted headers return 0/false/fallback
+  ; or are a no-op for free, without touching slot payloads or modifying any
+  ; buffer. Every function that touches bytes declares (effects alloc).
+
+  (import "mem.anl" (only arena_new arena_free (valid mem_valid)))
+
+  (fn max_cap
+    (doc "maximum slot capacity")
+    (params) (ret u64) (effects)
+    (return (const u64 1048576)))
+
+  (fn initial_cap
+    (doc "minimum initial capacity used by new")
+    (params) (ret u64) (effects)
+    (return (const u64 8)))
+
+  (fn header_len
+    (doc "bytes header size of the map header")
+    (params) (ret u64) (effects)
+    (return (const u64 72)))
+
+  (fn slot_size
+    (doc "fixed byte size of one slot")
+    (params) (ret u64) (effects)
+    (return (const u64 32)))
+
+  (fn seg_slots
+    (doc "number of slots carried by one slot segment")
+    (params) (ret u64) (effects)
+    (return (const u64 524288)))
+
+  (fn magic
+    (doc "magic value stored at header offset 0")
+    (params) (ret u64) (effects)
+    (return (const u64 7454429843038498817)))
+
+  (fn seg_payload
+    (doc "slot segment payload bytes for cap: seg_slots * slot_size at max_cap, otherwise cap * slot_size")
+    (params (cap u64)) (ret u64) (effects)
+    (let per (select (eq cap (call max_cap)) (call seg_slots) cap))
+    (return (mul per (call slot_size))))
+
+  (fn supported
+    (doc "true when the monomorphized value type has supported stride 1, 4 or 8")
+    (type-params (T))
+    (params) (ret bool) (effects)
+    (let sz (sizeof T))
+    (if (eq sz (const u64 1)) (do (return (const bool true))) (do))
+    (if (eq sz (const u64 4)) (do (return (const bool true))) (do))
+    (if (eq sz (const u64 8)) (do (return (const bool true))) (do))
+    (return (const bool false)))
+
+  (fn seg_for
+    (doc "segment handle holding slot: seg1 below seg_slots, otherwise seg2")
+    (params (seg1 i64) (seg2 i64) (slot u64)) (ret i64) (effects)
+    (if (lt slot (call seg_slots))
+      (do (return seg1))
+      (do))
+    (return seg2))
+
+  (fn slot_off
+    (doc "byte offset of a slot inside its segment: 32 + local * 32")
+    (params (slot u64)) (ret u64) (effects)
+    (let local (if (ge slot (call seg_slots))
+                   (sub slot (call seg_slots))
+                   slot))
+    (return (add (const u64 32) (mul local (call slot_size)))))
+
+  (fn valid_header
+    (doc "read-only validation of the 72-byte header and its segment/key handles; false for invalid, forged or corrupted headers without touching slot payloads or modifying buffers")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (le h (const i64 0)) (do (return (const bool false))) (do))
+    (if (ne (bytes.len h) (call header_len))
+      (do (return (const bool false)))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 0) (const u64 0)) (call magic))
+      (do (return (const bool false)))
+      (do))
+    (let cap (bytes.load_u64_le h (const u64 8) (const u64 0)))
+    (if (lt cap (const u64 8)) (do (return (const bool false))) (do))
+    (if (gt cap (call max_cap)) (do (return (const bool false))) (do))
+    (if (ne (band cap (sub cap (const u64 1))) (const u64 0))
+      (do (return (const bool false)))
+      (do))
+    (let cnt (bytes.load_u64_le h (const u64 16) (const u64 0)))
+    (if (gt cnt cap) (do (return (const bool false))) (do))
+    (let tomb (bytes.load_u64_le h (const u64 24) (const u64 0)))
+    (if (gt tomb cap) (do (return (const bool false))) (do))
+    (if (gt (add cnt tomb) cap) (do (return (const bool false))) (do))
+    (let stride (bytes.load_u64_le h (const u64 32) (const u64 0)))
+    (if (eq stride (const u64 0))
+      (do
+        (if (ne cnt (const u64 0)) (do (return (const bool false))) (do))
+        (if (ne tomb (const u64 0)) (do (return (const bool false))) (do)))
+      (do))
+    (if (ne stride (const u64 0))
+      (do
+        (if (and (ne stride (const u64 1))
+                 (and (ne stride (const u64 4)) (ne stride (const u64 8))))
+          (do (return (const bool false)))
+          (do)))
+      (do))
+    (let su (bytes.load_u64_le h (const u64 40) (const u64 0)))
+    (if (eq su (const u64 0)) (do (return (const bool false))) (do))
+    (if (eq su (cast wrap u64 h)) (do (return (const bool false))) (do))
+    (if (gt su (const u64 9223372036854775807))
+      (do (return (const bool false)))
+      (do))
+    (let si (cast wrap i64 su))
+    (if (not (call mem_valid si)) (do (return (const bool false))) (do))
+    (let payload (call seg_payload cap))
+    (let want (add (const u64 32) payload))
+    (if (ne (bytes.len si) want)
+      (do (return (const bool false)))
+      (do))
+    (let ku (bytes.load_u64_le h (const u64 48) (const u64 0)))
+    (if (eq ku (const u64 0)) (do (return (const bool false))) (do))
+    (if (eq ku (cast wrap u64 h)) (do (return (const bool false))) (do))
+    (if (eq ku su) (do (return (const bool false))) (do))
+    (if (gt ku (const u64 9223372036854775807))
+      (do (return (const bool false)))
+      (do))
+    (let s2u (bytes.load_u64_le h (const u64 64) (const u64 0)))
+    (if (eq cap (call max_cap))
+      (do
+        (if (eq s2u (const u64 0)) (do (return (const bool false))) (do))
+        (if (eq s2u (cast wrap u64 h)) (do (return (const bool false))) (do))
+        (if (eq s2u ku) (do (return (const bool false))) (do))
+        (if (eq s2u su) (do (return (const bool false))) (do))
+        (if (gt s2u (const u64 9223372036854775807))
+          (do (return (const bool false)))
+          (do))
+        (let s2i (cast wrap i64 s2u))
+        (if (not (call mem_valid s2i)) (do (return (const bool false))) (do))
+        (if (ne (bytes.len s2i) want)
+          (do (return (const bool false)))
+          (do)))
+      (do
+        (if (ne s2u (const u64 0))
+          (do (return (const bool false)))
+          (do))))
+    (let ki (cast wrap i64 ku))
+    (let keylen (bytes.load_u64_le h (const u64 56) (const u64 0)))
+    (if (ne keylen (bytes.len ki))
+      (do (return (const bool false)))
+      (do))
+    (return (const bool true)))
+
+  (fn valid
+    (doc "true when T has a supported stride, the header is valid and the stored stride matches T or is unbound on an empty map")
+    (type-params (T))
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (not (call (inst supported T)))
+      (do (return (const bool false)))
+      (do))
+    (if (not (call valid_header h))
+      (do (return (const bool false)))
+      (do))
+    (let stride (bytes.load_u64_le h (const u64 32) (const u64 0)))
+    (if (eq stride (const u64 0))
+      (do
+        (return
+          (and
+            (eq (bytes.load_u64_le h (const u64 16) (const u64 0))
+                (const u64 0))
+            (eq (bytes.load_u64_le h (const u64 24) (const u64 0))
+                (const u64 0)))))
+      (do))
+    (return (eq stride (sizeof T))))
+
+  (fn load_elem
+    (doc "load one value of type T at byte offset off in a bytes buffer, converting fallback to T when out of range or invalid")
+    (type-params (T))
+    (params (h i64) (off u64) (fallback T)) (ret T) (effects alloc)
+    (let sz (sizeof T))
+    (if (eq sz (const u64 1))
+      (do
+        (return
+          (cast wrap T
+            (bytes.get_u8 h off (cast wrap u32 fallback)))))
+      (do))
+    (if (eq sz (const u64 4))
+      (do
+        (return
+          (cast wrap T
+            (bytes.load_u32_le h off (cast wrap u64 fallback)))))
+      (do))
+    (return
+      (cast wrap T
+        (bytes.load_u64_le h off (cast wrap u64 fallback)))))
+
+  (fn store_elem
+    (doc "store one value of type T at byte offset off in a bytes buffer; false on out-of-range or invalid handle with no write")
+    (type-params (T))
+    (params (h i64) (off u64) (value T)) (ret bool) (effects alloc)
+    (let sz (sizeof T))
+    (if (eq sz (const u64 1))
+      (do
+        (return
+          (bytes.set_u8 h off (cast wrap u32 value))))
+      (do))
+    (if (eq sz (const u64 4))
+      (do
+        (return
+          (bytes.store_u32_le h off (cast wrap u32 value))))
+      (do))
+    (return (bytes.store_u64_le h off (cast wrap u64 value))))
+
+  (fn hash_of
+    (doc "local FNV-1a 64-bit hash with final bit mixing")
+    (params (s string)) (ret u64) (effects alloc)
+    (let h (const u64 14695981039346656037))
+    (let n (str.len s))
+    (let i (const u64 0))
+    (while (lt i n) (do
+      (set h (bxor h (cast wrap u64 (str.byte_at s i))))
+      (set h (mul h (const u64 1099511628211)))
+      (set i (add i (const u64 1)))))
+    (set h (bxor h (shr h (const u64 33))))
+    (set h (mul h (const u64 18397679294719823053)))
+    (set h (bxor h (shr h (const u64 33))))
+    (set h (mul h (const u64 14181476777654086739)))
+    (set h (bxor h (shr h (const u64 33))))
+    (return h))
+
+  (fn tag_of
+    (doc "map hash values 0 and 1 to 2 and 3 so slot tags never collide with empty (0) or tombstone (1)")
+    (params (hv u64)) (ret u64) (effects alloc)
+    (if (eq hv (const u64 0)) (do (return (const u64 2))) (do))
+    (if (eq hv (const u64 1)) (do (return (const u64 3))) (do))
+    (return hv))
+
+  (fn key_equals
+    (doc "compare stored key bytes in keys[off..off+klen) with query key of length keylen")
+    (params (keys i64) (off u64) (klen u64) (key string) (keylen u64))
+    (ret bool) (effects alloc)
+    (if (ne klen keylen) (do (return (const bool false))) (do))
+    (let blen (bytes.len keys))
+    (if (gt off blen) (do (return (const bool false))) (do))
+    (if (gt klen (sub blen off)) (do (return (const bool false))) (do))
+    (let i (const u64 0))
+    (let same (const bool true))
+    (while (and same (lt i klen)) (do
+      (if (ne (bytes.get_u8 keys (add off i) (const u32 0))
+              (cast wrap u32 (str.byte_at key i)))
+        (do (set same (const bool false)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (return same))
+
+  (fn slot_load
+    (doc "load a u64 slot field for a global slot index")
+    (params (s1 i64) (s2 i64) (slot u64) (field u64)) (ret u64) (effects alloc)
+    (let sh (call seg_for s1 s2 slot))
+    (return
+      (bytes.load_u64_le sh (add (call slot_off slot) field)
+        (const u64 0))))
+
+  (fn slot_store
+    (doc "store a u64 slot field for a global slot index")
+    (params (s1 i64) (s2 i64) (slot u64) (field u64) (value u64))
+    (ret bool) (effects alloc)
+    (let sh (call seg_for s1 s2 slot))
+    (return
+      (bytes.store_u64_le sh (add (call slot_off slot) field) value)))
+
+  (fn find_slot
+    (doc "probe for an existing live key; returns cap when absent or after at most cap probes")
+    (params (s1 i64) (s2 i64) (keys i64) (cap u64) (tag u64) (key string) (keylen u64))
+    (ret u64) (effects alloc)
+    (let mask (sub cap (const u64 1)))
+    (let slot (band tag mask))
+    (let i (const u64 0))
+    (let res cap)
+    (let st (const u64 0))
+    (let koff (const u64 0))
+    (let klen (const u64 0))
+    (while (and (eq res cap) (lt i cap)) (do
+      (set st (call slot_load s1 s2 slot (const u64 0)))
+      (if (eq st (const u64 0))
+        (do (set i cap))
+        (do
+          (if (eq st tag) (do
+            (set koff (call slot_load s1 s2 slot (const u64 8)))
+            (set klen (call slot_load s1 s2 slot (const u64 16)))
+            (if (call key_equals keys koff klen key keylen)
+              (do (set res slot) (set i cap))
+              (do)))
+            (do))
+          (if (lt i cap) (do
+            (set slot (band (add slot (const u64 1)) mask))
+            (set i (add i (const u64 1))))
+            (do))))))
+    (return res))
+
+  (fn find_insert_slot
+    (doc "probe for an existing live key or the insertion slot, preferring the first tombstone when no empty slot is seen first; returns cap when full")
+    (params (s1 i64) (s2 i64) (keys i64) (cap u64) (tag u64) (key string) (keylen u64))
+    (ret u64) (effects alloc)
+    (let mask (sub cap (const u64 1)))
+    (let slot (band tag mask))
+    (let i (const u64 0))
+    (let first_tomb cap)
+    (let res cap)
+    (let st (const u64 0))
+    (let koff (const u64 0))
+    (let klen (const u64 0))
+    (while (and (eq res cap) (lt i cap)) (do
+      (set st (call slot_load s1 s2 slot (const u64 0)))
+      (if (eq st (const u64 0))
+        (do
+          (set res (select (ne first_tomb cap) first_tomb slot))
+          (set i cap))
+        (do
+          (if (eq st tag) (do
+            (set koff (call slot_load s1 s2 slot (const u64 8)))
+            (set klen (call slot_load s1 s2 slot (const u64 16)))
+            (if (call key_equals keys koff klen key keylen)
+              (do (set res slot) (set i cap))
+              (do)))
+            (do))
+          (if (and (eq st (const u64 1)) (eq first_tomb cap))
+            (do (set first_tomb slot))
+            (do))
+          (if (lt i cap) (do
+            (set slot (band (add slot (const u64 1)) mask))
+            (set i (add i (const u64 1))))
+            (do))))))
+    (if (eq res cap) (do
+      (if (ne first_tomb cap) (do (set res first_tomb)) (do)))
+      (do))
+    (return res))
+
+  (fn seg_free
+    (doc "release a slot segment arena handle; invalid or non-positive handles are a no-op")
+    (params (a i64)) (ret unit) (effects alloc)
+    (if (le a (const i64 0)) (do (return (const unit))) (do))
+    (let done (call arena_free a))
+    (drop done)
+    (return (const unit)))
+
+  (fn new
+    (doc "create a string-keyed open-addressing map; capacity is the next power of two >= max(cap, 8), max 1048576 slots, stride unbound; returns 0 on invalid capacity or allocation failure")
+    (params (cap u64)) (ret i64) (effects alloc)
+    (if (gt cap (call max_cap)) (do (return (const i64 0))) (do))
+    (let c (call initial_cap))
+    (while (lt c cap) (do (set c (mul c (const u64 2)))))
+    (let two (eq c (call max_cap)))
+    (let payload (call seg_payload c))
+    (let seg1 (call arena_new payload))
+    (if (le seg1 (const i64 0)) (do (return (const i64 0))) (do))
+    (let seg2 (const i64 0))
+    (if two (do
+      (set seg2 (call arena_new payload))
+      (if (le seg2 (const i64 0)) (do
+        (call seg_free seg1)
+        (return (const i64 0)))
+        (do)))
+      (do))
+    (if (not (bytes.store_u64_le seg1 (const u64 24) payload)) (do
+      (call seg_free seg2)
+      (call seg_free seg1)
+      (return (const i64 0)))
+      (do))
+    (if two (do
+      (if (not (bytes.store_u64_le seg2 (const u64 24) payload)) (do
+        (call seg_free seg2)
+        (call seg_free seg1)
+        (return (const i64 0)))
+        (do)))
+      (do))
+    (let keys (bytes.new (const u64 16)))
+    (if (le keys (const i64 0)) (do
+      (call seg_free seg2)
+      (call seg_free seg1)
+      (return (const i64 0)))
+      (do))
+    (let h (bytes.new (call header_len)))
+    (if (le h (const i64 0)) (do
+      (call seg_free seg2)
+      (call seg_free seg1)
+      (bytes.free keys)
+      (return (const i64 0)))
+      (do))
+    (if (not (bytes.set_len h (call header_len))) (do
+      (bytes.free h)
+      (call seg_free seg2)
+      (call seg_free seg1)
+      (bytes.free keys)
+      (return (const i64 0)))
+      (do))
+    (let s1 (bytes.store_u64_le h (const u64 0) (call magic)))
+    (let s2 (bytes.store_u64_le h (const u64 8) c))
+    (let s3 (bytes.store_u64_le h (const u64 16) (const u64 0)))
+    (let s4 (bytes.store_u64_le h (const u64 24) (const u64 0)))
+    (let s5 (bytes.store_u64_le h (const u64 32) (const u64 0)))
+    (let s6 (bytes.store_u64_le h (const u64 40) (cast wrap u64 seg1)))
+    (let s7 (bytes.store_u64_le h (const u64 48) (cast wrap u64 keys)))
+    (let s8 (bytes.store_u64_le h (const u64 56) (const u64 0)))
+    (let s9 (bytes.store_u64_le h (const u64 64) (cast wrap u64 seg2)))
+    (if (and (and (and s1 s2) (and s3 s4))
+            (and (and (and s5 s6) (and s7 s8)) s9))
+      (do (return h))
+      (do))
+    (bytes.free h)
+    (call seg_free seg2)
+    (call seg_free seg1)
+    (bytes.free keys)
+    (return (const i64 0)))
+
+  (fn len
+    (doc "live entry count; returns 0 for an invalid or corrupted handle")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call valid_header h)) (do (return (const u64 0))) (do))
+    (return (bytes.load_u64_le h (const u64 16) (const u64 0))))
+
+  (fn capacity
+    (doc "slot capacity; returns 0 for an invalid or corrupted handle")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call valid_header h)) (do (return (const u64 0))) (do))
+    (return (bytes.load_u64_le h (const u64 8) (const u64 0))))
+
+  (fn contains
+    (doc "true when key is present; false for a missing key or invalid handle")
+    (params (h i64) (key string)) (ret bool) (effects alloc)
+    (if (not (call valid_header h)) (do (return (const bool false))) (do))
+    (let cap (bytes.load_u64_le h (const u64 8) (const u64 0)))
+    (let s1 (cast wrap i64 (bytes.load_u64_le h (const u64 40) (const u64 0))))
+    (let s2 (cast wrap i64 (bytes.load_u64_le h (const u64 64) (const u64 0))))
+    (let keys (cast wrap i64 (bytes.load_u64_le h (const u64 48) (const u64 0))))
+    (let hv (call hash_of key))
+    (let tag (call tag_of hv))
+    (let klen (str.len key))
+    (let slot (call find_slot s1 s2 keys cap tag key klen))
+    (return (ne slot cap)))
+
+  (fn get_or
+    (doc "look up key and return its value as T, or fallback for a missing key, unsupported stride, unbound empty map, stride mismatch or invalid handle")
+    (type-params (T))
+    (params (h i64) (key string) (fallback T)) (ret T) (effects alloc)
+    (if (not (call (inst supported T)))
+      (do (return fallback))
+      (do))
+    (if (not (call valid_header h))
+      (do (return fallback))
+      (do))
+    (let stride (bytes.load_u64_le h (const u64 32) (const u64 0)))
+    (if (eq stride (const u64 0))
+      (do (return fallback))
+      (do))
+    (if (ne stride (sizeof T))
+      (do (return fallback))
+      (do))
+    (let cap (bytes.load_u64_le h (const u64 8) (const u64 0)))
+    (let s1 (cast wrap i64 (bytes.load_u64_le h (const u64 40) (const u64 0))))
+    (let s2 (cast wrap i64 (bytes.load_u64_le h (const u64 64) (const u64 0))))
+    (let keys (cast wrap i64 (bytes.load_u64_le h (const u64 48) (const u64 0))))
+    (let hv (call hash_of key))
+    (let tag (call tag_of hv))
+    (let klen (str.len key))
+    (let slot (call find_slot s1 s2 keys cap tag key klen))
+    (if (eq slot cap)
+      (do (return fallback))
+      (do))
+    (let sh (call seg_for s1 s2 slot))
+    (let off (add (call slot_off slot) (const u64 24)))
+    (return (call (inst load_elem T) sh off fallback)))
+
+  (fn put
+    (doc "insert or update key with value of type T, binding stride on the first successful put; false for an invalid handle, unsupported stride, stride mismatch, full stage-A table or allocation/store failure")
+    (type-params (T))
+    (params (h i64) (key string) (value T)) (ret bool) (effects alloc)
+    (if (not (call (inst supported T)))
+      (do (drop value) (return (const bool false)))
+      (do))
+    (if (not (call valid_header h))
+      (do (drop value) (return (const bool false)))
+      (do))
+    (let cap (bytes.load_u64_le h (const u64 8) (const u64 0)))
+    (let cnt (bytes.load_u64_le h (const u64 16) (const u64 0)))
+    (let tomb (bytes.load_u64_le h (const u64 24) (const u64 0)))
+    (let stride (bytes.load_u64_le h (const u64 32) (const u64 0)))
+    (if (and (ne stride (const u64 0)) (ne stride (sizeof T)))
+      (do (drop value) (return (const bool false)))
+      (do))
+    (let s1 (cast wrap i64 (bytes.load_u64_le h (const u64 40) (const u64 0))))
+    (let s2 (cast wrap i64 (bytes.load_u64_le h (const u64 64) (const u64 0))))
+    (let keys (cast wrap i64 (bytes.load_u64_le h (const u64 48) (const u64 0))))
+    (let keylen (bytes.load_u64_le h (const u64 56) (const u64 0)))
+    (let hv (call hash_of key))
+    (let tag (call tag_of hv))
+    (let klen (str.len key))
+    (let slot (call find_insert_slot s1 s2 keys cap tag key klen))
+    (if (eq slot cap)
+      (do (drop value) (return (const bool false)))
+      (do))
+    (let st (call slot_load s1 s2 slot (const u64 0)))
+    (if (and (ne st (const u64 0)) (ne st (const u64 1)))
+      (do
+        (let ush (call seg_for s1 s2 slot))
+        (let uoff (add (call slot_off slot) (const u64 24)))
+        (return (call (inst store_elem T) ush uoff value)))
+      (do))
+    (let koff keylen)
+    (if (not (bytes.append_range keys key (const u64 0) klen))
+      (do (drop value) (return (const bool false)))
+      (do))
+    (let sh (call seg_for s1 s2 slot))
+    (let off (add (call slot_off slot) (const u64 24)))
+    (let ok1 (call slot_store s1 s2 slot (const u64 8) koff))
+    (let ok2 (call slot_store s1 s2 slot (const u64 16) klen))
+    (let okv (call (inst store_elem T) sh off value))
+    (if (not (and (and ok1 ok2) okv))
+      (do
+        (let rb (bytes.truncate keys koff))
+        (drop rb)
+        (return (const bool false)))
+      (do))
+    (let okt (call slot_store s1 s2 slot (const u64 0) tag))
+    (if (not okt)
+      (do
+        (let rb2 (bytes.truncate keys koff))
+        (drop rb2)
+        (return (const bool false)))
+      (do))
+    (let nc (add cnt (const u64 1)))
+    (let nt (if (and (eq st (const u64 1)) (gt tomb (const u64 0)))
+                (sub tomb (const u64 1))
+                tomb))
+    (let nkl (add koff klen))
+    (let o1 (bytes.store_u64_le h (const u64 16) nc))
+    (let o2 (bytes.store_u64_le h (const u64 24) nt))
+    (let o3 (bytes.store_u64_le h (const u64 56) nkl))
+    (let o4 (if (eq stride (const u64 0))
+                (bytes.store_u64_le h (const u64 32) (sizeof T))
+                (const bool true)))
+    (if (and (and o1 o2) (and o3 o4))
+      (do (return (const bool true)))
+      (do))
+    (return (const bool false)))
+
+  (fn free
+    (doc "release the map, its slot segments and key buffer once; invalid or already-freed handles are a safe no-op")
+    (params (h i64)) (ret unit) (effects alloc)
+    (if (not (call valid_header h)) (do (return (const unit))) (do))
+    (let s1 (cast wrap i64 (bytes.load_u64_le h (const u64 40) (const u64 0))))
+    (let s2 (cast wrap i64 (bytes.load_u64_le h (const u64 64) (const u64 0))))
+    (let keys (cast wrap i64 (bytes.load_u64_le h (const u64 48) (const u64 0))))
+    (call seg_free s2)
+    (call seg_free s1)
+    (bytes.free keys)
+    (bytes.free h)
+    (return (const unit)))
+)
