@@ -1,0 +1,72 @@
+(anl 1
+  (module std.gpair)
+
+  ; std.gpair: pure-AnLang generic pair module (phase 12(f2b2)).
+  ; Pair<T, U> is a struct with fields first T and second U. pair_make
+  ; constructs a pair from its two field values; pair_first and pair_second
+  ; consume the pair, move out the requested field and explicitly drop the
+  ; discarded field; pair_swap consumes a Pair<T, U> and constructs a new
+  ; Pair<U, T> with the two values exchanged. Every helper moves or drops
+  ; each field exactly once, so both Copy and linear payload types are
+  ; Each field is moved or dropped exactly once, so both Copy and linear
+  ; payload types are handled without leaks. All functions declare
+  ; (effects) only and stay within safe pure AnLang: no raw-pointer
+  ; operations or C primitives are used.
+  ; Phase 12(f2b2) part 1 adds this module only. The remaining 12(f2b2)
+  ; work stays out of scope here: std.gvec iterators/each/callbacks and
+  ; borrow/ref element accessors.
+
+  (type struct Pair
+    (type-params (T U))
+    (field first T)
+    (field second U))
+
+  (fn pair_make
+    (doc "construct a Pair<T, U> holding first and second")
+    (type-params (T U))
+    (params (first T) (second U))
+    (ret (Pair T U))
+    (effects)
+    (return
+      (make (Pair T U)
+        (field first first)
+        (field second second))))
+
+  (fn pair_first
+    (doc "consume p and return its first value, dropping the second value")
+    (type-params (T U))
+    (params (p (Pair T U)))
+    (ret T)
+    (effects)
+    (let first (get p first))
+    (let second (get p second))
+    (drop second)
+    (drop p)
+    (return first))
+
+  (fn pair_second
+    (doc "consume p and return its second value, dropping the first value")
+    (type-params (T U))
+    (params (p (Pair T U)))
+    (ret U)
+    (effects)
+    (let second (get p second))
+    (let first (get p first))
+    (drop first)
+    (drop p)
+    (return second))
+
+  (fn pair_swap
+    (doc "consume p and return a Pair<U, T> with its fields exchanged")
+    (type-params (T U))
+    (params (p (Pair T U)))
+    (ret (Pair U T))
+    (effects)
+    (let first (get p first))
+    (let second (get p second))
+    (drop p)
+    (return
+      (make (Pair U T)
+        (field first second)
+        (field second first))))
+)
