@@ -1,0 +1,2855 @@
+(anl 1
+  (module std.http1_server)
+
+  ; std.http1_server: pure-AnLang synchronous HTTP/1.1 server session and
+  ; routing foundation built on std.net (POSIX/epoll or anio provider) and
+  ; reusing std.http1 request-head/chunked parsing plus std.http1_client header
+  ; blob helpers. Covers bounded request-head parsing with smuggling checks,
+  ; Content-Length and chunked request bodies, keep-alive and pipelined
+  ; requests, 100-continue, response serialization with header-injection
+  ; filtering, timeout and size limits, safe static file serving, JSON/echo
+  ; demo handlers and route matching with :params/* wildcards.
+
+  (import "http1.anl"
+    (only parse_request_with parse_options
+          status_partial status_complete status_error
+          (err_too_many_headers h1_err_too_many_headers)
+          (err_content_length h1_err_content_length)
+          (err_transfer_encoding h1_err_transfer_encoding)
+          (err_content_length_and_transfer_encoding h1_err_content_length_and_transfer_encoding)
+          (err_transfer_encoding_http10 h1_err_transfer_encoding_http10)
+          (err_host h1_err_host)
+          (err_chunked h1_err_chunked)
+          (err_version h1_err_version)
+          body_empty body_length body_chunked body_close
+          header_name header_value
+          chunked_new chunked_free chunked_decode
+          chunked_more chunked_done chunked_invalid))
+
+  (import "net.anl"
+    (only
+      (tcp_listen net_tcp_listen)
+      (tcp_accept net_tcp_accept)
+      (local_port net_local_port)
+      (send net_send)
+      (recv_or net_recv_or)
+      (close net_close)))
+
+  (import "os.anl"
+    (only
+      (errno os_errno)
+      (set_errno os_set_errno)))
+
+  (import "errno.anl"
+    (only
+      (eagain eno_eagain)
+      (ewouldblock eno_ewouldblock)
+      (etimedout eno_etimedout)))
+
+  (import "time.anl" (only monotonic_ms))
+
+  (import "path.anl"
+    (only
+      (join_confined_or path_join_confined_or)
+      (normalize_or path_normalize_or)))
+
+  (import "fs.anl"
+    (only
+      (exists fs_exists)
+      (read_file fs_read_file)))
+
+  ; ------------------------------------------------------------------------
+  ; Error codes, limits and status constants
+  ; ------------------------------------------------------------------------
+
+  (fn err_ok
+    (doc "success error code (0)")
+    (params) (ret i64) (effects)
+    (return (const i64 0)))
+
+  (fn err_invalid_arg
+    (doc "invalid argument or configuration (-1)")
+    (params) (ret i64) (effects)
+    (return (const i64 -1)))
+
+  (fn err_io
+    (doc "socket or filesystem I/O failure (-2)")
+    (params) (ret i64) (effects)
+    (return (const i64 -2)))
+
+  (fn err_timeout
+    (doc "request or accept deadline expired (-3)")
+    (params) (ret i64) (effects)
+    (return (const i64 -3)))
+
+  (fn err_protocol
+    (doc "malformed HTTP request line or header (-4)")
+    (params) (ret i64) (effects)
+    (return (const i64 -4)))
+
+  (fn err_too_large
+    (doc "request body or static response exceeded configured bound (-5)")
+    (params) (ret i64) (effects)
+    (return (const i64 -5)))
+
+  (fn err_too_many_headers
+    (doc "request header count exceeded configured bound (-6)")
+    (params) (ret i64) (effects)
+    (return (const i64 -6)))
+
+  (fn err_bad_chunk
+    (doc "malformed chunked request body (-7)")
+    (params) (ret i64) (effects)
+    (return (const i64 -7)))
+
+  (fn err_smuggling
+    (doc "ambiguous request framing rejected: CL+TE, conflicting/duplicate CL, unsupported TE or TE in HTTP/1.0 (-8)")
+    (params) (ret i64) (effects)
+    (return (const i64 -8)))
+
+  (fn err_host
+    (doc "missing, repeated or conflicting Host header (-9)")
+    (params) (ret i64) (effects)
+    (return (const i64 -9)))
+
+  (fn err_expectation
+    (doc "unsupported Expect header value (-10)")
+    (params) (ret i64) (effects)
+    (return (const i64 -10)))
+
+  (fn err_version
+    (doc "unsupported or malformed HTTP version (-11)")
+    (params) (ret i64) (effects)
+    (return (const i64 -11)))
+
+  (fn err_invalid_handle
+    (doc "server or session handle is invalid, stale or freed (-12)")
+    (params) (ret i64) (effects)
+    (return (const i64 -12)))
+
+  (fn err_listen
+    (doc "listener bind or accept failed (-13)")
+    (params) (ret i64) (effects)
+    (return (const i64 -13)))
+
+  (fn err_route
+    (doc "route mismatch, unsafe static path or malformed route pattern (-14)")
+    (params) (ret i64) (effects)
+    (return (const i64 -14)))
+
+  (fn err_response
+    (doc "invalid response status, reason or header blob (-15)")
+    (params) (ret i64) (effects)
+    (return (const i64 -15)))
+
+  (fn err_eof
+    (doc "peer closed the connection cleanly before a request (-16)")
+    (params) (ret i64) (effects)
+    (return (const i64 -16)))
+
+  (fn err_header_too_large
+    (doc "request head exceeded configured header byte bound (-17)")
+    (params) (ret i64) (effects)
+    (return (const i64 -17)))
+
+  (fn err_not_found
+    (doc "static file not found (-18)")
+    (params) (ret i64) (effects)
+    (return (const i64 -18)))
+
+  (fn error_message
+    (doc "human-readable name for a server error code")
+    (params (code i64)) (ret string) (effects)
+    (if (eq code (const i64 0)) (do (return "ok")) (do))
+    (if (eq code (const i64 -1)) (do (return "err_invalid_arg")) (do))
+    (if (eq code (const i64 -2)) (do (return "err_io")) (do))
+    (if (eq code (const i64 -3)) (do (return "err_timeout")) (do))
+    (if (eq code (const i64 -4)) (do (return "err_protocol")) (do))
+    (if (eq code (const i64 -5)) (do (return "err_too_large")) (do))
+    (if (eq code (const i64 -6)) (do (return "err_too_many_headers")) (do))
+    (if (eq code (const i64 -7)) (do (return "err_bad_chunk")) (do))
+    (if (eq code (const i64 -8)) (do (return "err_smuggling")) (do))
+    (if (eq code (const i64 -9)) (do (return "err_host")) (do))
+    (if (eq code (const i64 -10)) (do (return "err_expectation")) (do))
+    (if (eq code (const i64 -11)) (do (return "err_version")) (do))
+    (if (eq code (const i64 -12)) (do (return "err_invalid_handle")) (do))
+    (if (eq code (const i64 -13)) (do (return "err_listen")) (do))
+    (if (eq code (const i64 -14)) (do (return "err_route")) (do))
+    (if (eq code (const i64 -15)) (do (return "err_response")) (do))
+    (if (eq code (const i64 -16)) (do (return "err_eof")) (do))
+    (if (eq code (const i64 -17)) (do (return "err_header_too_large")) (do))
+    (if (eq code (const i64 -18)) (do (return "err_not_found")) (do))
+    (return "err_unknown"))
+
+  (fn default_timeout_ms
+    (doc "default per-request I/O deadline in milliseconds (5000)")
+    (params) (ret i64) (effects)
+    (return (const i64 5000)))
+
+  (fn default_max_body
+    (doc "default maximum request body bytes (1048576)")
+    (params) (ret u64) (effects)
+    (return (const u64 1048576)))
+
+  (fn default_max_headers
+    (doc "default maximum request header count (100)")
+    (params) (ret u64) (effects)
+    (return (const u64 100)))
+
+  (fn default_max_header_bytes
+    (doc "default maximum request head bytes (65536)")
+    (params) (ret u64) (effects)
+    (return (const u64 65536)))
+
+  (fn default_backlog
+    (doc "default TCP listen backlog (128)")
+    (params) (ret u32) (effects)
+    (return (const u32 128)))
+
+  (fn max_config_timeout_ms
+    (doc "maximum configurable timeout milliseconds (600000)")
+    (params) (ret i64) (effects)
+    (return (const i64 600000)))
+
+  (fn max_config_body
+    (doc "maximum configurable request body bytes (67108864)")
+    (params) (ret u64) (effects)
+    (return (const u64 67108864)))
+
+  (fn max_config_headers
+    (doc "maximum configurable header count (1000)")
+    (params) (ret u64) (effects)
+    (return (const u64 1000)))
+
+  (fn max_config_header_bytes
+    (doc "maximum configurable request head bytes (1048576)")
+    (params) (ret u64) (effects)
+    (return (const u64 1048576)))
+
+  (fn min_config_header_bytes
+    (doc "minimum configurable request head bytes (64)")
+    (params) (ret u64) (effects)
+    (return (const u64 64)))
+
+  (fn max_config_backlog
+    (doc "maximum configurable listen backlog (4096)")
+    (params) (ret u32) (effects)
+    (return (const u32 4096)))
+
+  (fn status_reason
+    (doc "standard reason phrase for an HTTP status code")
+    (params (status u64)) (ret string) (effects)
+    (if (eq status (const u64 100)) (do (return "Continue")) (do))
+    (if (eq status (const u64 200)) (do (return "OK")) (do))
+    (if (eq status (const u64 201)) (do (return "Created")) (do))
+    (if (eq status (const u64 202)) (do (return "Accepted")) (do))
+    (if (eq status (const u64 204)) (do (return "No Content")) (do))
+    (if (eq status (const u64 301)) (do (return "Moved Permanently")) (do))
+    (if (eq status (const u64 302)) (do (return "Found")) (do))
+    (if (eq status (const u64 303)) (do (return "See Other")) (do))
+    (if (eq status (const u64 304)) (do (return "Not Modified")) (do))
+    (if (eq status (const u64 307)) (do (return "Temporary Redirect")) (do))
+    (if (eq status (const u64 308)) (do (return "Permanent Redirect")) (do))
+    (if (eq status (const u64 400)) (do (return "Bad Request")) (do))
+    (if (eq status (const u64 403)) (do (return "Forbidden")) (do))
+    (if (eq status (const u64 404)) (do (return "Not Found")) (do))
+    (if (eq status (const u64 405)) (do (return "Method Not Allowed")) (do))
+    (if (eq status (const u64 408)) (do (return "Request Timeout")) (do))
+    (if (eq status (const u64 411)) (do (return "Length Required")) (do))
+    (if (eq status (const u64 413)) (do (return "Payload Too Large")) (do))
+    (if (eq status (const u64 414)) (do (return "URI Too Long")) (do))
+    (if (eq status (const u64 417)) (do (return "Expectation Failed")) (do))
+    (if (eq status (const u64 431)) (do (return "Request Header Fields Too Large")) (do))
+    (if (eq status (const u64 500)) (do (return "Internal Server Error")) (do))
+    (if (eq status (const u64 501)) (do (return "Not Implemented")) (do))
+    (if (eq status (const u64 505)) (do (return "HTTP Version Not Supported")) (do))
+    (return "Status"))
+
+  (fn error_status
+    (doc "HTTP response status code for a server error code")
+    (params (code i64)) (ret u64) (effects)
+    (if (eq code (call err_timeout)) (do (return (const u64 408))) (do))
+    (if (eq code (call err_too_large)) (do (return (const u64 413))) (do))
+    (if (eq code (call err_too_many_headers)) (do (return (const u64 431))) (do))
+    (if (eq code (call err_header_too_large)) (do (return (const u64 431))) (do))
+    (if (eq code (call err_expectation)) (do (return (const u64 417))) (do))
+    (if (eq code (call err_version)) (do (return (const u64 505))) (do))
+    (if (eq code (call err_not_found)) (do (return (const u64 404))) (do))
+    (if (eq code (call err_io)) (do (return (const u64 500))) (do))
+    (if (eq code (call err_invalid_handle)) (do (return (const u64 500))) (do))
+    (return (const u64 400)))
+
+  ; ------------------------------------------------------------------------
+  ; Small string / byte helpers
+  ; ------------------------------------------------------------------------
+
+  (fn not_found
+    (private)
+    (params) (ret u64) (effects)
+    (return (const u64 18446744073709551615)))
+
+  (fn nul_str
+    (private)
+    (params) (ret string) (effects)
+    (return "\u{0000}"))
+
+  (fn buf_append
+    (private)
+    (params (bh i64) (s string)) (ret unit) (effects alloc)
+    (let ok (bytes.append_str bh s))
+    (return (const unit)))
+
+  (fn buf_append_u8
+    (private)
+    (params (bh i64) (b u32)) (ret unit) (effects alloc)
+    (let ok (bytes.append_u8 bh b))
+    (return (const unit)))
+
+  (fn buf_clear
+    (private)
+    (params (bh i64)) (ret unit) (effects alloc)
+    (let ok (bytes.truncate bh (const u64 0)))
+    (return (const unit)))
+
+  (fn buf_str
+    (private)
+    (params (bh i64)) (ret string) (effects alloc)
+    (let n (bytes.len bh))
+    (return (bytes.slice_to_string bh (const u64 0) n)))
+
+  (fn buf_consume
+    (private)
+    (params (bh i64) (n u64)) (ret unit) (effects alloc)
+    (let len (bytes.len bh))
+    (if (ge n len)
+      (do
+        (let ok1 (bytes.truncate bh (const u64 0)))
+        (return (const unit)))
+      (do))
+    (if (eq n (const u64 0)) (do (return (const unit))) (do))
+    (let left (sub len n))
+    (let ok2 (bytes.copy_within bh (const u64 0) n left))
+    (let ok3 (bytes.truncate bh left))
+    (return (const unit)))
+
+  (fn is_ows_byte
+    (private)
+    (params (c u8)) (ret bool) (effects)
+    (return (or (eq c (const u8 32)) (eq c (const u8 9)))))
+
+  (fn trim_ows
+    (private)
+    (params (s string)) (ret string) (effects)
+    (let n (str.len s))
+    (let a (const u64 0))
+    (let b n)
+    (while (and (lt a n) (call is_ows_byte (str.byte_at s a))) (do
+      (set a (add a (const u64 1)))))
+    (while (and (gt b a) (call is_ows_byte (str.byte_at s (sub b (const u64 1))))) (do
+      (set b (sub b (const u64 1)))))
+    (return (str.slice s a (sub b a))))
+
+  (fn hex_digit_val
+    (private)
+    (params (c u8)) (ret i64) (effects)
+    (if (and (ge c (const u8 48)) (le c (const u8 57)))
+      (do (return (cast wrap i64 (sub c (const u8 48))))) (do))
+    (if (and (ge c (const u8 97)) (le c (const u8 102)))
+      (do (return (cast wrap i64 (sub c (const u8 87))))) (do))
+    (if (and (ge c (const u8 65)) (le c (const u8 70)))
+      (do (return (cast wrap i64 (sub c (const u8 55))))) (do))
+    (return (const i64 -1)))
+
+  (fn json_hex_digit
+    (private)
+    (params (v u64)) (ret u32) (effects)
+    (if (lt v (const u64 10))
+      (do (return (cast wrap u32 (add v (const u64 48)))))
+      (do))
+    (return (cast wrap u32 (add (sub v (const u64 10)) (const u64 97)))))
+
+  (fn json_escape_byte
+    (private)
+    (params (bh i64) (c u8)) (ret unit) (effects alloc)
+    (if (eq c (const u8 34)) (do (call buf_append bh "\\\"") (return (const unit))) (do))
+    (if (eq c (const u8 92)) (do (call buf_append bh "\\\\") (return (const unit))) (do))
+    (if (eq c (const u8 10)) (do (call buf_append bh "\\n") (return (const unit))) (do))
+    (if (eq c (const u8 13)) (do (call buf_append bh "\\r") (return (const unit))) (do))
+    (if (eq c (const u8 9)) (do (call buf_append bh "\\t") (return (const unit))) (do))
+    (if (lt c (const u8 32))
+      (do
+        (call buf_append bh "\\u00")
+        (call buf_append_u8 bh
+          (call json_hex_digit (shr (cast wrap u64 c) (const u64 4))))
+        (call buf_append_u8 bh
+          (call json_hex_digit (band (cast wrap u64 c) (const u64 15))))
+        (return (const unit)))
+      (do))
+    (call buf_append_u8 bh (cast wrap u32 c))
+    (return (const unit)))
+
+  (fn json_quote
+    (doc "escape a string as a JSON string literal")
+    (params (s string)) (ret string) (effects alloc)
+    (let bh (bytes.new (add (str.len s) (const u64 8))))
+    (if (le bh (const i64 0)) (do (return "\"\"")) (do))
+    (call buf_append_u8 bh (const u32 34))
+    (let n (str.len s))
+    (let i (const u64 0))
+    (while (lt i n) (do
+      (call json_escape_byte bh (str.byte_at s i))
+      (set i (add i (const u64 1)))))
+    (call buf_append_u8 bh (const u32 34))
+    (let out (call buf_str bh))
+    (bytes.free bh)
+    (return out))
+
+  (fn find_nul
+    (private)
+    (params (s string) (pos u64)) (ret u64) (effects)
+    (return (str.find s (call nul_str) pos)))
+
+  ; ------------------------------------------------------------------------
+  ; Header-blob helpers (NUL-separated name/value pairs, inject-safe)
+  ; ------------------------------------------------------------------------
+
+  (fn is_digit_b
+    (private)
+    (params (c u8)) (ret bool) (effects)
+    (return (and (ge c (const u8 48)) (le c (const u8 57)))))
+
+  (fn is_alpha_b
+    (private)
+    (params (c u8)) (ret bool) (effects)
+    (return (or
+      (and (ge c (const u8 65)) (le c (const u8 90)))
+      (and (ge c (const u8 97)) (le c (const u8 122))))))
+
+  (fn lower_b
+    (private)
+    (params (c u8)) (ret u8) (effects)
+    (if (and (ge c (const u8 65)) (le c (const u8 90)))
+      (do (return (add c (const u8 32)))) (do))
+    (return c))
+
+  (fn is_tchar_b
+    (private)
+    (params (c u8)) (ret bool) (effects)
+    (if (call is_alpha_b c) (do (return (const bool true))) (do))
+    (if (call is_digit_b c) (do (return (const bool true))) (do))
+    (if (eq c (const u8 33)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 35)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 36)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 37)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 38)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 39)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 42)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 43)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 45)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 46)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 94)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 95)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 96)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 124)) (do (return (const bool true))) (do))
+    (if (eq c (const u8 126)) (do (return (const bool true))) (do))
+    (return (const bool false)))
+
+  (fn ci_eq
+    (private)
+    (params (a string) (b string)) (ret bool) (effects)
+    (let n (str.len a))
+    (if (not (eq n (str.len b))) (do (return (const bool false))) (do))
+    (let i (const u64 0))
+    (let ca (const u8 0))
+    (let cb (const u8 0))
+    (while (lt i n) (do
+      (set ca (call lower_b (str.byte_at a i)))
+      (set cb (call lower_b (str.byte_at b i)))
+      (if (not (eq ca cb)) (do (return (const bool false))) (do))
+      (set i (add i (const u64 1)))))
+    (return (const bool true)))
+
+  (fn ci_eq_span
+    (private)
+    (params (buf string) (off u64) (len u64) (lit string)) (ret bool) (effects)
+    (if (not (eq len (str.len lit))) (do (return (const bool false))) (do))
+    (let i (const u64 0))
+    (let a (const u8 0))
+    (let b (const u8 0))
+    (while (lt i len) (do
+      (set a (call lower_b (str.byte_at buf (add off i))))
+      (set b (call lower_b (str.byte_at lit i)))
+      (if (not (eq a b)) (do (return (const bool false))) (do))
+      (set i (add i (const u64 1)))))
+    (return (const bool true)))
+
+  (fn starts_with_str
+    (private)
+    (params (s string) (prefix string)) (ret bool) (effects)
+    (let pn (str.len prefix))
+    (if (gt pn (str.len s)) (do (return (const bool false))) (do))
+    (return (str.eq (str.slice s (const u64 0) pn) prefix)))
+
+  (fn value_byte_ok
+    (private)
+    (params (c u8)) (ret bool) (effects)
+    (if (eq c (const u8 9)) (do (return (const bool true))) (do))
+    (if (and (ge c (const u8 32)) (ne c (const u8 127)))
+      (do (return (const bool true))) (do))
+    (if (ge c (const u8 128)) (do (return (const bool true))) (do))
+    (return (const bool false)))
+
+  (fn header_name_valid
+    (doc "true when name is a non-empty RFC 9110 token of at most 256 bytes")
+    (params (name string)) (ret bool) (effects)
+    (let n (str.len name))
+    (if (or (eq n (const u64 0)) (gt n (const u64 256)))
+      (do (return (const bool false))) (do))
+    (let i (const u64 0))
+    (while (lt i n) (do
+      (if (not (call is_tchar_b (str.byte_at name i)))
+        (do (return (const bool false))) (do))
+      (set i (add i (const u64 1)))))
+    (return (const bool true)))
+
+  (fn header_value_valid
+    (doc "true when value has no CTL, CR, LF or NUL bytes")
+    (params (value string)) (ret bool) (effects)
+    (let n (str.len value))
+    (if (gt n (const u64 65536)) (do (return (const bool false))) (do))
+    (let i (const u64 0))
+    (while (lt i n) (do
+      (if (not (call value_byte_ok (str.byte_at value i)))
+        (do (return (const bool false))) (do))
+      (set i (add i (const u64 1)))))
+    (return (const bool true)))
+
+  (fn header_record_next
+    (private)
+    (params (h string) (pos u64)) (ret u64) (effects)
+    (let ne (call find_nul h pos))
+    (if (eq ne (call not_found)) (do (return (call not_found))) (do))
+    (let ve (call find_nul h (add ne (const u64 1))))
+    (if (eq ve (call not_found)) (do (return (call not_found))) (do))
+    (return (add ve (const u64 1))))
+
+  (fn header_add
+    (doc "return a new header blob with name/value appended (duplicates allowed); invalid names or values leave the blob unchanged")
+    (params (headers string) (name string) (value string)) (ret string) (effects alloc)
+    (if (not (call header_name_valid name))
+      (do (return headers)) (do))
+    (let tv (call trim_ows value))
+    (if (not (call header_value_valid tv))
+      (do (return headers)) (do))
+    (let bh (bytes.new (add (add (str.len headers) (str.len name))
+      (add (str.len tv) (const u64 2)))))
+    (if (le bh (const i64 0)) (do (return headers)) (do))
+    (call buf_append bh headers)
+    (call buf_append bh name)
+    (call buf_append_u8 bh (const u32 0))
+    (call buf_append bh tv)
+    (call buf_append_u8 bh (const u32 0))
+    (let out (call buf_str bh))
+    (bytes.free bh)
+    (return out))
+
+  (fn header_set
+    (doc "return a new header blob with all case-insensitive matches of name replaced by one name/value pair")
+    (params (headers string) (name string) (value string)) (ret string) (effects alloc)
+    (if (not (call header_name_valid name))
+      (do (return headers)) (do))
+    (let tv (call trim_ows value))
+    (if (not (call header_value_valid tv))
+      (do (return headers)) (do))
+    (let bh (bytes.new (add (str.len headers)
+      (add (str.len name) (add (str.len tv) (const u64 2))))))
+    (if (le bh (const i64 0)) (do (return headers)) (do))
+    (let n (str.len headers))
+    (let pos (const u64 0))
+    (let ne (const u64 0))
+    (let ve (const u64 0))
+    (let go (const bool true))
+    (while (and go (lt pos n)) (do
+      (set ne (call find_nul headers pos))
+      (if (eq ne (call not_found))
+        (do (set go (const bool false)))
+        (do
+          (set ve (call find_nul headers (add ne (const u64 1))))
+          (if (eq ve (call not_found))
+            (do (set go (const bool false)))
+            (do
+              (if (not (call ci_eq_span headers pos (sub ne pos) name))
+                (do
+                  (call buf_append bh
+                    (str.slice headers pos (sub (add ve (const u64 1)) pos))))
+                (do))
+              (set pos (add ve (const u64 1)))))))))
+    (call buf_append bh name)
+    (call buf_append_u8 bh (const u32 0))
+    (call buf_append bh tv)
+    (call buf_append_u8 bh (const u32 0))
+    (let out (call buf_str bh))
+    (bytes.free bh)
+    (return out))
+
+  (fn header_remove
+    (doc "return a new header blob with all case-insensitive matches of name removed")
+    (params (headers string) (name string)) (ret string) (effects alloc)
+    (let bh (bytes.new (add (str.len headers) (const u64 16))))
+    (if (le bh (const i64 0)) (do (return headers)) (do))
+    (let n (str.len headers))
+    (let pos (const u64 0))
+    (let ne (const u64 0))
+    (let ve (const u64 0))
+    (let go (const bool true))
+    (while (and go (lt pos n)) (do
+      (set ne (call find_nul headers pos))
+      (if (eq ne (call not_found))
+        (do (set go (const bool false)))
+        (do
+          (set ve (call find_nul headers (add ne (const u64 1))))
+          (if (eq ve (call not_found))
+            (do (set go (const bool false)))
+            (do
+              (if (not (call ci_eq_span headers pos (sub ne pos) name))
+                (do
+                  (call buf_append bh
+                    (str.slice headers pos (sub (add ve (const u64 1)) pos))))
+                (do))
+              (set pos (add ve (const u64 1)))))))))
+    (let out (call buf_str bh))
+    (bytes.free bh)
+    (return out))
+
+  (fn header_count
+    (doc "number of header records in an encoded header blob")
+    (params (headers string)) (ret u64) (effects)
+    (let n (str.len headers))
+    (let pos (const u64 0))
+    (let next (const u64 0))
+    (let count (const u64 0))
+    (let go (const bool true))
+    (while (and go (lt pos n)) (do
+      (set next (call header_record_next headers pos))
+      (if (eq next (call not_found))
+        (do (set go (const bool false)))
+        (do
+          (set count (add count (const u64 1)))
+          (set pos next)))))
+    (return count))
+
+  (fn header_name_at
+    (doc "case-preserved header name at index (empty string when out of range)")
+    (params (headers string) (idx u64)) (ret string) (effects)
+    (let n (str.len headers))
+    (let pos (const u64 0))
+    (let i (const u64 0))
+    (let ne (const u64 0))
+    (let ve (const u64 0))
+    (let go (const bool true))
+    (while (and go (lt pos n)) (do
+      (set ne (call find_nul headers pos))
+      (if (eq ne (call not_found))
+        (do (set go (const bool false)))
+        (do
+          (set ve (call find_nul headers (add ne (const u64 1))))
+          (if (eq ve (call not_found))
+            (do (set go (const bool false)))
+            (do
+              (if (eq i idx)
+                (do (return (str.slice headers pos (sub ne pos))))
+                (do))
+              (set pos (add ve (const u64 1)))
+              (set i (add i (const u64 1)))))))))
+    (return ""))
+
+  (fn header_value_at
+    (doc "header value at index (empty string when out of range)")
+    (params (headers string) (idx u64)) (ret string) (effects)
+    (let n (str.len headers))
+    (let pos (const u64 0))
+    (let i (const u64 0))
+    (let ne (const u64 0))
+    (let ve (const u64 0))
+    (let go (const bool true))
+    (while (and go (lt pos n)) (do
+      (set ne (call find_nul headers pos))
+      (if (eq ne (call not_found))
+        (do (set go (const bool false)))
+        (do
+          (set ve (call find_nul headers (add ne (const u64 1))))
+          (if (eq ve (call not_found))
+            (do (set go (const bool false)))
+            (do
+              (if (eq i idx)
+                (do
+                  (return
+                    (str.slice headers (add ne (const u64 1))
+                      (sub ve (add ne (const u64 1))))))
+                (do))
+              (set pos (add ve (const u64 1)))
+              (set i (add i (const u64 1)))))))))
+    (return ""))
+
+  (fn header_get
+    (doc "first value for name (ASCII case-insensitive), or empty string when absent")
+    (params (headers string) (name string)) (ret string) (effects)
+    (let n (str.len headers))
+    (let pos (const u64 0))
+    (let ne (const u64 0))
+    (let ve (const u64 0))
+    (let go (const bool true))
+    (while (and go (lt pos n)) (do
+      (set ne (call find_nul headers pos))
+      (if (eq ne (call not_found))
+        (do (set go (const bool false)))
+        (do
+          (set ve (call find_nul headers (add ne (const u64 1))))
+          (if (eq ve (call not_found))
+            (do (set go (const bool false)))
+            (do
+              (if (call ci_eq_span headers pos (sub ne pos) name)
+                (do
+                  (return
+                    (str.slice headers (add ne (const u64 1))
+                      (sub ve (add ne (const u64 1))))))
+                (do))
+              (set pos (add ve (const u64 1)))))))))
+    (return ""))
+
+  (fn header_get_all
+    (doc "join all values for name with separator, in wire order")
+    (params (headers string) (name string) (sep string)) (ret string) (effects alloc)
+    (let bh (bytes.new (const u64 64)))
+    (if (le bh (const i64 0)) (do (return "")) (do))
+    (let n (str.len headers))
+    (let pos (const u64 0))
+    (let ne (const u64 0))
+    (let ve (const u64 0))
+    (let count (const u64 0))
+    (let go (const bool true))
+    (while (and go (lt pos n)) (do
+      (set ne (call find_nul headers pos))
+      (if (eq ne (call not_found))
+        (do (set go (const bool false)))
+        (do
+          (set ve (call find_nul headers (add ne (const u64 1))))
+          (if (eq ve (call not_found))
+            (do (set go (const bool false)))
+            (do
+              (if (call ci_eq_span headers pos (sub ne pos) name)
+                (do
+                  (if (gt count (const u64 0)) (do (call buf_append bh sep)) (do))
+                  (call buf_append bh
+                    (str.slice headers (add ne (const u64 1))
+                      (sub ve (add ne (const u64 1)))))
+                  (set count (add count (const u64 1))))
+                (do))
+              (set pos (add ve (const u64 1)))))))))
+    (let out (call buf_str bh))
+    (bytes.free bh)
+    (return out))
+
+  (fn header_count_named
+    (doc "number of header records whose name matches case-insensitively")
+    (params (headers string) (name string)) (ret u64) (effects)
+    (let cnt (call header_count headers))
+    (let i (const u64 0))
+    (let hits (const u64 0))
+    (while (lt i cnt) (do
+      (if (call ci_eq (call header_name_at headers i) name)
+        (do (set hits (add hits (const u64 1))))
+        (do))
+      (set i (add i (const u64 1)))))
+    (return hits))
+
+  (fn header_has
+    (doc "true when any header record matches name case-insensitively")
+    (params (headers string) (name string)) (ret bool) (effects)
+    (return (gt (call header_count_named headers name) (const u64 0))))
+
+  (fn token_list_has
+    (private)
+    (params (value string) (token string)) (ret bool) (effects)
+    (let n (str.len value))
+    (let pos (const u64 0))
+    (while (le pos n) (do
+      (let comma (str.find value "," pos))
+      (if (eq comma (call not_found)) (do (set comma n)) (do))
+      (let tok (call trim_ows (str.slice value pos (sub comma pos))))
+      (if (and (gt (str.len tok) (const u64 0))
+               (call ci_eq tok token))
+        (do (return (const bool true)))
+        (do))
+      (if (eq comma n) (do (return (const bool false))) (do))
+      (set pos (add comma (const u64 1)))))
+    (return (const bool false)))
+
+  (fn header_has_token
+    (doc "true when any value for name contains token in a comma-separated list")
+    (params (headers string) (name string) (token string)) (ret bool) (effects)
+    (let cnt (call header_count headers))
+    (let i (const u64 0))
+    (let found (const bool false))
+    (while (and (not found) (lt i cnt)) (do
+      (if (call ci_eq (call header_name_at headers i) name)
+        (do
+          (if (call token_list_has (call header_value_at headers i) token)
+            (do (set found (const bool true)))
+            (do)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (return found))
+
+  (fn header_blob_valid
+    (doc "true when headers is a complete NUL-separated name/value blob with valid names and inject-safe values")
+    (params (headers string)) (ret bool) (effects)
+    (let n (str.len headers))
+    (let pos (const u64 0))
+    (let go (const bool true))
+    (while (and go (lt pos n)) (do
+      (let ne (call find_nul headers pos))
+      (if (eq ne (call not_found))
+        (do (set go (const bool false)))
+        (do
+          (let ve (call find_nul headers (add ne (const u64 1))))
+          (if (eq ve (call not_found))
+            (do (set go (const bool false)))
+            (do
+              (let hn (str.slice headers pos (sub ne pos)))
+              (let hv (str.slice headers (add ne (const u64 1))
+                (sub ve (add ne (const u64 1)))))
+              (if (not (call header_name_valid hn))
+                (do (set go (const bool false)))
+                (do))
+              (if (and go (not (call header_value_valid hv)))
+                (do (set go (const bool false)))
+                (do))
+              (set pos (add ve (const u64 1)))))))))
+    (return (and go (eq pos n))))
+
+  ; ------------------------------------------------------------------------
+  ; Request / response types
+  ; ------------------------------------------------------------------------
+
+  (type struct request
+    (field state i64)
+    (field ok bool)
+    (field error i64)
+    (field method string)
+    (field target string)
+    (field path string)
+    (field query string)
+    (field minor u64)
+    (field headers string)
+    (field body string)
+    (field trailers string)
+    (field keep_alive bool)
+    (field head_len u64)
+    (field body_kind u64)
+    (field content_length u64)
+    (field header_count u64)
+    (field expect_present bool)
+    (field expect_continue bool))
+
+  (type struct target_parts
+    (field ok bool)
+    (field error i64)
+    (field path string)
+    (field query string)
+    (field authority string))
+
+  (type struct response
+    (field status u64)
+    (field reason string)
+    (field headers string)
+    (field body string)
+    (field close bool))
+
+  (type struct response_build
+    (field ok bool)
+    (field error i64)
+    (field status u64)
+    (field wire string)
+    (field close bool)
+    (field body_len u64))
+
+  (type struct body_result
+    (field error i64)
+    (field body string)
+    (field trailers string))
+
+  (type struct route_match
+    (field matched bool)
+    (field error i64)
+    (field params string))
+
+  (type struct seg_item
+    (field found bool)
+    (field seg string)
+    (field next u64))
+
+  (type struct path_result
+    (field ok bool)
+    (field error i64)
+    (field path string))
+
+  (type struct file_result
+    (field ok bool)
+    (field error i64)
+    (field content_type string)
+    (field body string))
+
+  (type struct serve_result
+    (field ok bool)
+    (field error i64)
+    (field requests u64)
+    (field connections u64))
+
+  (type struct conn_serve_result
+    (field error i64)
+    (field requests u64))
+
+  (fn request_blank
+    (private)
+    (params) (ret request) (effects)
+    (return (make request
+      (field state (const i64 0))
+      (field ok (const bool false))
+      (field error (call err_ok))
+      (field method "")
+      (field target "")
+      (field path "")
+      (field query "")
+      (field minor (const u64 0))
+      (field headers "")
+      (field body "")
+      (field trailers "")
+      (field keep_alive (const bool false))
+      (field head_len (const u64 0))
+      (field body_kind (const u64 0))
+      (field content_length (const u64 0))
+      (field header_count (const u64 0))
+      (field expect_present (const bool false))
+      (field expect_continue (const bool false)))))
+
+  (fn request_error
+    (private)
+    (params (code i64)) (ret request) (effects)
+    (return (make request
+      (field state (const i64 -1))
+      (field ok (const bool false))
+      (field error code)
+      (field method "")
+      (field target "")
+      (field path "")
+      (field query "")
+      (field minor (const u64 0))
+      (field headers "")
+      (field body "")
+      (field trailers "")
+      (field keep_alive (const bool false))
+      (field head_len (const u64 0))
+      (field body_kind (const u64 0))
+      (field content_length (const u64 0))
+      (field header_count (const u64 0))
+      (field expect_present (const bool false))
+      (field expect_continue (const bool false)))))
+
+  (fn request_with_body
+    (private)
+    (params (req request) (body string) (trailers string)) (ret request) (effects)
+    (let state (get req state))
+    (let ok (get req ok))
+    (let error (get req error))
+    (let method (get req method))
+    (let target (get req target))
+    (let path (get req path))
+    (let query (get req query))
+    (let minor (get req minor))
+    (let headers (get req headers))
+    (let keep_alive (get req keep_alive))
+    (let head_len (get req head_len))
+    (let body_kind (get req body_kind))
+    (let content_length (get req content_length))
+    (let header_count (get req header_count))
+    (let expect_present (get req expect_present))
+    (let expect_continue (get req expect_continue))
+    (drop req)
+    (return (make request
+      (field state state)
+      (field ok ok)
+      (field error error)
+      (field method method)
+      (field target target)
+      (field path path)
+      (field query query)
+      (field minor minor)
+      (field headers headers)
+      (field body body)
+      (field trailers trailers)
+      (field keep_alive keep_alive)
+      (field head_len head_len)
+      (field body_kind body_kind)
+      (field content_length content_length)
+      (field header_count header_count)
+      (field expect_present expect_present)
+      (field expect_continue expect_continue))))
+
+  ; ------------------------------------------------------------------------
+  ; Request-target and request-head parsing (reuses std.http1 parser)
+  ; ------------------------------------------------------------------------
+
+  (fn target_parts_fail
+    (private)
+    (params (code i64)) (ret target_parts) (effects)
+    (return (make target_parts (field ok (const bool false))
+      (field error code) (field path "") (field query "")
+      (field authority ""))))
+
+  (fn target_has_bad_byte
+    (private)
+    (params (s string)) (ret bool) (effects)
+    (let n (str.len s))
+    (let i (const u64 0))
+    (while (lt i n) (do
+      (let c (str.byte_at s i))
+      (if (or (le c (const u8 32)) (eq c (const u8 127)))
+        (do (return (const bool true)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (return (const bool false)))
+
+  (fn split_query
+    (private)
+    (params (raw string)) (ret target_parts) (effects)
+    (let q (str.find raw "?" (const u64 0)))
+    (if (eq q (call not_found))
+      (do
+        (return (make target_parts (field ok (const bool true))
+          (field error (call err_ok)) (field path raw)
+          (field query "") (field authority ""))))
+      (do))
+    (let path (str.slice raw (const u64 0) q))
+    (let query (str.slice raw (add q (const u64 1))
+      (sub (str.len raw) (add q (const u64 1)))))
+    (return (make target_parts (field ok (const bool true))
+      (field error (call err_ok)) (field path path)
+      (field query query) (field authority ""))))
+
+  (fn split_target
+    (private)
+    (params (target string)) (ret target_parts) (effects alloc)
+    (let n (str.len target))
+    (if (or (eq n (const u64 0)) (gt n (const u64 8192)))
+      (do (return (call target_parts_fail (call err_protocol))))
+      (do))
+    (if (call target_has_bad_byte target)
+      (do (return (call target_parts_fail (call err_protocol))))
+      (do))
+    (if (ne (str.find target "#" (const u64 0)) (call not_found))
+      (do (return (call target_parts_fail (call err_protocol))))
+      (do))
+    (let c0 (str.byte_at target (const u64 0)))
+    (if (eq c0 (const u8 42))
+      (do
+        (if (eq n (const u64 1))
+          (do
+            (return (make target_parts (field ok (const bool true))
+              (field error (call err_ok)) (field path "*")
+              (field query "") (field authority ""))))
+          (do))
+        (return (call target_parts_fail (call err_protocol))))
+      (do))
+    (if (eq c0 (const u8 47))
+      (do (return (call split_query target)))
+      (do))
+    ; absolute-form http://authority[/path][?query]
+    (let sep (str.find target "://" (const u64 0)))
+    (if (or (eq sep (call not_found)) (eq sep (const u64 0)))
+      (do (return (call target_parts_fail (call err_protocol))))
+      (do))
+    (let scheme (str.slice target (const u64 0) sep))
+    (if (not (call ci_eq scheme "http"))
+      (do (return (call target_parts_fail (call err_protocol))))
+      (do))
+    (let astart (add sep (const u64 3)))
+    (if (ge astart n)
+      (do (return (call target_parts_fail (call err_protocol))))
+      (do))
+    (let aend n)
+    (let sl (str.find target "/" astart))
+    (if (ne sl (call not_found)) (do (set aend sl)) (do))
+    (let qm (str.find target "?" astart))
+    (if (ne qm (call not_found)) (do (if (lt qm aend) (do (set aend qm)) (do))) (do))
+    (if (le aend astart)
+      (do (return (call target_parts_fail (call err_protocol))))
+      (do))
+    (let authority (str.slice target astart (sub aend astart)))
+    (if (ne (str.find authority "@" (const u64 0)) (call not_found))
+      (do (return (call target_parts_fail (call err_protocol))))
+      (do))
+    (let rest_start aend)
+    (let rest "")
+    (if (ge rest_start n)
+      (do (set rest ""))
+      (do (set rest (str.slice target rest_start (sub n rest_start)))))
+    (if (eq (str.len rest) (const u64 0))
+      (do
+        (return (make target_parts (field ok (const bool true))
+          (field error (call err_ok)) (field path "/")
+          (field query "") (field authority authority))))
+      (do))
+    (let parts
+      (if (eq (str.byte_at rest (const u64 0)) (const u8 63))
+        (do
+          (let qq (str.slice rest (const u64 1) (sub (str.len rest) (const u64 1))))
+          (make target_parts (field ok (const bool true))
+            (field error (call err_ok)) (field path "/")
+            (field query qq) (field authority authority)))
+        (do (call split_query rest))))
+    (let pok (get parts ok))
+    (let perr (get parts error))
+    (let ppath (get parts path))
+    (let pquery (get parts query))
+    (drop parts)
+    (if (not pok)
+      (do (return (call target_parts_fail perr)))
+      (do))
+    (return (make target_parts (field ok (const bool true))
+      (field error (call err_ok)) (field path ppath)
+      (field query pquery) (field authority authority))))
+
+  (fn host_only
+    (private)
+    (params (s string)) (ret string) (effects)
+    (let n (str.len s))
+    (if (eq n (const u64 0)) (do (return "")) (do))
+    (if (eq (str.byte_at s (const u64 0)) (const u8 91))
+      (do
+        (let close (str.find s "]" (const u64 0)))
+        (if (eq close (call not_found))
+          (do (return s)) (do))
+        (return (str.slice s (const u64 0) (add close (const u64 1)))))
+      (do))
+    (let first (str.find s ":" (const u64 0)))
+    (if (eq first (call not_found)) (do (return s)) (do))
+    (let second (str.find s ":" (add first (const u64 1))))
+    (if (ne second (call not_found)) (do (return s)) (do))
+    (return (str.slice s (const u64 0) first)))
+
+  (fn map_parse_error
+    (private)
+    (params (code i64)) (ret i64) (effects)
+    (if (eq code (call h1_err_too_many_headers))
+      (do (return (call err_too_many_headers)))
+      (do))
+    (if (eq code (call h1_err_content_length))
+      (do (return (call err_smuggling)))
+      (do))
+    (if (eq code (call h1_err_transfer_encoding))
+      (do (return (call err_smuggling)))
+      (do))
+    (if (eq code (call h1_err_content_length_and_transfer_encoding))
+      (do (return (call err_smuggling)))
+      (do))
+    (if (eq code (call h1_err_transfer_encoding_http10))
+      (do (return (call err_smuggling)))
+      (do))
+    (if (eq code (call h1_err_host))
+      (do (return (call err_host)))
+      (do))
+    (if (eq code (call h1_err_chunked))
+      (do (return (call err_bad_chunk)))
+      (do))
+    (if (eq code (call h1_err_version))
+      (do (return (call err_version)))
+      (do))
+    (return (call err_protocol)))
+
+  (fn expect_kind
+    (private)
+    (params (headers string)) (ret i64) (effects alloc)
+    ; 0 absent, 1 100-continue, -10 unsupported/malformed
+    (let cnt (call header_count headers))
+    (let i (const u64 0))
+    (let present (const bool false))
+    (let saw (const bool false))
+    (let bad (const bool false))
+    (while (and (not bad) (lt i cnt)) (do
+      (let hn (call header_name_at headers i))
+      (let hv (call header_value_at headers i))
+      (if (call ci_eq hn "expect")
+        (do
+          (set present (const bool true))
+          (let vn (str.len hv))
+          (let pos (const u64 0))
+          (while (and (not bad) (le pos vn)) (do
+            (let comma (str.find hv "," pos))
+            (if (eq comma (call not_found)) (do (set comma vn)) (do))
+            (let tok (call trim_ows (str.slice hv pos (sub comma pos))))
+            (if (eq (str.len tok) (const u64 0))
+              (do (set bad (const bool true)))
+              (do
+                (if (call ci_eq tok "100-continue")
+                  (do (set saw (const bool true)))
+                  (do (set bad (const bool true))))))
+            (if (eq comma vn)
+              (do (set pos (add vn (const u64 1))))
+              (do (set pos (add comma (const u64 1))))))))
+        (do))
+      (set i (add i (const u64 1)))))
+    (if bad (do (return (call err_expectation))) (do))
+    (if (not present) (do (return (const i64 0))) (do))
+    (if saw (do (return (const i64 1))) (do))
+    (return (call err_expectation)))
+
+  (fn parse_request_head
+    (doc "parse a buffered HTTP/1.x request head; state 1 complete, 0 need more bytes, -1 error; enforces max_headers and max_header_bytes, rejects ambiguous framing (CL+TE, conflicts, Host issues) with classified errors")
+    (params (buf string) (max_headers u64) (max_header_bytes u64))
+    (ret request) (effects alloc)
+    (if (or (eq max_headers (const u64 0)) (eq max_header_bytes (const u64 0)))
+      (do (return (call request_error (call err_invalid_arg))))
+      (do))
+    (let n (str.len buf))
+    (let term (str.find buf "\r\n\r\n" (const u64 0)))
+    (if (eq term (call not_found))
+      (do
+        (if (ge n max_header_bytes)
+          (do (return (call request_error (call err_header_too_large))))
+          (do))
+        (return (call request_blank)))
+      (do))
+    (let head_bytes (add term (const u64 4)))
+    (if (gt head_bytes max_header_bytes)
+      (do (return (call request_error (call err_header_too_large))))
+      (do))
+    (let hdrs (vec.new_u32 (add max_headers (const u64 8))))
+    (if (le hdrs (const i64 0))
+      (do (return (call request_error (call err_invalid_arg))))
+      (do))
+    (let opts (make parse_options
+      (field last_len (const u64 0))
+      (field max_headers max_headers)))
+    (let pr (call parse_request_with buf hdrs opts))
+    (let st (get pr status))
+    (if (ne st (call status_complete))
+      (do
+        (if (eq st (call status_error))
+          (do
+            (let code (call map_parse_error (get pr err)))
+            (drop pr)
+            (vec.free_u32 hdrs)
+            (return (call request_error code)))
+          (do))
+        (drop pr)
+        (vec.free_u32 hdrs)
+        (return (call request_blank)))
+      (do))
+    (let method_off (get pr method_off))
+    (let method_len (get pr method_len))
+    (let target_off (get pr target_off))
+    (let target_len (get pr target_len))
+    (let minor (get pr minor_version))
+    (let head_len (get pr head_len))
+    (let body_kind (get pr body_kind))
+    (let body_len (get pr body_len))
+    (let hcount (get pr header_count))
+    (drop pr)
+    (let method (str.slice buf method_off method_len))
+    (let target (str.slice buf target_off target_len))
+    (let hb (bytes.new (add (str.len buf) (const u64 16))))
+    (if (le hb (const i64 0))
+      (do
+        (vec.free_u32 hdrs)
+        (return (call request_error (call err_invalid_arg))))
+      (do))
+    (let hi (const u64 0))
+    (let hbcnt (vec.len_u32 hdrs))
+    (while (lt hi hbcnt) (do
+      (let hname_i (call header_name buf hdrs hi))
+      (let hval_i (call header_value buf hdrs hi))
+      (call buf_append hb hname_i)
+      (call buf_append_u8 hb (const u32 0))
+      (call buf_append hb hval_i)
+      (call buf_append_u8 hb (const u32 0))
+      (set hi (add hi (const u64 1)))))
+    (vec.free_u32 hdrs)
+    (let headers (call buf_str hb))
+    (bytes.free hb)
+    (let tp (call split_target target))
+    (let tok (get tp ok))
+    (let terr (get tp error))
+    (let path (get tp path))
+    (let query (get tp query))
+    (let authority (get tp authority))
+    (drop tp)
+    (if (not tok)
+      (do
+        (return (call request_error terr)))
+      (do))
+    (if (and (gt (str.len authority) (const u64 0))
+             (call header_has headers "Host"))
+      (do
+        (let host_hv (call header_get headers "Host"))
+        (if (not (call ci_eq
+                   (call host_only host_hv) (call host_only authority)))
+          (do (return (call request_error (call err_host))))
+          (do)))
+      (do))
+    (let conn_close (call header_has_token headers "Connection" "close"))
+    (let conn_keep (call header_has_token headers "Connection" "keep-alive"))
+    (let keep (const bool false))
+    (if (eq minor (const u64 1))
+      (do (set keep (not conn_close)))
+      (do (set keep (and conn_keep (not conn_close)))))
+    (let ek (call expect_kind headers))
+    (if (eq ek (call err_expectation))
+      (do (return (call request_error (call err_expectation))))
+      (do))
+    (let exp_present (ne ek (const i64 0)))
+    (let exp_continue (eq ek (const i64 1)))
+    (return (make request
+      (field state (const i64 1))
+      (field ok (const bool true))
+      (field error (call err_ok))
+      (field method method)
+      (field target target)
+      (field path path)
+      (field query query)
+      (field minor minor)
+      (field headers headers)
+      (field body "")
+      (field trailers "")
+      (field keep_alive keep)
+      (field head_len head_len)
+      (field body_kind body_kind)
+      (field content_length body_len)
+      (field header_count hcount)
+      (field expect_present exp_present)
+      (field expect_continue exp_continue))))
+
+  ; ------------------------------------------------------------------------
+  ; Response construction (header-injection filtering and framing)
+  ; ------------------------------------------------------------------------
+
+  (fn response_make
+    (doc "construct a response value (consumes no inputs)")
+    (params (status u64) (reason string) (headers string) (body string)
+            (close bool))
+    (ret response) (effects)
+    (return (make response
+      (field status status)
+      (field reason reason)
+      (field headers headers)
+      (field body body)
+      (field close close))))
+
+  (fn response_text
+    (doc "construct a text response with Content-Type")
+    (params (status u64) (content_type string) (body string))
+    (ret response) (effects alloc)
+    (let hs (call header_add "" "Content-Type" content_type))
+    (return (call response_make status "" hs body (const bool false))))
+
+  (fn response_json
+    (doc "construct an application/json response")
+    (params (status u64) (json_body string)) (ret response) (effects alloc)
+    (return (call response_text status "application/json" json_body)))
+
+  (fn response_redirect
+    (doc "construct a 302 Found redirect with a validated Location header; invalid Location values yield 500 with no header")
+    (params (location string)) (ret response) (effects alloc)
+    (let loc (call trim_ows location))
+    (if (not (call header_value_valid loc))
+      (do (return (call response_text (const u64 500) "text/plain" "")))
+      (do))
+    (if (eq (str.len loc) (const u64 0))
+      (do (return (call response_text (const u64 500) "text/plain" "")))
+      (do))
+    (let hs (call header_add "" "Location" loc))
+    (return (call response_make (const u64 302) "Found" hs "" (const bool false))))
+
+  (fn response_header
+    (doc "return a copy of response with a validated header appended (invalid names/values leave it unchanged)")
+    (params (resp response) (name string) (value string))
+    (ret response) (effects alloc)
+    (let status (get resp status))
+    (let reason (get resp reason))
+    (let headers (get resp headers))
+    (let body (get resp body))
+    (let close (get resp close))
+    (drop resp)
+    (let nh (call header_add headers name value))
+    (return (call response_make status reason nh body close)))
+
+  (fn response_build_make
+    (private)
+    (params (ok bool) (error i64) (status u64) (wire string)
+            (close bool) (body_len u64))
+    (ret response_build) (effects)
+    (return (make response_build
+      (field ok ok) (field error error) (field status status)
+      (field wire wire) (field close close) (field body_len body_len))))
+
+  (fn response_build_fail
+    (private)
+    (params (code i64)) (ret response_build) (effects)
+    (return (call response_build_make (const bool false) code
+      (const u64 0) "" (const bool true) (const u64 0))))
+
+  (fn status_has_no_body
+    (private)
+    (params (status u64)) (ret bool) (effects)
+    (if (and (ge status (const u64 100)) (lt status (const u64 200)))
+      (do (return (const bool true)))
+      (do))
+    (if (eq status (const u64 204)) (do (return (const bool true))) (do))
+    (if (eq status (const u64 304)) (do (return (const bool true))) (do))
+    (return (const bool false)))
+
+  (fn build_response_for
+    (doc "validate and serialize a response for method; HEAD suppresses body bytes while keeping Content-Length; strips user-supplied Content-Length/Transfer-Encoding/Connection and rejects CR/LF or malformed header blobs")
+    (params (method string) (status u64) (reason string) (headers string)
+            (body string) (keep_alive bool))
+    (ret response_build) (effects alloc)
+    (if (or (lt status (const u64 100)) (gt status (const u64 599)))
+      (do (return (call response_build_fail (call err_response))))
+      (do))
+    (if (not (call header_blob_valid headers))
+      (do (return (call response_build_fail (call err_response))))
+      (do))
+    (let phrase reason)
+    (if (eq (str.len phrase) (const u64 0))
+      (do (set phrase (call status_reason status)))
+      (do))
+    (if (not (call header_value_valid phrase))
+      (do (return (call response_build_fail (call err_response))))
+      (do))
+    (let clean (call header_remove headers "Content-Length"))
+    (set clean (call header_remove clean "Transfer-Encoding"))
+    (set clean (call header_remove clean "Connection"))
+    (let no_body (call status_has_no_body status))
+    (let is_head (call ci_eq method "HEAD"))
+    (if (and (not no_body) (not is_head))
+      (do (set clean (call header_add clean "Content-Length"
+        (str.from_u64 (str.len body)))))
+      (do
+        (if (and (not no_body) is_head)
+          (do (set clean (call header_add clean "Content-Length"
+            (str.from_u64 (str.len body)))))
+          (do))))
+    (if keep_alive
+      (do (set clean (call header_add clean "Connection" "keep-alive")))
+      (do (set clean (call header_add clean "Connection" "close"))))
+    (let bh (bytes.new (const u64 256)))
+    (if (le bh (const i64 0))
+      (do (return (call response_build_fail (call err_invalid_arg))))
+      (do))
+    (call buf_append bh "HTTP/1.1 ")
+    (call buf_append bh (str.from_u64 status))
+    (call buf_append bh " ")
+    (call buf_append bh phrase)
+    (call buf_append bh "\r\n")
+    (let cnt (call header_count clean))
+    (let i (const u64 0))
+    (while (lt i cnt) (do
+      (call buf_append bh (call header_name_at clean i))
+      (call buf_append bh ": ")
+      (call buf_append bh (call header_value_at clean i))
+      (call buf_append bh "\r\n")
+      (set i (add i (const u64 1)))))
+    (call buf_append bh "\r\n")
+    (if (not (or no_body is_head))
+      (do (call buf_append bh body))
+      (do))
+    (let wire (call buf_str bh))
+    (bytes.free bh)
+    (return (call response_build_make (const bool true) (call err_ok)
+      status wire (not keep_alive) (str.len body))))
+
+  (fn build_response
+    (doc "validate and serialize a GET response with explicit keep-alive flag")
+    (params (status u64) (reason string) (headers string) (body string)
+            (keep_alive bool))
+    (ret response_build) (effects alloc)
+    (return (call build_response_for "GET" status reason headers body
+      keep_alive)))
+
+  (fn response_wire
+    (doc "serialize a response value for method with keep_alive; returns response_build")
+    (params (method string) (resp response) (keep_alive bool))
+    (ret response_build) (effects alloc)
+    (let status (get resp status))
+    (let reason (get resp reason))
+    (let headers (get resp headers))
+    (let body (get resp body))
+    (let rclose (get resp close))
+    (drop resp)
+    (return (call build_response_for method status reason headers body
+      (and keep_alive (not rclose)))))
+
+  ; ------------------------------------------------------------------------
+  ; Route matching (:param and trailing * wildcard)
+  ; ------------------------------------------------------------------------
+
+  (fn route_seg_next
+    (private)
+    (params (blob string) (pos u64)) (ret seg_item) (effects)
+    (let n (str.len blob))
+    (if (ge pos n)
+      (do
+        (return (make seg_item (field found (const bool false))
+          (field seg "") (field next pos))))
+      (do))
+    (let e (str.find blob (call nul_str) pos))
+    (if (eq e (call not_found))
+      (do
+        (return (make seg_item (field found (const bool false))
+          (field seg "") (field next n))))
+      (do))
+    (return (make seg_item (field found (const bool true))
+      (field seg (str.slice blob pos (sub e pos)))
+      (field next (add e (const u64 1))))))
+
+  (fn route_seg_blob
+    (private)
+    (params (s string)) (ret string) (effects alloc)
+    (let bh (bytes.new (add (str.len s) (const u64 8))))
+    (if (le bh (const i64 0)) (do (return "")) (do))
+    (let n (str.len s))
+    (let pos (const u64 0))
+    (while (lt pos n) (do
+      ; skip leading slashes
+      (while (and (lt pos n) (eq (str.byte_at s pos) (const u8 47))) (do
+        (set pos (add pos (const u64 1)))))
+      (if (lt pos n)
+        (do
+          (let e pos)
+          (while (and (lt e n) (ne (str.byte_at s e) (const u8 47))) (do
+            (set e (add e (const u64 1)))))
+          (call buf_append bh (str.slice s pos (sub e pos)))
+          (call buf_append_u8 bh (const u32 0))
+          (set pos e))
+        (do))))
+    (let out (call buf_str bh))
+    (bytes.free bh)
+    (return out))
+
+  (fn route_param_name_valid
+    (private)
+    (params (s string)) (ret bool) (effects)
+    (let n (str.len s))
+    (if (or (eq n (const u64 0)) (gt n (const u64 64)))
+      (do (return (const bool false)))
+      (do))
+    (let i (const u64 0))
+    (while (lt i n) (do
+      (let c (str.byte_at s i))
+      (let ok
+        (or
+          (and (ge c (const u8 65)) (le c (const u8 90)))
+          (or (and (ge c (const u8 97)) (le c (const u8 122)))
+              (or (and (ge c (const u8 48)) (le c (const u8 57)))
+                  (or (eq c (const u8 95)) (eq c (const u8 45)))))))
+      (if (not ok) (do (return (const bool false))) (do))
+      (set i (add i (const u64 1)))))
+    (return (const bool true)))
+
+  (fn route_match_make
+    (private)
+    (params (matched bool) (error i64) (params string))
+    (ret route_match) (effects)
+    (return (make route_match (field matched matched)
+      (field error error) (field params params))))
+
+  (fn route_validate_pattern
+    (private)
+    (params (pattern string)) (ret i64) (effects alloc)
+    (let n (str.len pattern))
+    (if (or (eq n (const u64 0)) (gt n (const u64 1024)))
+      (do (return (call err_route)))
+      (do))
+    (if (ne (str.byte_at pattern (const u64 0)) (const u8 47))
+      (do (return (call err_route)))
+      (do))
+    (let i (const u64 0))
+    (while (lt i n) (do
+      (let c (str.byte_at pattern i))
+      (if (or (le c (const u8 32)) (or (eq c (const u8 127)) (eq c (const u8 0))))
+        (do (return (call err_route)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (let blob (call route_seg_blob pattern))
+    (let pos (const u64 0))
+    (let go (const bool true))
+    (while go (do
+      (let it (call route_seg_next blob pos))
+      (let found (get it found))
+      (let seg (get it seg))
+      (let next (get it next))
+      (drop it)
+      (if (not found)
+        (do (set go (const bool false)))
+        (do
+          (if (gt (str.len seg) (const u64 0))
+            (do
+              (if (eq (str.byte_at seg (const u64 0)) (const u8 42))
+                (do
+                  (if (ne (str.len seg) (const u64 1))
+                    (do (return (call err_route)))
+                    (do))
+                  (let peek (call route_seg_next blob next))
+                  (let more (get peek found))
+                  (drop peek)
+                  (if more
+                    (do
+                      (return (call err_route)))
+                    (do)))
+                (do
+                  (if (eq (str.byte_at seg (const u64 0)) (const u8 58))
+                    (do
+                      (let nm (str.slice seg (const u64 1)
+                        (sub (str.len seg) (const u64 1))))
+                      (if (not (call route_param_name_valid nm))
+                        (do (return (call err_route)))
+                        (do)))
+                    (do)))))
+            (do))
+          (set pos next)))))
+    (return (call err_ok)))
+
+  (fn route_match
+    (doc "match path against a route pattern; supports exact segments, leading-colon :param captures and a final * wildcard; returns matched/error and NUL-separated param pairs")
+    (params (pattern string) (path string)) (ret route_match) (effects alloc)
+    (let verr (call route_validate_pattern pattern))
+    (if (ne verr (call err_ok))
+      (do (return (call route_match_make (const bool false) verr "")))
+      (do))
+    (let pn (str.len path))
+    (if (or (or (eq pn (const u64 0)) (gt pn (const u64 8192)))
+            (ne (str.byte_at path (const u64 0)) (const u8 47)))
+      (do (return (call route_match_make (const bool false)
+        (call err_route) "")))
+      (do))
+    (let i (const u64 0))
+    (while (lt i pn) (do
+      (let c (str.byte_at path i))
+      (if (or (le c (const u8 32)) (or (eq c (const u8 127)) (eq c (const u8 0))))
+        (do (return (call route_match_make (const bool false)
+          (call err_route) "")))
+        (do))
+      (set i (add i (const u64 1)))))
+    (let pb (call route_seg_blob pattern))
+    (let sb (call route_seg_blob path))
+    (let ppos (const u64 0))
+    (let spos (const u64 0))
+    (let param_bh (bytes.new (const u64 64)))
+    (if (le param_bh (const i64 0))
+      (do (return (call route_match_make (const bool false)
+        (call err_invalid_arg) "")))
+      (do))
+    (let go (const bool true))
+    (let matched (const bool true))
+    (while go (do
+      (let pit (call route_seg_next pb ppos))
+      (let pfound (get pit found))
+      (let pseg (get pit seg))
+      (let pnext (get pit next))
+      (drop pit)
+      (let sit (call route_seg_next sb spos))
+      (let sfound (get sit found))
+      (let sseg (get sit seg))
+      (let snext (get sit next))
+      (drop sit)
+      (if (not pfound)
+        (do
+          (set matched (not sfound))
+          (set go (const bool false)))
+        (do
+          (if (and (gt (str.len pseg) (const u64 0))
+                   (eq (str.byte_at pseg (const u64 0)) (const u8 42)))
+            (do
+              ; wildcard consumes remaining path segments
+              (let wbh (bytes.new (const u64 64)))
+              (let cur sseg)
+              (let wfound sfound)
+              (let wnext snext)
+              (let first (const bool true))
+              (while wfound (do
+                (if (not first) (do (call buf_append wbh "/")) (do))
+                (call buf_append wbh cur)
+                (set first (const bool false))
+                (let nit (call route_seg_next sb wnext))
+                (set wfound (get nit found))
+                (set cur (get nit seg))
+                (set wnext (get nit next))
+                (drop nit)))
+              (call buf_append param_bh "*")
+              (call buf_append_u8 param_bh (const u32 0))
+              (call buf_append param_bh (call buf_str wbh))
+              (call buf_append_u8 param_bh (const u32 0))
+              (bytes.free wbh)
+              (set matched (const bool true))
+              (set go (const bool false)))
+            (do
+              (if (not sfound)
+                (do
+                  (set matched (const bool false))
+                  (set go (const bool false)))
+                (do
+                  (if (eq (str.byte_at pseg (const u64 0)) (const u8 58))
+                    (do
+                      (let pname (str.slice pseg (const u64 1)
+                        (sub (str.len pseg) (const u64 1))))
+                      (call buf_append param_bh pname)
+                      (call buf_append_u8 param_bh (const u32 0))
+                      (call buf_append param_bh sseg)
+                      (call buf_append_u8 param_bh (const u32 0)))
+                    (do
+                      (if (not (str.eq pseg sseg))
+                        (do
+                          (set matched (const bool false))
+                          (set go (const bool false)))
+                        (do))))
+                  (set ppos pnext)
+                  (set spos snext)))))))))
+    (let params (call buf_str param_bh))
+    (bytes.free param_bh)
+    (return (call route_match_make matched (call err_ok) params)))
+
+  (fn route_param
+    (doc "look up a captured route parameter by name (empty string when absent)")
+    (params (params string) (name string)) (ret string) (effects)
+    (let n (str.len params))
+    (let pos (const u64 0))
+    (while (lt pos n) (do
+      (let ke (call find_nul params pos))
+      (if (eq ke (call not_found)) (do (return "")) (do))
+      (let ve (call find_nul params (add ke (const u64 1))))
+      (if (eq ve (call not_found)) (do (return "")) (do))
+      (let key (str.slice params pos (sub ke pos)))
+      (let val (str.slice params (add ke (const u64 1))
+        (sub ve (add ke (const u64 1)))))
+      (if (str.eq key name) (do (return val)) (do))
+      (set pos (add ve (const u64 1)))))
+    (return ""))
+
+  ; ------------------------------------------------------------------------
+  ; Safe static file resolution
+  ; ------------------------------------------------------------------------
+
+  (fn pct_byte
+    (private)
+    (params (c u8)) (ret bool) (effects)
+    ; reject NUL, controls, slash, backslash, DEL in decoded result
+    (if (lt c (const u8 32)) (do (return (const bool false))) (do))
+    (if (eq c (const u8 127)) (do (return (const bool false))) (do))
+    (if (eq c (const u8 47)) (do (return (const bool false))) (do))
+    (if (eq c (const u8 92)) (do (return (const bool false))) (do))
+    (return (const bool true)))
+
+  (fn percent_decode_segment
+    (private)
+    (params (s string)) (ret path_result) (effects alloc)
+    (let n (str.len s))
+    (let bh (bytes.new (add n (const u64 4))))
+    (if (le bh (const i64 0))
+      (do (return (make path_result (field ok (const bool false))
+        (field error (call err_invalid_arg)) (field path ""))))
+      (do))
+    (let i (const u64 0))
+    (while (lt i n) (do
+      (let c (str.byte_at s i))
+      (if (eq c (const u8 37))
+        (do
+          (if (gt (add i (const u64 2)) (sub n (const u64 0)))
+            (do
+              (bytes.free bh)
+              (return (make path_result (field ok (const bool false))
+                (field error (call err_route)) (field path ""))))
+            (do))
+          (if (ge (add i (const u64 2)) n)
+            (do
+              (bytes.free bh)
+              (return (make path_result (field ok (const bool false))
+                (field error (call err_route)) (field path ""))))
+            (do))
+          (let h1 (call hex_digit_val (str.byte_at s (add i (const u64 1)))))
+          (let h2 (call hex_digit_val (str.byte_at s (add i (const u64 2)))))
+          (if (or (lt h1 (const i64 0)) (lt h2 (const i64 0)))
+            (do
+              (bytes.free bh)
+              (return (make path_result (field ok (const bool false))
+                (field error (call err_route)) (field path ""))))
+            (do))
+          (let b (cast wrap u32 (add (mul (cast wrap u64 h1) (const u64 16))
+            (cast wrap u64 h2))))
+          (if (not (call pct_byte (cast wrap u8 b)))
+            (do
+              (bytes.free bh)
+              (return (make path_result (field ok (const bool false))
+                (field error (call err_route)) (field path ""))))
+            (do))
+          (call buf_append_u8 bh b)
+          (set i (add i (const u64 3))))
+        (do
+          (if (not (call pct_byte c))
+            (do
+              (bytes.free bh)
+              (return (make path_result (field ok (const bool false))
+                (field error (call err_route)) (field path ""))))
+            (do))
+          (call buf_append_u8 bh (cast wrap u32 c))
+          (set i (add i (const u64 1)))))))
+    (let out (call buf_str bh))
+    (bytes.free bh)
+    (return (make path_result (field ok (const bool true))
+      (field error (call err_ok)) (field path out))))
+
+  (fn static_resolve
+    (doc "resolve a URL path segment list under root without traversal; rejects dot segments, encoded separators/NUL/backslash/controls and empty paths")
+    (params (root string) (url_path string))
+    (ret path_result) (effects alloc)
+    (let rn (str.len root))
+    (let un (str.len url_path))
+    (if (or (eq rn (const u64 0)) (gt un (const u64 8192)))
+      (do (return (make path_result (field ok (const bool false))
+        (field error (call err_route)) (field path ""))))
+      (do))
+    (let rel_bh (bytes.new (add un (const u64 8))))
+    (if (le rel_bh (const i64 0))
+      (do (return (make path_result (field ok (const bool false))
+        (field error (call err_invalid_arg)) (field path ""))))
+      (do))
+    (let pos (const u64 0))
+    (let segs (const u64 0))
+    (while (lt pos un) (do
+      (while (and (lt pos un) (eq (str.byte_at url_path pos) (const u8 47))) (do
+        (set pos (add pos (const u64 1)))))
+      (if (lt pos un)
+        (do
+          (let e pos)
+          (while (and (lt e un) (ne (str.byte_at url_path e) (const u8 47))) (do
+            (set e (add e (const u64 1)))))
+          (let rawseg (str.slice url_path pos (sub e pos)))
+          (let dec (call percent_decode_segment rawseg))
+          (let dok (get dec ok))
+          (let derr (get dec error))
+          (let dseg (get dec path))
+          (drop dec)
+          (if (not dok)
+            (do
+              (bytes.free rel_bh)
+              (return (make path_result (field ok (const bool false))
+                (field error derr) (field path ""))))
+            (do))
+          (if (str.eq dseg "..")
+            (do
+              (bytes.free rel_bh)
+              (return (make path_result (field ok (const bool false))
+                (field error (call err_route)) (field path ""))))
+            (do))
+          (if (and (not (str.eq dseg "."))
+                   (gt (str.len dseg) (const u64 0)))
+            (do
+              (if (gt segs (const u64 0))
+                (do (call buf_append rel_bh "/")) (do))
+              (call buf_append rel_bh dseg)
+              (set segs (add segs (const u64 1))))
+            (do))
+          (set pos e))
+        (do))))
+    (if (eq segs (const u64 0))
+      (do
+        (bytes.free rel_bh)
+        (return (make path_result (field ok (const bool false))
+          (field error (call err_route)) (field path ""))))
+      (do))
+    (let rel (call buf_str rel_bh))
+    (bytes.free rel_bh)
+    (let full (call path_join_confined_or root rel ""))
+    (if (eq (str.len full) (const u64 0))
+      (do (return (make path_result (field ok (const bool false))
+        (field error (call err_route)) (field path ""))))
+      (do))
+    (return (make path_result (field ok (const bool true))
+      (field error (call err_ok)) (field path full))))
+
+  (fn static_content_type
+    (private)
+    (params (path string)) (ret string) (effects)
+    (let n (str.len path))
+    (let dot (str.rfind path "." n))
+    (if (eq dot (call not_found))
+      (do (return "application/octet-stream")) (do))
+    (let ext (str.slice path (add dot (const u64 1))
+      (sub n (add dot (const u64 1)))))
+    (if (call ci_eq ext "txt")
+      (do (return "text/plain; charset=utf-8")) (do))
+    (if (or (call ci_eq ext "html")
+            (call ci_eq ext "htm"))
+      (do (return "text/html; charset=utf-8")) (do))
+    (if (call ci_eq ext "json")
+      (do (return "application/json")) (do))
+    (if (call ci_eq ext "css")
+      (do (return "text/css; charset=utf-8")) (do))
+    (if (call ci_eq ext "js")
+      (do (return "application/javascript")) (do))
+    (return "application/octet-stream"))
+
+  (fn static_read
+    (doc "safely resolve and read a static file under root with a maximum byte bound; traversal/invalid encodings return err_route, missing files err_not_found")
+    (params (root string) (url_path string) (max_bytes u64))
+    (ret file_result) (effects io alloc)
+    (let pr (call static_resolve root url_path))
+    (let pok (get pr ok))
+    (let perr (get pr error))
+    (let path (get pr path))
+    (drop pr)
+    (if (not pok)
+      (do (return (make file_result (field ok (const bool false))
+        (field error perr) (field content_type "") (field body ""))))
+      (do))
+    (if (not (call fs_exists path))
+      (do (return (make file_result (field ok (const bool false))
+        (field error (call err_not_found)) (field content_type "")
+        (field body ""))))
+      (do))
+    (let data (call fs_read_file path))
+    (if (gt (str.len data) max_bytes)
+      (do (return (make file_result (field ok (const bool false))
+        (field error (call err_too_large)) (field content_type "")
+        (field body ""))))
+      (do))
+    (return (make file_result (field ok (const bool true))
+      (field error (call err_ok))
+      (field content_type (call static_content_type path))
+      (field body data))))
+
+  ; ------------------------------------------------------------------------
+  ; Session handle state and socket I/O
+  ; ------------------------------------------------------------------------
+
+  (fn state_magic
+    (private)
+    (params) (ret u64) (effects)
+    (return (const u64 7803982763738473073)))
+
+  (fn state_version
+    (private)
+    (params) (ret u64) (effects)
+    (return (const u64 1)))
+
+  (fn state_size
+    (private)
+    (params) (ret u64) (effects)
+    (return (const u64 96)))
+
+  (fn state_get
+    (private)
+    (params (h i64) (off u64)) (ret u64) (effects alloc)
+    (return (bytes.load_u64_le h off (const u64 0))))
+
+  (fn state_set
+    (private)
+    (params (h i64) (off u64) (v u64)) (ret unit) (effects alloc)
+    (let ok (bytes.store_u64_le h off v))
+    (return (const unit)))
+
+  (fn sess_conn
+    (private)
+    (params (h i64)) (ret i64) (effects alloc)
+    (return (cast wrap i64 (call state_get h (const u64 16)))))
+
+  (fn sess_timeout
+    (private)
+    (params (h i64)) (ret i64) (effects alloc)
+    (return (cast wrap i64 (call state_get h (const u64 24)))))
+
+  (fn sess_max_body
+    (private)
+    (params (h i64)) (ret u64) (effects alloc)
+    (return (call state_get h (const u64 32))))
+
+  (fn sess_max_headers
+    (private)
+    (params (h i64)) (ret u64) (effects alloc)
+    (return (call state_get h (const u64 40))))
+
+  (fn sess_max_header_bytes
+    (private)
+    (params (h i64)) (ret u64) (effects alloc)
+    (return (call state_get h (const u64 48))))
+
+  (fn sess_recv_buf
+    (private)
+    (params (h i64)) (ret i64) (effects alloc)
+    (return (cast wrap i64 (call state_get h (const u64 56)))))
+
+  (fn sess_closed_flag
+    (private)
+    (params (h i64)) (ret bool) (effects alloc)
+    (return (ne (call state_get h (const u64 64)) (const u64 0))))
+
+  (fn session_valid
+    (doc "true when h is a live, well-formed std.http1_server session handle")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (le h (const i64 0)) (do (return (const bool false))) (do))
+    (if (not (bytes.is_live h)) (do (return (const bool false))) (do))
+    (if (ne (bytes.len h) (call state_size)) (do (return (const bool false))) (do))
+    (if (ne (call state_get h (const u64 0)) (call state_magic))
+      (do (return (const bool false))) (do))
+    (if (ne (call state_get h (const u64 8)) (call state_version))
+      (do (return (const bool false))) (do))
+    (let rb (call sess_recv_buf h))
+    (if (not (bytes.is_live rb)) (do (return (const bool false))) (do))
+    (return (const bool true)))
+
+  (fn session_new_with
+    (doc "create a session handle around an accepted connection with explicit timeout_ms, max_body, max_headers and max_header_bytes; returns 0 on invalid config/allocation failure")
+    (params (conn i64) (timeout_ms i64) (max_body u64)
+            (max_headers u64) (max_header_bytes u64))
+    (ret i64) (effects alloc)
+    (if (le conn (const i64 0)) (do (return (const i64 0))) (do))
+    (if (or (le timeout_ms (const i64 0))
+            (gt timeout_ms (call max_config_timeout_ms)))
+      (do (return (const i64 0))) (do))
+    (if (or (eq max_body (const u64 0))
+            (gt max_body (call max_config_body)))
+      (do (return (const i64 0))) (do))
+    (if (or (eq max_headers (const u64 0))
+            (gt max_headers (call max_config_headers)))
+      (do (return (const i64 0))) (do))
+    (if (or (lt max_header_bytes (call min_config_header_bytes))
+            (gt max_header_bytes (call max_config_header_bytes)))
+      (do (return (const i64 0))) (do))
+    (let h (bytes.new (call state_size)))
+    (if (le h (const i64 0)) (do (return (const i64 0))) (do))
+    (let ok1 (bytes.reserve h (call state_size)))
+    (let ok2 (bytes.set_len h (call state_size)))
+    (let rb (bytes.new (const u64 4096)))
+    (if (or (or (not ok1) (not ok2)) (le rb (const i64 0)))
+      (do
+        (bytes.free rb)
+        (bytes.free h)
+        (return (const i64 0)))
+      (do))
+    (call state_set h (const u64 0) (call state_magic))
+    (call state_set h (const u64 8) (call state_version))
+    (call state_set h (const u64 16) (cast wrap u64 conn))
+    (call state_set h (const u64 24) (cast wrap u64 timeout_ms))
+    (call state_set h (const u64 32) max_body)
+    (call state_set h (const u64 40) max_headers)
+    (call state_set h (const u64 48) max_header_bytes)
+    (call state_set h (const u64 56) (cast wrap u64 rb))
+    (call state_set h (const u64 64) (const u64 0))
+    (call state_set h (const u64 72) (const u64 0))
+    (call state_set h (const u64 80) (const u64 0))
+    (call state_set h (const u64 88) (const u64 0))
+    (return h))
+
+  (fn session_new
+    (doc "create a session handle around conn with default limits (5000 ms, 1 MiB body, 100 headers, 64 KiB head)")
+    (params (conn i64)) (ret i64) (effects alloc)
+    (return (call session_new_with conn (call default_timeout_ms)
+      (call default_max_body) (call default_max_headers)
+      (call default_max_header_bytes))))
+
+  (fn session_close
+    (doc "close the underlying socket of a session without freeing the handle; safe no-op for invalid/closed handles")
+    (params (h i64)) (ret unit) (effects io alloc)
+    (if (not (call session_valid h)) (do (return (const unit))) (do))
+    (if (not (call sess_closed_flag h))
+      (do
+        (let conn (call sess_conn h))
+        (if (gt conn (const i64 0)) (do (call net_close conn)) (do))
+        (call state_set h (const u64 64) (const u64 1)))
+      (do))
+    (call state_set h (const u64 16) (const u64 0))
+    (return (const unit)))
+
+  (fn session_free
+    (doc "close and free a session handle; safe no-op for invalid or already-freed handles")
+    (params (h i64)) (ret unit) (effects io alloc)
+    (if (not (call session_valid h)) (do (return (const unit))) (do))
+    (call session_close h)
+    (let rb (call sess_recv_buf h))
+    (call state_set h (const u64 0) (const u64 0))
+    (bytes.free rb)
+    (bytes.free h)
+    (return (const unit)))
+
+  (fn session_closed
+    (doc "true when session socket is closed (also true for invalid handles)")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (not (call session_valid h)) (do (return (const bool true))) (do))
+    (return (call sess_closed_flag h)))
+
+  (fn session_timeout_ms
+    (doc "configured per-request timeout in milliseconds (0 for invalid handle)")
+    (params (h i64)) (ret i64) (effects alloc)
+    (if (not (call session_valid h)) (do (return (const i64 0))) (do))
+    (return (call sess_timeout h)))
+
+  (fn session_max_body
+    (doc "configured maximum request body bytes (0 for invalid handle)")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call session_valid h)) (do (return (const u64 0))) (do))
+    (return (call sess_max_body h)))
+
+  (fn session_max_headers
+    (doc "configured maximum request header count (0 for invalid handle)")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call session_valid h)) (do (return (const u64 0))) (do))
+    (return (call sess_max_headers h)))
+
+  (fn remaining_ms
+    (private)
+    (params (deadline u64)) (ret i64) (effects io alloc)
+    (let now (call monotonic_ms))
+    (if (ge now deadline) (do (return (const i64 0))) (do))
+    (let diff (sub deadline now))
+    (if (gt diff (const u64 600000)) (do (set diff (const u64 600000))) (do))
+    (return (cast wrap i64 diff)))
+
+  (fn deadline_from_now
+    (private)
+    (params (timeout_ms i64)) (ret u64) (effects io alloc)
+    (return (add (call monotonic_ms) (cast wrap u64 timeout_ms))))
+
+  (fn errno_is_timeout
+    (private)
+    (params (e i64)) (ret bool) (effects)
+    (if (eq e (call eno_eagain)) (do (return (const bool true))) (do))
+    (if (eq e (call eno_ewouldblock)) (do (return (const bool true))) (do))
+    (if (eq e (call eno_etimedout)) (do (return (const bool true))) (do))
+    (return (const bool false)))
+
+  (fn session_send_all
+    (private)
+    (params (h i64) (data string) (deadline u64)) (ret i64) (effects io alloc)
+    (let conn (call sess_conn h))
+    (if (le conn (const i64 0)) (do (return (call err_io))) (do))
+    (let total (str.len data))
+    (let off (const u64 0))
+    (while (lt off total) (do
+      (let rem (call remaining_ms deadline))
+      (if (le rem (const i64 0))
+        (do (return (call err_timeout)))
+        (do))
+      (let chunk (sub total off))
+      (if (gt chunk (const u64 65536)) (do (set chunk (const u64 65536))) (do))
+      (let sent (call net_send conn (str.slice data off chunk) rem))
+      (if (lt sent (const i64 0))
+        (do
+          (if (call errno_is_timeout (call os_errno))
+            (do (return (call err_timeout)))
+            (do))
+          (return (call err_io)))
+        (do))
+      (if (eq sent (const i64 0)) (do (return (call err_io))) (do))
+      (set off (add off (cast wrap u64 sent)))))
+    (return (call err_ok)))
+
+  (fn session_recv_more
+    (private)
+    (params (h i64) (deadline u64) (want u64)) (ret i64) (effects io alloc)
+    ; returns 0 data appended, 1 peer EOF, negative error
+    (let conn (call sess_conn h))
+    (if (le conn (const i64 0)) (do (return (call err_io))) (do))
+    (let rbuf (call sess_recv_buf h))
+    (let w want)
+    (if (eq w (const u64 0)) (do (set w (const u64 1))) (do))
+    (if (gt w (const u64 65536)) (do (set w (const u64 65536))) (do))
+    (let rem (call remaining_ms deadline))
+    (if (le rem (const i64 0)) (do (return (call err_timeout))) (do))
+    (let old (call os_set_errno (const i64 0)))
+    (let chunk (call net_recv_or conn w rem ""))
+    (let e (call os_errno))
+    (if (eq (str.len chunk) (const u64 0))
+      (do
+        (if (eq e (const i64 0)) (do (return (const i64 1))) (do))
+        (if (call errno_is_timeout e) (do (return (call err_timeout))) (do))
+        (return (call err_io)))
+      (do))
+    (call buf_append rbuf chunk)
+    (return (const i64 0)))
+
+  (fn body_result_make
+    (private)
+    (params (error i64) (body string) (trailers string))
+    (ret body_result) (effects)
+    (return (make body_result
+      (field error error) (field body body) (field trailers trailers))))
+
+  (fn read_length_body
+    (private)
+    (params (h i64) (rbuf i64) (deadline u64) (n u64))
+    (ret body_result) (effects io alloc)
+    (if (eq n (const u64 0))
+      (do (return (call body_result_make (call err_ok) "" "")))
+      (do))
+    (let bb (bytes.new (const u64 64)))
+    (if (le bb (const i64 0))
+      (do (return (call body_result_make (call err_invalid_arg) "" "")))
+      (do))
+    (let left n)
+    (while (gt left (const u64 0)) (do
+      (let avail (bytes.len rbuf))
+      (if (gt avail (const u64 0))
+        (do
+          (let take avail)
+          (if (gt take left) (do (set take left)) (do))
+          (let view (bytes.as_string rbuf (const u64 0) take))
+          (let aok (bytes.append_range bb view (const u64 0) take))
+          (call buf_consume rbuf take)
+          (set left (sub left take)))
+        (do
+          (let want left)
+          (if (gt want (const u64 65536))
+            (do (set want (const u64 65536)))
+            (do))
+          (let frc (call session_recv_more h deadline want))
+          (if (eq frc (const i64 1))
+            (do
+              (bytes.free bb)
+              (return (call body_result_make (call err_io) "" "")))
+            (do))
+          (if (ne frc (const i64 0))
+            (do
+              (bytes.free bb)
+              (return (call body_result_make frc "" "")))
+            (do))))))
+    (let body (call buf_str bb))
+    (bytes.free bb)
+    (return (call body_result_make (call err_ok) body "")))
+
+  (fn read_chunked_body
+    (private)
+    (params (h i64) (rbuf i64) (deadline u64) (max_body u64)
+            (max_header_bytes u64))
+    (ret body_result) (effects io alloc)
+    (let limit (add (add max_body max_header_bytes) (const u64 65536)))
+    (while (const bool true) (do
+      (let len (bytes.len rbuf))
+      (if (gt len limit)
+        (do
+          (return (call body_result_make (call err_too_large) "" "")))
+        (do))
+      (let work (bytes.new (add len (const u64 16))))
+      (if (le work (const i64 0))
+        (do
+          (return (call body_result_make (call err_invalid_arg) "" "")))
+        (do))
+      (if (gt len (const u64 0))
+        (do
+          (let view (bytes.as_string rbuf (const u64 0) len))
+          (let aok (bytes.append_range work view (const u64 0) len)))
+        (do))
+      (let dec (call chunked_new))
+      (if (le dec (const i64 0))
+        (do
+          (bytes.free work)
+          (return (call body_result_make (call err_invalid_arg) "" "")))
+        (do))
+      (let cr (call chunked_decode dec work len))
+      (let st (get cr status))
+      (let out (get cr out))
+      (let rest (get cr rest))
+      (drop cr)
+      (call chunked_free dec)
+      (if (eq st (call chunked_invalid))
+        (do
+          (bytes.free work)
+          (return (call body_result_make (call err_bad_chunk) "" "")))
+        (do))
+      (if (eq st (call chunked_done))
+        (do
+          (if (gt out max_body)
+            (do
+              (bytes.free work)
+              (return (call body_result_make (call err_too_large) "" "")))
+            (do))
+          (let body (bytes.slice_to_string work (const u64 0) out))
+          (let consumed
+            (if (le rest len) (do (sub len rest)) (do len)))
+          (call buf_consume rbuf consumed)
+          (bytes.free work)
+          (return (call body_result_make (call err_ok) body "")))
+        (do))
+      (bytes.free work)
+      (if (ge len limit)
+        (do
+          (return (call body_result_make (call err_too_large) "" "")))
+        (do))
+      (let want (sub limit len))
+      (if (gt want (const u64 65536))
+        (do (set want (const u64 65536)))
+        (do))
+      (let frc (call session_recv_more h deadline want))
+      (if (eq frc (const i64 1))
+        (do (return (call body_result_make (call err_io) "" "")))
+        (do))
+      (if (ne frc (const i64 0))
+        (do (return (call body_result_make frc "" "")))
+        (do))))
+    (return (call body_result_make (call err_io) "" "")))
+
+  (fn session_send_continue
+    (doc "send an interim HTTP/1.1 100 Continue response on a live session")
+    (params (h i64)) (ret i64) (effects io alloc)
+    (if (not (call session_valid h))
+      (do (return (call err_invalid_handle)))
+      (do))
+    (if (call sess_closed_flag h) (do (return (call err_io))) (do))
+    (let deadline (call deadline_from_now (call sess_timeout h)))
+    (return (call session_send_all h "HTTP/1.1 100 Continue\r\n\r\n" deadline)))
+
+  (fn session_read_request
+    (doc "read the next HTTP/1.1 request from a session, reusing buffered pipelined bytes, enforcing header/body limits and deadlines, and automatically sending 100 Continue before reading a body when requested; returns request with state/error (err_eof on clean close)")
+    (params (h i64)) (ret request) (effects io alloc)
+    (if (not (call session_valid h))
+      (do (return (call request_error (call err_invalid_handle))))
+      (do))
+    (if (call sess_closed_flag h)
+      (do (return (call request_error (call err_eof))))
+      (do))
+    (let timeout (call sess_timeout h))
+    (let deadline (call deadline_from_now timeout))
+    (let max_body (call sess_max_body h))
+    (let max_headers (call sess_max_headers h))
+    (let max_hb (call sess_max_header_bytes h))
+    (let rbuf (call sess_recv_buf h))
+    (let req (call request_blank))
+    (let got_head (const bool false))
+    (while (not got_head) (do
+      (let raw (call buf_str rbuf))
+      (let parsed (call parse_request_head raw max_headers max_hb))
+      (let pst (get parsed state))
+      (if (eq pst (const i64 0))
+        (do
+          (drop parsed)
+          (let cur (bytes.len rbuf))
+          (if (ge cur max_hb)
+            (do (return (call request_error (call err_header_too_large))))
+            (do))
+          (let want (sub (add max_hb (const u64 1)) cur))
+          (if (gt want (const u64 65536))
+            (do (set want (const u64 65536)))
+            (do))
+          (let frc (call session_recv_more h deadline want))
+          (if (eq frc (const i64 1))
+            (do
+              (if (gt cur (const u64 0))
+                (do (return (call request_error (call err_io))))
+                (do))
+              (return (call request_error (call err_eof))))
+            (do))
+          (if (ne frc (const i64 0))
+            (do
+              (if (eq frc (call err_too_large))
+                (do (return (call request_error (call err_header_too_large))))
+                (do))
+              (return (call request_error frc)))
+            (do)))
+        (do
+          (if (eq pst (const i64 -1))
+            (do
+              (let perr (get parsed error))
+              (drop parsed)
+              (return (call request_error perr)))
+            (do
+              (set req parsed)
+              (set got_head (const bool true))))))))
+    (let head_len (get req head_len))
+    (call buf_consume rbuf head_len)
+    (let ek (call expect_kind (get req headers)))
+    (if (eq ek (call err_expectation))
+      (do
+        (drop req)
+        (return (call request_error (call err_expectation))))
+      (do))
+    (let bk (get req body_kind))
+    (let clen (get req content_length))
+    (if (and (eq ek (const i64 1))
+             (or (ne bk (call body_empty))
+                 (gt clen (const u64 0))))
+      (do
+        (let s100 (call session_send_continue h))
+        (if (ne s100 (call err_ok))
+          (do
+            (drop req)
+            (return (call request_error s100)))
+          (do)))
+      (do))
+    (if (eq bk (call body_empty))
+      (do (return req))
+      (do))
+    (if (eq bk (call body_length))
+      (do
+        (if (gt clen max_body)
+          (do
+            (drop req)
+            (return (call request_error (call err_too_large))))
+          (do))
+        (let br1 (call read_length_body h rbuf deadline clen))
+        (let berr1 (get br1 error))
+        (let body1 (get br1 body))
+        (let trailers1 (get br1 trailers))
+        (drop br1)
+        (if (ne berr1 (call err_ok))
+          (do
+            (drop req)
+            (return (call request_error berr1)))
+          (do))
+        (return (call request_with_body req body1 trailers1)))
+      (do))
+    (if (eq bk (call body_chunked))
+      (do
+        (let br2 (call read_chunked_body h rbuf deadline max_body max_hb))
+        (let berr2 (get br2 error))
+        (let body2 (get br2 body))
+        (let trailers2 (get br2 trailers))
+        (drop br2)
+        (if (ne berr2 (call err_ok))
+          (do
+            (drop req)
+            (return (call request_error berr2)))
+          (do))
+        (return (call request_with_body req body2 trailers2)))
+      (do))
+    (drop req)
+    (return (call request_error (call err_protocol))))
+
+  (fn session_write_wire
+    (private)
+    (params (h i64) (wire string) (keep_alive bool)) (ret i64) (effects io alloc)
+    (let deadline (call deadline_from_now (call sess_timeout h)))
+    (let serr (call session_send_all h wire deadline))
+    (if (ne serr (call err_ok))
+      (do
+        (call session_close h)
+        (return serr))
+      (do))
+    (if (not keep_alive)
+      (do (call session_close h))
+      (do))
+    (return (call err_ok)))
+
+  (fn session_write_response_for
+    (doc "serialize and send a response for method; respects HEAD and closes the session when keep_alive is false or send fails")
+    (params (h i64) (method string) (status u64) (reason string)
+            (headers string) (body string) (keep_alive bool))
+    (ret i64) (effects io alloc)
+    (if (not (call session_valid h))
+      (do (return (call err_invalid_handle)))
+      (do))
+    (if (call sess_closed_flag h)
+      (do (return (call err_io)))
+      (do))
+    (let rb (call build_response_for method status reason headers body
+      keep_alive))
+    (if (not (get rb ok))
+      (do
+        (let berr (get rb error))
+        (drop rb)
+        (return berr))
+      (do))
+    (let wire (get rb wire))
+    (drop rb)
+    (return (call session_write_wire h wire keep_alive)))
+
+  (fn session_write_response
+    (doc "serialize and send a GET response on a session")
+    (params (h i64) (status u64) (reason string) (headers string)
+            (body string) (keep_alive bool))
+    (ret i64) (effects io alloc)
+    (return (call session_write_response_for h "GET" status reason headers
+      body keep_alive)))
+
+  (fn session_write_error
+    (doc "send a classified error response (status/body derived from code) with Connection: close")
+    (params (h i64) (method string) (code i64)) (ret i64) (effects io alloc)
+    (let status (call error_status code))
+    (let reason (call status_reason status))
+    (let hs (call header_add "" "Content-Type" "text/plain; charset=utf-8"))
+    (return (call session_write_response_for h method status reason hs
+      (call error_message code) (const bool false))))
+
+  ; ------------------------------------------------------------------------
+  ; Listener / server handle
+  ; ------------------------------------------------------------------------
+
+  (fn server_magic
+    (private)
+    (params) (ret u64) (effects)
+    (return (const u64 7803982763738473071)))
+
+  (fn server_size
+    (private)
+    (params) (ret u64) (effects)
+    (return (const u64 64)))
+
+  (fn server_valid
+    (doc "true when h is a live, well-formed std.http1_server listener handle")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (le h (const i64 0)) (do (return (const bool false))) (do))
+    (if (not (bytes.is_live h)) (do (return (const bool false))) (do))
+    (if (ne (bytes.len h) (call server_size)) (do (return (const bool false))) (do))
+    (if (ne (call state_get h (const u64 0)) (call server_magic))
+      (do (return (const bool false))) (do))
+    (if (ne (call state_get h (const u64 8)) (call state_version))
+      (do (return (const bool false))) (do))
+    (return (const bool true)))
+
+  (fn server_listener
+    (private)
+    (params (h i64)) (ret i64) (effects alloc)
+    (return (cast wrap i64 (call state_get h (const u64 16)))))
+
+  (fn server_bind_with
+    (doc "bind and listen on host:port with explicit backlog and session limits (timeout_ms, max_body, max_headers, max_header_bytes); port 0 selects an ephemeral port; returns handle or 0")
+    (params (host string) (port u32) (backlog u32) (timeout_ms i64)
+            (max_body u64) (max_headers u64) (max_header_bytes u64))
+    (ret i64) (effects io alloc)
+    (if (or (eq (str.len host) (const u64 0)) (gt (str.len host) (const u64 255)))
+      (do (return (const i64 0))) (do))
+    (if (or (eq backlog (const u32 0)) (gt backlog (call max_config_backlog)))
+      (do (return (const i64 0))) (do))
+    (if (or (le timeout_ms (const i64 0))
+            (gt timeout_ms (call max_config_timeout_ms)))
+      (do (return (const i64 0))) (do))
+    (if (or (eq max_body (const u64 0))
+            (gt max_body (call max_config_body)))
+      (do (return (const i64 0))) (do))
+    (if (or (eq max_headers (const u64 0))
+            (gt max_headers (call max_config_headers)))
+      (do (return (const i64 0))) (do))
+    (if (or (lt max_header_bytes (call min_config_header_bytes))
+            (gt max_header_bytes (call max_config_header_bytes)))
+      (do (return (const i64 0))) (do))
+    (let lis (call net_tcp_listen host port backlog))
+    (if (le lis (const i64 0)) (do (return (const i64 0))) (do))
+    (let h (bytes.new (call server_size)))
+    (if (le h (const i64 0))
+      (do (call net_close lis) (return (const i64 0)))
+      (do))
+    (let ok1 (bytes.reserve h (call server_size)))
+    (let ok2 (bytes.set_len h (call server_size)))
+    (if (or (not ok1) (not ok2))
+      (do
+        (bytes.free h)
+        (call net_close lis)
+        (return (const i64 0)))
+      (do))
+    (call state_set h (const u64 0) (call server_magic))
+    (call state_set h (const u64 8) (call state_version))
+    (call state_set h (const u64 16) (cast wrap u64 lis))
+    (call state_set h (const u64 24) (cast wrap u64 timeout_ms))
+    (call state_set h (const u64 32) max_body)
+    (call state_set h (const u64 40) max_headers)
+    (call state_set h (const u64 48) max_header_bytes)
+    (call state_set h (const u64 56) (cast wrap u64 backlog))
+    (return h))
+
+  (fn server_new
+    (doc "bind and listen on host:port with default backlog and limits")
+    (params (host string) (port u32) (backlog u32)) (ret i64) (effects io alloc)
+    (return (call server_bind_with host port backlog
+      (call default_timeout_ms) (call default_max_body)
+      (call default_max_headers) (call default_max_header_bytes))))
+
+  (fn server_port
+    (doc "local bound port of a listener handle, or -1 for invalid handle/error")
+    (params (h i64)) (ret i64) (effects io alloc)
+    (if (not (call server_valid h)) (do (return (const i64 -1))) (do))
+    (return (call net_local_port (call server_listener h))))
+
+  (fn server_accept
+    (doc "accept one connection with timeout_ms and wrap it in a session handle using the listener limits; returns 0 on timeout/error/invalid handle")
+    (params (h i64) (timeout_ms i64)) (ret i64) (effects io alloc)
+    (if (not (call server_valid h)) (do (return (const i64 0))) (do))
+    (let conn (call net_tcp_accept (call server_listener h) timeout_ms))
+    (if (le conn (const i64 0)) (do (return (const i64 0))) (do))
+    (let sh (call session_new_with conn (call sess_timeout h)
+      (call sess_max_body h) (call sess_max_headers h)
+      (call sess_max_header_bytes h)))
+    (if (le sh (const i64 0))
+      (do
+        (call net_close conn)
+        (return (const i64 0)))
+      (do))
+    (return sh))
+
+  (fn server_free
+    (doc "close and free a listener handle; safe no-op for invalid or already-freed handles")
+    (params (h i64)) (ret unit) (effects io alloc)
+    (if (not (call server_valid h)) (do (return (const unit))) (do))
+    (let lis (call server_listener h))
+    (if (gt lis (const i64 0)) (do (call net_close lis)) (do))
+    (call state_set h (const u64 0) (const u64 0))
+    (bytes.free h)
+    (return (const unit)))
+
+  ; ------------------------------------------------------------------------
+  ; Demo routing handlers (JSON, redirect, static files, echo, close)
+  ; ------------------------------------------------------------------------
+
+  (fn method_is_get
+    (private)
+    (params (method string)) (ret bool) (effects)
+    (return (call ci_eq method "GET")))
+
+  (fn method_is_head
+    (private)
+    (params (method string)) (ret bool) (effects)
+    (return (call ci_eq method "HEAD")))
+
+  (fn demo_method_not_allowed
+    (private)
+    (params (allow string)) (ret response) (effects alloc)
+    (let hs (call header_add "" "Allow" allow))
+    (return (call response_make (const u64 405) "Method Not Allowed" hs
+      "method not allowed" (const bool false))))
+
+  (fn demo_hello
+    (private)
+    (params) (ret response) (effects alloc)
+    (return (call response_text (const u64 200)
+      "text/plain; charset=utf-8" "hello")))
+
+  (fn demo_json
+    (private)
+    (params (method string) (path string) (query string))
+    (ret response) (effects alloc)
+    (let s0 (str.concat "{\"message\":\"hello\",\"method\":"
+      (call json_quote method)))
+    (let s1 (str.concat s0 ",\"path\":"))
+    (let s2 (str.concat s1 (call json_quote path)))
+    (let s3 (str.concat s2 ",\"query\":"))
+    (let s4 (str.concat s3 (call json_quote query)))
+    (let body (str.concat s4 "}"))
+    (return (call response_json (const u64 200) body)))
+
+  (fn demo_echo
+    (private)
+    (params (method string) (path string) (query string) (body string)
+            (hx string))
+    (ret response) (effects alloc)
+    (let s0 (str.concat "{\"method\":" (call json_quote method)))
+    (let s1 (str.concat s0 ",\"path\":"))
+    (let s2 (str.concat s1 (call json_quote path)))
+    (let s3 (str.concat s2 ",\"query\":"))
+    (let s4 (str.concat s3 (call json_quote query)))
+    (let s5 (str.concat s4 ",\"header\":"))
+    (let s6 (str.concat s5 (call json_quote hx)))
+    (let s7 (str.concat s6 ",\"body\":"))
+    (let s8 (str.concat s7 (call json_quote body)))
+    (let out (str.concat s8 "}"))
+    (return (call response_json (const u64 200) out)))
+
+  (fn demo_handle
+    (doc "built-in demo HTTP handler: GET/HEAD /hello, /json, /redirect, /static/<file>, /header, /close, /empty; POST/PUT/PATCH /echo returns a JSON summary; 404/405/400/413 classified; consumes req")
+    (params (req request) (static_root string)) (ret response) (effects io alloc)
+    (let method (get req method))
+    (let path (get req path))
+    (let query (get req query))
+    (let body (get req body))
+    (let headers (get req headers))
+    (drop req)
+    (let getlike (or (call method_is_get method) (call method_is_head method)))
+    (if (str.eq path "/hello")
+      (do
+        (if (not getlike)
+          (do (return (call demo_method_not_allowed "GET, HEAD")))
+          (do))
+        (return (call demo_hello)))
+      (do))
+    (if (str.eq path "/json")
+      (do
+        (if (not getlike)
+          (do (return (call demo_method_not_allowed "GET, HEAD")))
+          (do))
+        (return (call demo_json method path query)))
+      (do))
+    (if (str.eq path "/echo")
+      (do
+        (if (not (or (call ci_eq method "POST")
+                     (or (call ci_eq method "PUT")
+                         (call ci_eq method "PATCH"))))
+          (do (return (call demo_method_not_allowed "POST, PUT, PATCH")))
+          (do))
+        (let hx (call header_get headers "X-Test"))
+        (return (call demo_echo method path query body hx)))
+      (do))
+    (if (str.eq path "/redirect")
+      (do
+        (if (not getlike)
+          (do (return (call demo_method_not_allowed "GET, HEAD")))
+          (do))
+        (return (call response_redirect "/hello")))
+      (do))
+    (if (str.eq path "/header")
+      (do
+        (if (not getlike)
+          (do (return (call demo_method_not_allowed "GET, HEAD")))
+          (do))
+        (let hx2 (call header_get headers "X-Test"))
+        (return (call response_text (const u64 200)
+          "text/plain; charset=utf-8" hx2)))
+      (do))
+    (if (str.eq path "/close")
+      (do
+        (if (not getlike)
+          (do (return (call demo_method_not_allowed "GET, HEAD")))
+          (do))
+        (let hs (call header_add "" "Content-Type"
+          "text/plain; charset=utf-8"))
+        (return (call response_make (const u64 200) "OK" hs
+          "closing" (const bool true))))
+      (do))
+    (if (str.eq path "/empty")
+      (do
+        (if (not getlike)
+          (do (return (call demo_method_not_allowed "GET, HEAD")))
+          (do))
+        (return (call response_make (const u64 204) "No Content" ""
+          "" (const bool false))))
+      (do))
+    (if (call starts_with_str path "/static/")
+      (do
+        (if (not getlike)
+          (do (return (call demo_method_not_allowed "GET, HEAD")))
+          (do))
+        (let sub (str.slice path (const u64 8) (sub (str.len path) (const u64 8))))
+        (let fr (call static_read static_root sub (call default_max_body)))
+        (let fok (get fr ok))
+        (let ferr (get fr error))
+        (let fct (get fr content_type))
+        (let fbody (get fr body))
+        (drop fr)
+        (if fok
+          (do (return (call response_text (const u64 200) fct fbody)))
+          (do))
+        (if (eq ferr (call err_route))
+          (do
+            (return (call response_text (const u64 400)
+              "text/plain; charset=utf-8" "bad path")))
+          (do))
+        (if (eq ferr (call err_too_large))
+          (do
+            (return (call response_text (const u64 413)
+              "text/plain; charset=utf-8" "file too large")))
+          (do))
+        (return (call response_text (const u64 404)
+          "text/plain; charset=utf-8" "not found")))
+      (do))
+    (return (call response_text (const u64 404)
+      "text/plain; charset=utf-8" "not found")))
+
+  (fn serve_result_make
+    (private)
+    (params (ok bool) (error i64) (requests u64) (connections u64))
+    (ret serve_result) (effects)
+    (return (make serve_result (field ok ok) (field error error)
+      (field requests requests) (field connections connections))))
+
+  (fn serve_one_session
+    (private)
+    (params (sh i64) (static_root string) (max_requests u64) (already u64))
+    (ret conn_serve_result) (effects io alloc)
+    (let served (const u64 0))
+    (let stop_err (const i64 0))
+    (let live (const bool true))
+    (while (and live (lt (add already served) max_requests)) (do
+      (let req (call session_read_request sh))
+      (let rerr (get req error))
+      (if (eq rerr (call err_eof))
+        (do
+          (drop req)
+          (set live (const bool false)))
+        (do
+          (if (ne rerr (call err_ok))
+            (do
+              (drop req)
+              (let werr1 (call session_write_error sh "GET" rerr))
+              (set served (add served (const u64 1)))
+              (if (ne werr1 (call err_ok))
+                (do (set stop_err werr1))
+                (do))
+              (set live (const bool false)))
+            (do
+              (let method (get req method))
+              (let req_keep (get req keep_alive))
+              (let resp (call demo_handle req static_root))
+              (let status (get resp status))
+              (let reason (get resp reason))
+              (let rh (get resp headers))
+              (let rbody (get resp body))
+              (let rclose (get resp close))
+              (drop resp)
+              (let total_after (add (add already served) (const u64 1)))
+              (let keep (and req_keep
+                (and (not rclose) (lt total_after max_requests))))
+              (let werr2 (call session_write_response_for sh method
+                status reason rh rbody keep))
+              (set served (add served (const u64 1)))
+              (if (ne werr2 (call err_ok))
+                (do
+                  (set stop_err werr2)
+                  (set live (const bool false)))
+                (do
+                  (if (not keep)
+                    (do (set live (const bool false)))
+                    (do))))))))))
+    (return (make conn_serve_result
+      (field error stop_err)
+      (field requests served))))
+
+  (fn server_run_demo
+    (doc "accept connections sequentially and serve the built-in demo handler until max_requests HTTP responses (including error responses) have been written or accept times out; returns counts")
+    (params (h i64) (static_root string) (max_requests u64))
+    (ret serve_result) (effects io alloc)
+    (if (not (call server_valid h))
+      (do (return (call serve_result_make (const bool false)
+        (call err_invalid_handle) (const u64 0) (const u64 0))))
+      (do))
+    (if (eq max_requests (const u64 0))
+      (do (return (call serve_result_make (const bool false)
+        (call err_invalid_arg) (const u64 0) (const u64 0))))
+      (do))
+    (let served (const u64 0))
+    (let conns (const u64 0))
+    (let stop_err (const i64 0))
+    (let running (const bool true))
+    (while (and running (lt served max_requests)) (do
+      (let timeout (call sess_timeout h))
+      (let sh (call server_accept h timeout))
+      (if (le sh (const i64 0))
+        (do
+          (set stop_err (call err_timeout))
+          (set running (const bool false)))
+        (do
+          (set conns (add conns (const u64 1)))
+          (let cr (call serve_one_session sh static_root max_requests served))
+          (let cerr (get cr error))
+          (let creq (get cr requests))
+          (drop cr)
+          (set served (add served creq))
+          (if (ne cerr (call err_ok))
+            (do (set stop_err cerr))
+            (do))
+          (call session_free sh)
+          (if (ge served max_requests)
+            (do (set running (const bool false)))
+            (do))))))
+    (if (ge served max_requests)
+      (do
+        (return (call serve_result_make (const bool true) (call err_ok)
+          served conns)))
+      (do))
+    (return (call serve_result_make (const bool false) stop_err
+      served conns)))
+
+)
