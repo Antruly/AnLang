@@ -1,0 +1,85 @@
+(anl 1
+  (module std.gres)
+
+  ; std.gres: pure-AnLang generic result module (phase 12(f2b2) part 3).
+  ; Res<T, E> is an enum with lowercase variants ok carrying a single
+  ; payload field value of type T and err carrying a single payload field
+  ; error of type E. res_ok and res_err build the two variants; is_ok and
+  ; is_err consume the result value (linear ownership) and drop the payload
+  ; before returning the bool result; unwrap_or returns the ok payload
+  ; (dropping fallback) or the fallback (dropping the err payload);
+  ; unwrap_err_or returns the err payload (dropping fallback) or the
+  ; fallback (dropping the ok payload); res_swap consumes a Res<T, E> and
+  ; returns a Res<E, T> with ok/err exchanged. All helpers drop discarded
+  ; values, so both Copy and linear payload types are handled without
+  ; leaks. No raw-pointer operations or C primitives are used.
+  ; Phase 12(f2b2) part 3 adds this module only. The remaining 12(f2b2)
+  ; work stays out of scope here: std.gvec each/callback iteration and
+  ; borrow/ref element accessors.
+
+  (type enum Res
+    (type-params (T E))
+    (variant ok (field value T))
+    (variant err (field error E)))
+
+  (fn res_ok
+    (doc "construct the ok variant of Res<T, E> holding v")
+    (type-params (T E))
+    (params (v T)) (ret (Res T E)) (effects)
+    (return
+      (make (Res T E) ok
+        (field value v))))
+
+  (fn res_err
+    (doc "construct the err variant of Res<T, E> holding e")
+    (type-params (T E))
+    (params (e E)) (ret (Res T E)) (effects)
+    (return
+      (make (Res T E) err
+        (field error e))))
+
+  (fn is_ok
+    (doc "consume r and return true for ok, dropping its payload; false for err")
+    (type-params (T E))
+    (params (r (Res T E))) (ret bool) (effects)
+    (return
+      (match r
+        (ok v) (do (drop v) (const bool true))
+        (err e) (do (drop e) (const bool false)))))
+
+  (fn is_err
+    (doc "consume r and return true for err, dropping its payload; false for ok")
+    (type-params (T E))
+    (params (r (Res T E))) (ret bool) (effects)
+    (return
+      (match r
+        (ok v) (do (drop v) (const bool false))
+        (err e) (do (drop e) (const bool true)))))
+
+  (fn unwrap_or
+    (doc "consume r; return the ok payload (dropping fallback) or fallback for err")
+    (type-params (T E))
+    (params (r (Res T E)) (fallback T)) (ret T) (effects)
+    (return
+      (match r
+        (ok v) (do (drop fallback) v)
+        (err e) (do (drop e) fallback))))
+
+  (fn unwrap_err_or
+    (doc "consume r; return the err payload (dropping fallback) or fallback for ok")
+    (type-params (T E))
+    (params (r (Res T E)) (fallback E)) (ret E) (effects)
+    (return
+      (match r
+        (ok v) (do (drop v) fallback)
+        (err e) (do (drop fallback) e))))
+
+  (fn res_swap
+    (doc "consume r and return a Res<E, T> with ok and err exchanged")
+    (type-params (T E))
+    (params (r (Res T E))) (ret (Res E T)) (effects)
+    (return
+      (match r
+        (ok v) (make (Res E T) err (field error v))
+        (err e) (make (Res E T) ok (field value e)))))
+)
