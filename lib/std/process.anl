@@ -168,6 +168,36 @@
     (params (sig i64)) (ret bool) (effects io)
     (return (eq (process.signal_set sig (const i64 1)) (const i64 0))))
 
+  (fn signal_watch
+    (doc "install a POSIX self-pipe handler for sig writing the 1-byte signal number to an open writable write_fd (normally a non-blocking pipe write end); up to 8 distinct watcher fds per signal, duplicate watch is idempotent; false on invalid signal/fd, SIGKILL/SIGSTOP, unsupported platform or failure")
+    (params (sig i64) (write_fd i64)) (ret bool) (effects io)
+    (if (or (lt sig (const i64 1)) (gt sig (const i64 64)))
+      (do (return (const bool false)))
+      (do))
+    (if (or (lt write_fd (const i64 0)) (gt write_fd (const i64 2147483647)))
+      (do (return (const bool false)))
+      (do))
+    ; Negative magnitude encoding for process.signal_set: -((write_fd << 16) | 0x5754)
+    (let mag (bor (shl (cast wrap u64 write_fd) (const u64 16))
+                  (const u64 22356)))
+    (let enc (sub (const i64 0) (cast wrap i64 mag)))
+    (return (eq (process.signal_set sig enc) (const i64 0))))
+
+  (fn signal_unwatch
+    (doc "remove one self-pipe watcher fd for sig; restores the previous disposition when the last watcher is removed; false on invalid signal/fd, unsupported platform or failure")
+    (params (sig i64) (write_fd i64)) (ret bool) (effects io)
+    (if (or (lt sig (const i64 1)) (gt sig (const i64 64)))
+      (do (return (const bool false)))
+      (do))
+    (if (or (lt write_fd (const i64 0)) (gt write_fd (const i64 2147483647)))
+      (do (return (const bool false)))
+      (do))
+    ; Negative magnitude encoding for process.signal_set: -((write_fd << 16) | 0x5755)
+    (let mag (bor (shl (cast wrap u64 write_fd) (const u64 16))
+                  (const u64 22357)))
+    (let enc (sub (const i64 0) (cast wrap i64 mag)))
+    (return (eq (process.signal_set sig enc) (const i64 0))))
+
   (fn signal_pid
     (doc "send a signal to a positive process id; returns 0 on success or negative -errno")
     (params (pid i64) (sig i64)) (ret i64) (effects io)
