@@ -1,0 +1,799 @@
+(anl 1
+  (module std.gmap)
+
+  ; std.gmap: pure-AnLang generic open-addressing hash map GMap<K, V>
+  ; (gap plan 12(f2b2) remaining containers; implementation stage A; spec
+  ; frozen in docs/GENERIC_MAP.md sections 3 through 6, 9 and 10).
+  ; GMap<K, V> is a linear struct holding the bytes handle buf i64 plus
+  ; len u64, cap u64, kstride u32, vstride u32 and flags u32. The bytes
+  ; buffer has a 64-byte header: magic u64@0 (7452720092032270337),
+  ; cap u64@8, len u64@16, tombs u64@24, kstride u32@32, vstride u32@36,
+  ; flags u32@40, pad u32@44, reserved0 u64@48 and reserved1 u64@56
+  ; (little-endian), followed by cap fixed 32-byte slots starting at
+  ; offset 64. Slot i lives at 64 + i * 32: state u32@0 (0 empty,
+  ; 1 live, 2 tombstone), key at slot offset + 8 (low kstride bytes),
+  ; value at slot offset + 16 (low vstride bytes), reserved u64@24.
+  ; Supported key/value types are Copy scalars of stride 1, 4 or 8,
+  ; read and written with bytes.get_u8/set_u8, bytes.load_u32_le/
+  ; store_u32_le and bytes.load_u64_le/store_u64_le selected by the
+  ; monomorphized (sizeof K)/(sizeof V) constants.
+  ; Key hashing and equality are explicit pure function values supplied
+  ; by the caller: hash (fn (params K) (ret u64) (effects)) and
+  ; eq (fn (params K K) (ret bool) (effects)). Hashing mixes the hash
+  ; value with mix64 before probe_start(hv, cap) = mix64(hv) & (cap - 1);
+  ; probing is bounded linear probing with at most cap steps, treats
+  ; state 0 as a lookup miss stop, state 1 as eq(stored_key, query_key),
+  ; and tombstone or unknown states as barriers skipped without eq.
+  ; Initial capacity is 8, max capacity is 1048576, capacity is always
+  ; a power of two, and total buffer length is exactly 64 + cap * 32.
+  ; Stage A provides the fixed-capacity core API: new/len_h/capacity_h/
+  ; len/capacity/contains/contains_h/get_or/get_or_h/put/free plus the
+  ; layout, validation, stride read/write, mixing and probing helpers.
+  ; put validates the header and struct snapshot, probes for an existing
+  ; key or insertion slot, overwrites an existing key without any load
+  ; check, and fails a new-key insert when the load
+  ; (len + tombs) * 10 >= cap * 7 would trigger growth or the probe has
+  ; no usable slot; it never grows, compresses tombstones, removes or
+  ; rehashes. Value APIs consume GMap<K, V>, key/value/fallback exactly
+  ; once on every path and never drop/cast/const hash or eq.
+  ; Every function that touches bytes declares (effects alloc).
+
+  (type struct GMap
+    (type-params (K V))
+    (field buf i64)
+    (field len u64)
+    (field cap u64)
+    (field kstride u32)
+    (field vstride u32)
+    (field flags u32))
+
+  (type struct GMapPut
+    (type-params (K V))
+    (field map (GMap K V))
+    (field ok bool)
+    (field had bool)
+    (field old V))
+
+  (fn max_cap
+    (doc "maximum slot capacity")
+    (params) (ret u64) (effects)
+    (return (const u64 1048576)))
+
+  (fn initial_cap
+    (doc "initial capacity used by new")
+    (params) (ret u64) (effects)
+    (return (const u64 8)))
+
+  (fn header_len
+    (doc "bytes header size before the map slots")
+    (params) (ret u64) (effects)
+    (return (const u64 64)))
+
+  (fn slot_size
+    (doc "fixed byte size of one map slot")
+    (params) (ret u64) (effects)
+    (return (const u64 32)))
+
+  (fn magic
+    (doc "magic value stored at header offset 0")
+    (params) (ret u64) (effects)
+    (return (const u64 7452720092032270337)))
+
+  (fn slot_off
+    (doc "byte offset of slot index: 64 + index * 32")
+    (params (index u64)) (ret u64) (effects)
+    (return (add (call header_len) (mul index (call slot_size)))))
+
+  (fn supported_k
+    (doc "true when the monomorphized key type has supported stride 1, 4 or 8")
+    (type-params (K))
+    (params) (ret bool) (effects)
+    (let sz (sizeof K))
+    (if (eq sz (const u64 1)) (do (return (const bool true))) (do))
+    (if (eq sz (const u64 4)) (do (return (const bool true))) (do))
+    (if (eq sz (const u64 8)) (do (return (const bool true))) (do))
+    (return (const bool false)))
+
+  (fn supported_v
+    (doc "true when the monomorphized value type has supported stride 1, 4 or 8")
+    (type-params (V))
+    (params) (ret bool) (effects)
+    (let sz (sizeof V))
+    (if (eq sz (const u64 1)) (do (return (const bool true))) (do))
+    (if (eq sz (const u64 4)) (do (return (const bool true))) (do))
+    (if (eq sz (const u64 8)) (do (return (const bool true))) (do))
+    (return (const bool false)))
+
+  (fn mix64
+    (doc "u64 bit mixing mirroring std.gstrmap hash_of final constants")
+    (params (x u64)) (ret u64) (effects)
+    (let x1 (bxor x (shr x (const u64 33))))
+    (let x2 (mul x1 (const u64 18397679294719823053)))
+    (let x3 (bxor x2 (shr x2 (const u64 33))))
+    (let x4 (mul x3 (const u64 14181476777654086739)))
+    (let x5 (bxor x4 (shr x4 (const u64 33))))
+    (return x5))
+
+  (fn probe_start
+    (doc "initial probe slot: mix64(hv) & (cap - 1) for power-of-two cap")
+    (params (hv u64) (cap u64)) (ret u64) (effects)
+    (return (band (call mix64 hv) (sub cap (const u64 1)))))
+
+  (fn valid_header
+    (doc "read-only validation of the 64-byte map header; false for invalid, forged or corrupted headers without touching slots or modifying buffers")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (le h (const i64 0)) (do (return (const bool false))) (do))
+    (let blen (bytes.len h))
+    (if (lt blen (call header_len)) (do (return (const bool false))) (do))
+    (if (ne (bytes.load_u64_le h (const u64 0) (const u64 0)) (call magic))
+      (do (return (const bool false)))
+      (do))
+    (let cap (bytes.load_u64_le h (const u64 8) (const u64 0)))
+    (if (lt cap (call initial_cap)) (do (return (const bool false))) (do))
+    (if (gt cap (call max_cap)) (do (return (const bool false))) (do))
+    (if (ne (band cap (sub cap (const u64 1))) (const u64 0))
+      (do (return (const bool false)))
+      (do))
+    (let want (add (call header_len) (mul cap (call slot_size))))
+    (if (ne blen want) (do (return (const bool false))) (do))
+    (let cnt (bytes.load_u64_le h (const u64 16) (const u64 0)))
+    (if (gt cnt cap) (do (return (const bool false))) (do))
+    (let tomb (bytes.load_u64_le h (const u64 24) (const u64 0)))
+    (if (gt tomb cap) (do (return (const bool false))) (do))
+    (if (gt (add cnt tomb) cap) (do (return (const bool false))) (do))
+    (let ks (bytes.load_u32_le h (const u64 32) (const u64 0)))
+    (if (and (ne ks (const u64 1))
+             (and (ne ks (const u64 4)) (ne ks (const u64 8))))
+      (do (return (const bool false)))
+      (do))
+    (let vs (bytes.load_u32_le h (const u64 36) (const u64 0)))
+    (if (and (ne vs (const u64 1))
+             (and (ne vs (const u64 4)) (ne vs (const u64 8))))
+      (do (return (const bool false)))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 40) (const u64 0))
+            (const u64 0))
+      (do (return (const bool false)))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 44) (const u64 0))
+            (const u64 0))
+      (do (return (const bool false)))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 48) (const u64 0))
+            (const u64 0))
+      (do (return (const bool false)))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 56) (const u64 0))
+            (const u64 0))
+      (do (return (const bool false)))
+      (do))
+    (return (const bool true)))
+
+  (fn valid
+    (doc "true when K and V have supported strides, the header is valid and its kstride/vstride match sizeof K/sizeof V")
+    (type-params (K V))
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (not (call (inst supported_k K)))
+      (do (return (const bool false)))
+      (do))
+    (if (not (call (inst supported_v V)))
+      (do (return (const bool false)))
+      (do))
+    (if (not (call valid_header h))
+      (do (return (const bool false)))
+      (do))
+    (let ks (bytes.load_u32_le h (const u64 32) (const u64 0)))
+    (if (ne ks (sizeof K)) (do (return (const bool false))) (do))
+    (let vs (bytes.load_u32_le h (const u64 36) (const u64 0)))
+    (if (ne vs (sizeof V)) (do (return (const bool false))) (do))
+    (return (const bool true)))
+
+  (fn load_key
+    (doc "load one key of type K at byte offset off, defaulting to 0 when out of range or invalid")
+    (type-params (K))
+    (params (h i64) (off u64)) (ret K) (effects alloc)
+    (let sz (sizeof K))
+    (if (eq sz (const u64 1))
+      (do
+        (return
+          (cast wrap K
+            (bytes.get_u8 h off (const u32 0)))))
+      (do))
+    (if (eq sz (const u64 4))
+      (do
+        (return
+          (cast wrap K
+            (bytes.load_u32_le h off (const u64 0)))))
+      (do))
+    (return
+      (cast wrap K
+        (bytes.load_u64_le h off (const u64 0)))))
+
+  (fn store_key
+    (doc "store one key of type K at byte offset off; false on out-of-range or invalid handle with no write")
+    (type-params (K))
+    (params (h i64) (off u64) (value K)) (ret bool) (effects alloc)
+    (let sz (sizeof K))
+    (if (eq sz (const u64 1))
+      (do
+        (return
+          (bytes.set_u8 h off (cast wrap u32 value))))
+      (do))
+    (if (eq sz (const u64 4))
+      (do
+        (return
+          (bytes.store_u32_le h off (cast wrap u32 value))))
+      (do))
+    (return (bytes.store_u64_le h off (cast wrap u64 value))))
+
+  (fn load_val
+    (doc "load one value of type V at byte offset off, defaulting to 0 when out of range or invalid")
+    (type-params (V))
+    (params (h i64) (off u64)) (ret V) (effects alloc)
+    (let sz (sizeof V))
+    (if (eq sz (const u64 1))
+      (do
+        (return
+          (cast wrap V
+            (bytes.get_u8 h off (const u32 0)))))
+      (do))
+    (if (eq sz (const u64 4))
+      (do
+        (return
+          (cast wrap V
+            (bytes.load_u32_le h off (const u64 0)))))
+      (do))
+    (return
+      (cast wrap V
+        (bytes.load_u64_le h off (const u64 0)))))
+
+  (fn store_val
+    (doc "store one value of type V at byte offset off; false on out-of-range or invalid handle with no write")
+    (type-params (V))
+    (params (h i64) (off u64) (value V)) (ret bool) (effects alloc)
+    (let sz (sizeof V))
+    (if (eq sz (const u64 1))
+      (do
+        (return
+          (bytes.set_u8 h off (cast wrap u32 value))))
+      (do))
+    (if (eq sz (const u64 4))
+      (do
+        (return
+          (bytes.store_u32_le h off (cast wrap u32 value))))
+      (do))
+    (return (bytes.store_u64_le h off (cast wrap u64 value))))
+
+  (fn invalid
+    (doc "construct the all-zero invalid GMap sentinel")
+    (type-params (K V))
+    (params) (ret (GMap K V)) (effects)
+    (return
+      (make (GMap K V)
+        (field buf (const i64 0))
+        (field len (const u64 0))
+        (field cap (const u64 0))
+        (field kstride (const u32 0))
+        (field vstride (const u32 0))
+        (field flags (const u32 0)))))
+
+  (fn find_slot
+    (private)
+    (doc "probe for an existing live key; returns cap when absent or after at most cap probes")
+    (type-params (K))
+    (params
+      (h i64)
+      (cap u64)
+      (hv u64)
+      (key K)
+      (eq (fn (params K K) (ret bool) (effects))))
+    (ret u64) (effects alloc)
+    (let mask (sub cap (const u64 1)))
+    (let slot (call probe_start hv cap))
+    (let i (const u64 0))
+    (let res cap)
+    (let going (const bool true))
+    (while (and going (lt i cap)) (do
+      (let off (call slot_off slot))
+      (let st (bytes.load_u32_le h off (const u64 0)))
+      (if (eq st (const u64 0))
+        (do (set going (const bool false)))
+        (do
+          (if (eq st (const u64 1))
+            (do
+              (let sk (call (inst load_key K) h (add off (const u64 8))))
+              (let same (call.fn eq sk key))
+              (drop sk)
+              (if same
+                (do (set res slot) (set going (const bool false)))
+                (do)))
+            (do))
+          (if going
+            (do
+              (set slot (band (add slot (const u64 1)) mask))
+              (set i (add i (const u64 1))))
+            (do))))))
+    (return res))
+
+  (fn find_insert_slot
+    (private)
+    (doc "probe for an existing live key or the insertion slot, recording the first tombstone and preferring it on reaching an empty slot; returns cap when full")
+    (type-params (K))
+    (params
+      (h i64)
+      (cap u64)
+      (hv u64)
+      (key K)
+      (eq (fn (params K K) (ret bool) (effects))))
+    (ret u64) (effects alloc)
+    (let mask (sub cap (const u64 1)))
+    (let slot (call probe_start hv cap))
+    (let i (const u64 0))
+    (let first_tomb cap)
+    (let res cap)
+    (let going (const bool true))
+    (while (and going (lt i cap)) (do
+      (let off (call slot_off slot))
+      (let st (bytes.load_u32_le h off (const u64 0)))
+      (if (eq st (const u64 0))
+        (do
+          (set res (select (ne first_tomb cap) first_tomb slot))
+          (set going (const bool false)))
+        (do
+          (if (eq st (const u64 1))
+            (do
+              (let sk (call (inst load_key K) h (add off (const u64 8))))
+              (let same (call.fn eq sk key))
+              (drop sk)
+              (if same
+                (do (set res slot) (set going (const bool false)))
+                (do)))
+            (do))
+          (if (and going (and (eq st (const u64 2)) (eq first_tomb cap)))
+            (do (set first_tomb slot))
+            (do))
+          (if going
+            (do
+              (set slot (band (add slot (const u64 1)) mask))
+              (set i (add i (const u64 1))))
+            (do))))))
+    (if (and (eq res cap) (ne first_tomb cap))
+      (do (set res first_tomb))
+      (do))
+    (return res))
+
+  (fn store_slot
+    (private)
+    (doc "write slot key, value and finally state 1; false without state update on failure")
+    (type-params (K V))
+    (params (h i64) (slot u64) (key K) (value V)) (ret bool) (effects alloc)
+    (let off (call slot_off slot))
+    (if (not (call (inst store_key K) h (add off (const u64 8)) key))
+      (do (drop value) (return (const bool false)))
+      (do))
+    (if (not (call (inst store_val V) h (add off (const u64 16)) value))
+      (do (return (const bool false)))
+      (do))
+    (return (bytes.store_u32_le h off (const u32 1))))
+
+  (fn new
+    (doc "create an empty GMap<K, V> with initial capacity 8 and a zeroed 320-byte buffer; all-zero sentinel on unsupported stride or failure")
+    (type-params (K V))
+    (params) (ret (GMap K V)) (effects alloc)
+    (if (not (call (inst supported_k K)))
+      (do (return (call (inst invalid K V))))
+      (do))
+    (if (not (call (inst supported_v V)))
+      (do (return (call (inst invalid K V))))
+      (do))
+    (let c (call initial_cap))
+    (let total (add (call header_len) (mul c (call slot_size))))
+    (let h (bytes.new total))
+    (if (le h (const i64 0))
+      (do (return (call (inst invalid K V))))
+      (do))
+    (if (not (bytes.set_len h total))
+      (do (bytes.free h) (return (call (inst invalid K V))))
+      (do))
+    (let s1 (bytes.store_u64_le h (const u64 0) (call magic)))
+    (let s2 (bytes.store_u64_le h (const u64 8) c))
+    (let s3 (bytes.store_u64_le h (const u64 16) (const u64 0)))
+    (let s4 (bytes.store_u64_le h (const u64 24) (const u64 0)))
+    (let s5 (bytes.store_u32_le h (const u64 32)
+              (cast wrap u32 (sizeof K))))
+    (let s6 (bytes.store_u32_le h (const u64 36)
+              (cast wrap u32 (sizeof V))))
+    (let s7 (bytes.store_u32_le h (const u64 40) (const u32 0)))
+    (let s8 (bytes.store_u32_le h (const u64 44) (const u32 0)))
+    (let s9 (bytes.store_u64_le h (const u64 48) (const u64 0)))
+    (let sa (bytes.store_u64_le h (const u64 56) (const u64 0)))
+    (if (not (and (and (and s1 s2) (and s3 s4))
+                  (and (and (and s5 s6) (and s7 s8))
+                       (and s9 sa))))
+      (do (bytes.free h) (return (call (inst invalid K V))))
+      (do))
+    (return
+      (make (GMap K V)
+        (field buf h)
+        (field len (const u64 0))
+        (field cap c)
+        (field kstride (cast wrap u32 (sizeof K)))
+        (field vstride (cast wrap u32 (sizeof V)))
+        (field flags (const u32 0)))))
+
+  (fn len_h
+    (doc "live entry count from a bytes gmap handle; 0 for an invalid or corrupted header")
+    (type-params (K V))
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call (inst valid K V) h))
+      (do (return (const u64 0)))
+      (do))
+    (return (bytes.load_u64_le h (const u64 16) (const u64 0))))
+
+  (fn capacity_h
+    (doc "slot capacity from a bytes gmap handle; 0 for an invalid or corrupted header")
+    (type-params (K V))
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call (inst valid K V) h))
+      (do (return (const u64 0)))
+      (do))
+    (return (bytes.load_u64_le h (const u64 8) (const u64 0))))
+
+  (fn len
+    (doc "number of live keys in the map; invalid handle returns 0")
+    (type-params (K V))
+    (params (v (GMap K V))) (ret u64) (effects alloc)
+    (let h (get v buf))
+    (drop v)
+    (return (call (inst len_h K V) h)))
+
+  (fn capacity
+    (doc "current slot capacity of the map; invalid handle returns 0")
+    (type-params (K V))
+    (params (v (GMap K V))) (ret u64) (effects alloc)
+    (let h (get v buf))
+    (drop v)
+    (return (call (inst capacity_h K V) h)))
+
+  (fn contains_h
+    (doc "true when key is present in a bytes gmap handle; false for invalid, corrupted, stride-mismatched or absent keys without calling hash or eq on invalid paths")
+    (type-params (K V))
+    (params
+      (h i64)
+      (key K)
+      (hash (fn (params K) (ret u64) (effects)))
+      (eq (fn (params K K) (ret bool) (effects))))
+    (ret bool) (effects alloc)
+    (if (not (call (inst valid K V) h))
+      (do (drop key) (return (const bool false)))
+      (do))
+    (let cap (bytes.load_u64_le h (const u64 8) (const u64 0)))
+    (let hv (call.fn hash key))
+    (let slot
+      (call (inst find_slot K) h cap hv key eq))
+    (return (ne slot cap)))
+
+  (fn contains
+    (doc "true when key is present in the map; consumes v and key; false for invalid, corrupted, mismatched or absent keys without touching slots on invalid paths")
+    (type-params (K V))
+    (params
+      (v (GMap K V))
+      (key K)
+      (hash (fn (params K) (ret u64) (effects)))
+      (eq (fn (params K K) (ret bool) (effects))))
+    (ret bool) (effects alloc)
+    (let h (get v buf))
+    (let vlen (get v len))
+    (let vcap (get v cap))
+    (let vks (get v kstride))
+    (let vvs (get v vstride))
+    (let vflags (get v flags))
+    (if (not (call (inst valid K V) h))
+      (do (drop key) (drop v) (return (const bool false)))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 16) (const u64 0)) vlen)
+      (do (drop key) (drop v) (return (const bool false)))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 8) (const u64 0)) vcap)
+      (do (drop key) (drop v) (return (const bool false)))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 32) (const u64 0))
+            (cast wrap u64 vks))
+      (do (drop key) (drop v) (return (const bool false)))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 36) (const u64 0))
+            (cast wrap u64 vvs))
+      (do (drop key) (drop v) (return (const bool false)))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 40) (const u64 0))
+            (cast wrap u64 vflags))
+      (do (drop key) (drop v) (return (const bool false)))
+      (do))
+    (let hv (call.fn hash key))
+    (let slot
+      (call (inst find_slot K) h vcap hv key eq))
+    (drop v)
+    (return (ne slot vcap)))
+
+  (fn get_or_h
+    (doc "look up key in a bytes gmap handle and return its value, or fallback for invalid, corrupted, mismatched or missing keys; does not consume a struct")
+    (type-params (K V))
+    (params
+      (h i64)
+      (key K)
+      (fallback V)
+      (hash (fn (params K) (ret u64) (effects)))
+      (eq (fn (params K K) (ret bool) (effects))))
+    (ret V) (effects alloc)
+    (if (not (call (inst valid K V) h))
+      (do (drop key) (return fallback))
+      (do))
+    (let cap (bytes.load_u64_le h (const u64 8) (const u64 0)))
+    (let hv (call.fn hash key))
+    (let slot
+      (call (inst find_slot K) h cap hv key eq))
+    (if (eq slot cap)
+      (do (return fallback))
+      (do))
+    (let off (call slot_off slot))
+    (let val (call (inst load_val V) h (add off (const u64 16))))
+    (drop fallback)
+    (return val))
+
+  (fn get_or
+    (doc "look up key in the map and return its value, or fallback for invalid, corrupted, mismatched or missing keys; consumes v, key and fallback exactly once")
+    (type-params (K V))
+    (params
+      (v (GMap K V))
+      (key K)
+      (fallback V)
+      (hash (fn (params K) (ret u64) (effects)))
+      (eq (fn (params K K) (ret bool) (effects))))
+    (ret V) (effects alloc)
+    (let h (get v buf))
+    (let vlen (get v len))
+    (let vcap (get v cap))
+    (let vks (get v kstride))
+    (let vvs (get v vstride))
+    (let vflags (get v flags))
+    (if (not (call (inst valid K V) h))
+      (do (drop key) (drop v) (return fallback))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 16) (const u64 0)) vlen)
+      (do (drop key) (drop v) (return fallback))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 8) (const u64 0)) vcap)
+      (do (drop key) (drop v) (return fallback))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 32) (const u64 0))
+            (cast wrap u64 vks))
+      (do (drop key) (drop v) (return fallback))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 36) (const u64 0))
+            (cast wrap u64 vvs))
+      (do (drop key) (drop v) (return fallback))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 40) (const u64 0))
+            (cast wrap u64 vflags))
+      (do (drop key) (drop v) (return fallback))
+      (do))
+    (let hv (call.fn hash key))
+    (let slot
+      (call (inst find_slot K) h vcap hv key eq))
+    (if (eq slot vcap)
+      (do (drop v) (return fallback))
+      (do))
+    (let off (call slot_off slot))
+    (let val (call (inst load_val V) h (add off (const u64 16))))
+    (drop fallback)
+    (drop v)
+    (return val))
+
+  (fn put
+    (doc "insert or overwrite key with value at fixed capacity, returning GMapPut<K, V>; overwrites existing keys without a load check, fails new-key inserts at the 70% load threshold or when no slot is usable, and leaves the buffer byte-identical on failure")
+    (type-params (K V))
+    (params
+      (v (GMap K V))
+      (key K)
+      (value V)
+      (hash (fn (params K) (ret u64) (effects)))
+      (eq (fn (params K K) (ret bool) (effects))))
+    (ret (GMapPut K V))
+    (effects alloc)
+    (let h (get v buf))
+    (let vlen (get v len))
+    (let vcap (get v cap))
+    (let vks (get v kstride))
+    (let vvs (get v vstride))
+    (let vflags (get v flags))
+    (if (not (call (inst valid K V) h))
+      (do
+        (drop key)
+        (drop value)
+        (return
+          (make (GMapPut K V)
+            (field map v)
+            (field ok (const bool false))
+            (field had (const bool false))
+            (field old (cast wrap V (const u64 0))))))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 16) (const u64 0)) vlen)
+      (do
+        (drop key)
+        (drop value)
+        (return
+          (make (GMapPut K V)
+            (field map v)
+            (field ok (const bool false))
+            (field had (const bool false))
+            (field old (cast wrap V (const u64 0))))))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 8) (const u64 0)) vcap)
+      (do
+        (drop key)
+        (drop value)
+        (return
+          (make (GMapPut K V)
+            (field map v)
+            (field ok (const bool false))
+            (field had (const bool false))
+            (field old (cast wrap V (const u64 0))))))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 32) (const u64 0))
+            (cast wrap u64 vks))
+      (do
+        (drop key)
+        (drop value)
+        (return
+          (make (GMapPut K V)
+            (field map v)
+            (field ok (const bool false))
+            (field had (const bool false))
+            (field old (cast wrap V (const u64 0))))))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 36) (const u64 0))
+            (cast wrap u64 vvs))
+      (do
+        (drop key)
+        (drop value)
+        (return
+          (make (GMapPut K V)
+            (field map v)
+            (field ok (const bool false))
+            (field had (const bool false))
+            (field old (cast wrap V (const u64 0))))))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 40) (const u64 0))
+            (cast wrap u64 vflags))
+      (do
+        (drop key)
+        (drop value)
+        (return
+          (make (GMapPut K V)
+            (field map v)
+            (field ok (const bool false))
+            (field had (const bool false))
+            (field old (cast wrap V (const u64 0))))))
+      (do))
+    (let cnt (bytes.load_u64_le h (const u64 16) (const u64 0)))
+    (let tombs (bytes.load_u64_le h (const u64 24) (const u64 0)))
+    (let hv (call.fn hash key))
+    (let slot
+      (call (inst find_insert_slot K) h vcap hv key eq))
+    (if (eq slot vcap)
+      (do
+        (drop key)
+        (drop value)
+        (return
+          (make (GMapPut K V)
+            (field map v)
+            (field ok (const bool false))
+            (field had (const bool false))
+            (field old (cast wrap V (const u64 0))))))
+      (do))
+    (let off (call slot_off slot))
+    (let st (bytes.load_u32_le h off (const u64 0)))
+    (if (eq st (const u64 1))
+      (do
+        (let old (call (inst load_val V) h (add off (const u64 16))))
+        (if (not
+              (call (inst store_val V) h (add off (const u64 16)) value))
+          (do
+            (drop key)
+            (drop old)
+            (return
+              (make (GMapPut K V)
+                (field map v)
+                (field ok (const bool false))
+                (field had (const bool false))
+                (field old (cast wrap V (const u64 0))))))
+          (do))
+        (drop key)
+        (drop v)
+        (return
+          (make (GMapPut K V)
+            (field map
+              (make (GMap K V)
+                (field buf h)
+                (field len cnt)
+                (field cap vcap)
+                (field kstride vks)
+                (field vstride vvs)
+                (field flags vflags)))
+            (field ok (const bool true))
+            (field had (const bool true))
+            (field old old))))
+      (do))
+    (if (ge (mul (add cnt tombs) (const u64 10))
+            (mul vcap (const u64 7)))
+      (do
+        (drop key)
+        (drop value)
+        (return
+          (make (GMapPut K V)
+            (field map v)
+            (field ok (const bool false))
+            (field had (const bool false))
+            (field old (cast wrap V (const u64 0))))))
+      (do))
+    (if (not (call (inst store_slot K V) h slot key value))
+      (do
+        (return
+          (make (GMapPut K V)
+            (field map v)
+            (field ok (const bool false))
+            (field had (const bool false))
+            (field old (cast wrap V (const u64 0))))))
+      (do))
+    (let nlen (add cnt (const u64 1)))
+    (let ntomb
+      (if (and (eq st (const u64 2)) (gt tombs (const u64 0)))
+        (sub tombs (const u64 1))
+        tombs))
+    (if (ne ntomb tombs)
+      (do
+        (if (not (bytes.store_u64_le h (const u64 24) ntomb))
+          (do
+            (return
+              (make (GMapPut K V)
+                (field map v)
+                (field ok (const bool false))
+                (field had (const bool false))
+                (field old (cast wrap V (const u64 0))))))
+          (do)))
+      (do))
+    (if (not (bytes.store_u64_le h (const u64 16) nlen))
+      (do
+        (return
+          (make (GMapPut K V)
+            (field map v)
+            (field ok (const bool false))
+            (field had (const bool false))
+            (field old (cast wrap V (const u64 0))))))
+      (do))
+    (drop v)
+    (return
+      (make (GMapPut K V)
+        (field map
+          (make (GMap K V)
+            (field buf h)
+            (field len nlen)
+            (field cap vcap)
+            (field kstride vks)
+            (field vstride vvs)
+            (field flags vflags)))
+        (field ok (const bool true))
+        (field had (const bool false))
+        (field old (cast wrap V (const u64 0))))))
+
+  (fn free
+    (doc "release the map backing buffer once when valid; invalid handles are a safe no-op")
+    (type-params (K V))
+    (params (v (GMap K V))) (ret unit) (effects alloc)
+    (let h (get v buf))
+    (drop v)
+    (if (call (inst valid K V) h)
+      (do (bytes.free h))
+      (do))
+    (return (const unit)))
+)
