@@ -43,6 +43,25 @@
     (variant err (field offset u64))
     (variant err_invalid_handle))
 
+  ; RFC 6902 JSON Patch / RFC 7396 JSON Merge Patch status. Applying a patch is
+  ; atomic: on any error variant the target DOM handle is left unchanged.
+  (type enum patch_status
+    (variant ok)
+    (variant err_invalid_handle)
+    (variant err_invalid_pointer)
+    (variant err_invalid_patch)
+    (variant err_missing)
+    (variant err_type_mismatch)
+    (variant err_invalid_index)
+    (variant err_index_out_of_range)
+    (variant err_test_failed)
+    (variant err_invalid_value))
+
+  ; Internal parent+final-token resolver result.
+  (type enum patch_target
+    (variant ok (field parent i64) (field token string))
+    (variant err (field code i64)))
+
   (fn hex_digit
     (params (n u32)) (ret u32) (effects alloc)
     (if (lt n (const u32 10)) (do (return (add (const u32 48) n))) (do))
@@ -4135,5 +4154,1314 @@
     (params (h i64) (indent u32) (fallback string)) (ret string) (effects alloc)
     (if (gt (cast wrap u64 indent) (const u64 8)) (do (return fallback)) (do))
     (return (call dom_serialize_native h (const bool true) (cast wrap u64 indent) fallback)))
+
+  ; ---- RFC 6902 JSON Patch and RFC 7396 JSON Merge Patch ----
+  ; Internal error codes (negative):
+  ; -2001 invalid handle, -2002 invalid pointer, -2003 missing,
+  ; -2004 type mismatch, -2005 invalid index, -2006 index out of range,
+  ; -2007 invalid patch operation, -2008 test failed, -2009 invalid value.
+
+  (fn patch_status_from_code
+    (params (c i64)) (ret patch_status) (effects alloc)
+    (if (eq c (const i64 0)) (do (return (make patch_status ok))) (do))
+    (if (eq c (const i64 -2001)) (do (return (make patch_status err_invalid_handle))) (do))
+    (if (eq c (const i64 -2002)) (do (return (make patch_status err_invalid_pointer))) (do))
+    (if (eq c (const i64 -2003)) (do (return (make patch_status err_missing))) (do))
+    (if (eq c (const i64 -2004)) (do (return (make patch_status err_type_mismatch))) (do))
+    (if (eq c (const i64 -2005)) (do (return (make patch_status err_invalid_index))) (do))
+    (if (eq c (const i64 -2006)) (do (return (make patch_status err_index_out_of_range))) (do))
+    (if (eq c (const i64 -2007)) (do (return (make patch_status err_invalid_patch))) (do))
+    (if (eq c (const i64 -2008)) (do (return (make patch_status err_test_failed))) (do))
+    (return (make patch_status err_invalid_value)))
+
+  (fn patch_node_kind
+    (inline)
+    (params (h i64) (node i64)) (ret u32) (effects alloc)
+    (return (band (call node_word h node (const u64 0)) (const u32 7))))
+
+  (fn patch_key_text
+    (params (h i64) (node i64)) (ret string) (effects alloc)
+    (let koff (call node_word h node (const u64 1)))
+    (if (ne (band koff (const u32 2147483648)) (const u32 0)) (do
+      (let kbase (band koff (const u32 2147483647)))
+      (let ksh (call src_handle_of h))
+      (let klen (vec.get_u32 ksh (sub (cast wrap u64 kbase) (const u64 4)) (const u32 0)))
+      (return (vec.slice_to_string_u32 ksh (cast wrap u64 kbase) (cast wrap u64 klen)))) (do))
+    (let kpid (call source_pin_of h))
+    (let ksrc (str.pinned kpid))
+    (let kstart (cast wrap u64 koff))
+    (let klimit (cast wrap u64 (vec.get_u32 h (const u64 3) (const u32 0))))
+    (let kp kstart)
+    (while (and (lt kp klimit)
+                (ne (str.byte_at ksrc kp) (const u8 34))) (do
+      (set kp (add kp (const u64 1)))))
+    (return (str.slice ksrc kstart (sub kp kstart))))
+
+  (fn patch_node_text
+    (params (h i64) (node i64)) (ret string) (effects alloc)
+    (let toff (call node_word h node (const u64 2)))
+    (let tlen (call node_word h node (const u64 3)))
+    (if (ne (band toff (const u32 2147483648)) (const u32 0)) (do
+      (let tsh (call src_handle_of h))
+      (let tbase (band toff (const u32 2147483647)))
+      (return (vec.slice_to_string_u32 tsh (cast wrap u64 tbase) (cast wrap u64 tlen)))) (do))
+    (let tpid (call source_pin_of h))
+    (let tsrc (str.pinned tpid))
+    (return (str.slice tsrc (cast wrap u64 toff) (cast wrap u64 tlen))))
+
+  (fn patch_find_key
+    (params (h i64) (obj i64) (key string)) (ret i64) (effects alloc)
+    (let fsh (call src_handle_of h))
+    (let fsrc (str.pinned (call source_pin_of h)))
+    (return (call find_member h fsrc fsh obj key (const i64 0)
+              (cast wrap i64 (str.len key)))))
+
+  (fn patch_number_canon
+    (doc "normalize a valid JSON number literal to exact canonical decimal digits+exponent form for numeric equality")
+    (params (tok string)) (ret string) (effects alloc)
+    (let tok_n (str.len tok))
+    (if (eq tok_n (const u64 0))
+      (do (return "0"))
+      (do))
+    (let tok_i (const u64 0))
+    (let tok_neg (const bool false))
+    (if (eq (str.byte_at tok (const u64 0)) (const u8 45))
+      (do
+        (set tok_neg (const bool true))
+        (set tok_i (const u64 1)))
+      (do))
+    (let dig (bytes.new (add tok_n (const u64 16))))
+    (if (le dig (const i64 0))
+      (do (return tok))
+      (do))
+    (let frac (const u64 0))
+    (let seen_dot (const bool false))
+    (let ok (const bool true))
+    (let scan (const bool true))
+    (while (and ok (and scan (lt tok_i tok_n)))
+      (do
+        (let tc (str.byte_at tok tok_i))
+        (if (eq tc (const u8 46))
+          (do
+            (set seen_dot (const bool true))
+            (set tok_i (add tok_i (const u64 1))))
+          (do
+            (if (or (eq tc (const u8 101)) (eq tc (const u8 69)))
+              (do (set scan (const bool false)))
+              (do
+                (if (and (ge tc (const u8 48)) (le tc (const u8 57)))
+                  (do
+                    (set ok (bytes.append_u8 dig (cast wrap u32 tc)))
+                    (if seen_dot
+                      (do (set frac (add frac (const u64 1))))
+                      (do))
+                    (set tok_i (add tok_i (const u64 1))))
+                  (do (set ok (const bool false))))))))))
+    (let expv (const i64 0))
+    (let expneg (const bool false))
+    (if (and ok (lt tok_i tok_n))
+      (do
+        (let ec0 (str.byte_at tok tok_i))
+        (if (or (eq ec0 (const u8 101)) (eq ec0 (const u8 69)))
+          (do
+            (set tok_i (add tok_i (const u64 1)))
+            (if (lt tok_i tok_n)
+              (do
+                (let ec1 (str.byte_at tok tok_i))
+                (if (or (eq ec1 (const u8 43)) (eq ec1 (const u8 45)))
+                  (do
+                    (if (eq ec1 (const u8 45))
+                      (do (set expneg (const bool true)))
+                      (do))
+                    (set tok_i (add tok_i (const u64 1))))
+                  (do)))
+              (do (set ok (const bool false))))
+            (if (ge tok_i tok_n)
+              (do (set ok (const bool false)))
+              (do))
+            (while (and ok (lt tok_i tok_n))
+              (do
+                (let ec2 (str.byte_at tok tok_i))
+                (if (and (ge ec2 (const u8 48)) (le ec2 (const u8 57)))
+                  (do
+                    (if (lt expv (const i64 1000000000000000))
+                      (do
+                        (set expv (add (mul expv (const i64 10))
+                                       (cast wrap i64 (sub ec2 (const u8 48))))))
+                      (do))
+                    (set tok_i (add tok_i (const u64 1))))
+                  (do (set ok (const bool false)))))))
+          (do (set ok (const bool false)))))
+      (do))
+    (let out "0")
+    (let dlen (bytes.len dig))
+    (let lead (const u64 0))
+    (while (and (lt lead dlen)
+                (eq (bytes.get_u8 dig lead (const u32 0)) (const u32 48)))
+      (do (set lead (add lead (const u64 1)))))
+    (if (and ok (lt lead dlen))
+      (do
+        (let dend dlen)
+        (while (and (gt dend lead)
+                    (eq (bytes.get_u8 dig (sub dend (const u64 1)) (const u32 0)) (const u32 48)))
+          (do (set dend (sub dend (const u64 1)))))
+        (let trail (sub dlen dend))
+        (let expl (if expneg (sub (const i64 0) expv) expv))
+        (let exp10 (add (sub expl (cast wrap i64 frac)) (cast wrap i64 trail)))
+        (let ds (bytes.slice_to_string dig lead (sub dend lead)))
+        (set out (str.concat ds (str.concat "e" (str.from_i64 exp10))))
+        (if tok_neg
+          (do (set out (str.concat "-" out)))
+          (do)))
+      (do))
+    (bytes.free dig)
+    (if (not ok)
+      (do (return tok))
+      (do))
+    (return out))
+
+  (fn patch_node_number_canon
+    (params (h i64) (node i64)) (ret string) (effects alloc)
+    (let nkf (call node_word h node (const u64 0)))
+    (let nkind (band nkf (const u32 7)))
+    (if (eq nkind (const u32 3)) (do
+      (let nlo (call node_word h node (const u64 2)))
+      (let nhi (call node_word h node (const u64 3)))
+      (let nraw (bor (cast wrap u64 nlo) (shl (cast wrap u64 nhi) (const u64 32))))
+      (if (ne (band nkf (const u32 16)) (const u32 0)) (do
+        (return (call patch_number_canon (str.from_i64 (cast wrap i64 nraw))))) (do))
+      (return (call patch_number_canon (str.from_u64 nraw)))) (do))
+    (return (call patch_number_canon (call patch_node_text h node))))
+
+  (fn patch_value_equal
+    (params (eq_h1 i64) (eq_n1 i64) (eq_h2 i64) (eq_n2 i64)) (ret bool) (effects alloc)
+    (if (or (not (call valid_handle_native eq_h1))
+            (not (call valid_handle_native eq_h2)))
+      (do (return (const bool false)))
+      (do))
+    (if (or (lt eq_n1 (const i64 0))
+            (or (ge eq_n1 (call node_total eq_h1))
+                (or (lt eq_n2 (const i64 0))
+                    (ge eq_n2 (call node_total eq_h2)))))
+      (do (return (const bool false)))
+      (do))
+    (let est (vec.new_u32 (const u64 64)))
+    (if (le est (const i64 0))
+      (do (return (const bool false)))
+      (do))
+    (let eok (vec.append_u32_2 est (cast wrap u32 eq_n1) (cast wrap u32 eq_n2)))
+    (let esrc2 (str.pinned (call source_pin_of eq_h2)))
+    (let esh2 (call src_handle_of eq_h2))
+    (let ea (const i64 0))
+    (let eb (const i64 0))
+    (let ek1 (const u32 0))
+    (let ek2 (const u32 0))
+    (let ekf1 (const u32 0))
+    (let ekf2 (const u32 0))
+    (let ec1 (const u64 0))
+    (let ec2 (const u64 0))
+    (let ex1 (const i64 0))
+    (let ex2 (const i64 0))
+    (let eidx (const u64 0))
+    (let ekey "")
+    (let ey2 (const i64 0))
+    (let epa (const bool true))
+    (while (and eok (gt (vec.len_u32 est) (const u64 0)))
+      (do
+        (let eslen (vec.len_u32 est))
+        (let ewa (vec.get_u32 est (sub eslen (const u64 2)) (const u32 0)))
+        (let ewb (vec.get_u32 est (sub eslen (const u64 1)) (const u32 0)))
+        (let epop (vec.set_len_u32 est (sub eslen (const u64 2))))
+        (drop epop)
+        (set ea (cast wrap i64 ewa))
+        (set eb (cast wrap i64 ewb))
+        (set ekf1 (call node_word eq_h1 ea (const u64 0)))
+        (set ek1 (band ekf1 (const u32 7)))
+        (set ekf2 (call node_word eq_h2 eb (const u64 0)))
+        (set ek2 (band ekf2 (const u32 7)))
+        (if (or (lt ek1 (const u32 1))
+                (or (gt ek1 (const u32 7))
+                    (or (lt ek2 (const u32 1)) (gt ek2 (const u32 7)))))
+          (do (set eok (const bool false)))
+          (do))
+        (if (and eok (eq ek1 ek2))
+          (do
+            (if (eq ek1 (const u32 2))
+              (do
+                (if (ne (call node_word eq_h1 ea (const u64 2))
+                        (call node_word eq_h2 eb (const u64 2)))
+                  (do (set eok (const bool false)))
+                  (do)))
+              (do))
+            (if (eq ek1 (const u32 3))
+              (do
+                (if (or (ne (band ekf1 (const u32 16)) (band ekf2 (const u32 16)))
+                        (or (ne (call node_word eq_h1 ea (const u64 2))
+                                (call node_word eq_h2 eb (const u64 2)))
+                            (ne (call node_word eq_h1 ea (const u64 3))
+                                (call node_word eq_h2 eb (const u64 3)))))
+                  (do (set eok (const bool false)))
+                  (do)))
+              (do))
+            (if (eq ek1 (const u32 4))
+              (do
+                (if (not (str.eq (call patch_node_number_canon eq_h1 ea)
+                                 (call patch_node_number_canon eq_h2 eb)))
+                  (do (set eok (const bool false)))
+                  (do)))
+              (do))
+            (if (eq ek1 (const u32 5))
+              (do
+                (if (not (str.eq (call patch_node_text eq_h1 ea)
+                                 (call patch_node_text eq_h2 eb)))
+                  (do (set eok (const bool false)))
+                  (do)))
+              (do))
+            (if (eq ek1 (const u32 6))
+              (do
+                (set ec1 (cast wrap u64 (call node_word eq_h1 ea (const u64 3))))
+                (set ec2 (cast wrap u64 (call node_word eq_h2 eb (const u64 3))))
+                (if (ne ec1 ec2)
+                  (do (set eok (const bool false)))
+                  (do
+                    (set ex1 (add ea (const i64 1)))
+                    (set ex2 (add eb (const i64 1)))
+                    (set eidx (const u64 0))
+                    (while (and eok (lt eidx ec1))
+                      (do
+                        (set epa (vec.append_u32_2 est
+                                   (cast wrap u32 ex1) (cast wrap u32 ex2)))
+                        (if (not epa)
+                          (do (set eok (const bool false)))
+                          (do))
+                        (set ex1 (call next_sibling eq_h1 ex1))
+                        (set ex2 (call next_sibling eq_h2 ex2))
+                        (set eidx (add eidx (const u64 1))))))))
+              (do))
+            (if (eq ek1 (const u32 7))
+              (do
+                (set ec1 (cast wrap u64 (call node_word eq_h1 ea (const u64 3))))
+                (set ec2 (cast wrap u64 (call node_word eq_h2 eb (const u64 3))))
+                (if (ne ec1 ec2)
+                  (do (set eok (const bool false)))
+                  (do
+                    (set ex1 (add ea (const i64 1)))
+                    (set eidx (const u64 0))
+                    (while (and eok (lt eidx ec1))
+                      (do
+                        (set ekey (call patch_key_text eq_h1 ex1))
+                        (set ey2 (call find_member eq_h2 esrc2 esh2 eb ekey
+                                    (const i64 0) (cast wrap i64 (str.len ekey))))
+                        (if (lt ey2 (const i64 0))
+                          (do (set eok (const bool false)))
+                          (do
+                            (set epa (vec.append_u32_2 est
+                                       (cast wrap u32 ex1) (cast wrap u32 ey2)))
+                            (if (not epa)
+                              (do (set eok (const bool false)))
+                              (do))))
+                        (set ex1 (call next_sibling eq_h1 ex1))
+                        (set eidx (add eidx (const u64 1))))))))
+              (do)))
+          (do))
+        (if (and eok (ne ek1 ek2))
+          (do
+            (if (or (and (eq ek1 (const u32 3)) (eq ek2 (const u32 4)))
+                    (and (eq ek1 (const u32 4)) (eq ek2 (const u32 3))))
+              (do
+                (if (not (str.eq (call patch_node_number_canon eq_h1 ea)
+                                 (call patch_node_number_canon eq_h2 eb)))
+                  (do (set eok (const bool false)))
+                  (do)))
+              (do (set eok (const bool false)))))
+          (do))))
+    (vec.free_u32 est)
+    (return eok))
+
+  (fn patch_parse_index
+    (params (tok string)) (ret i64) (effects alloc)
+    (let pn (str.len tok))
+    (if (eq pn (const u64 0)) (do (return (const i64 -2005))) (do))
+    (let pc0 (str.byte_at tok (const u64 0)))
+    (if (or (lt pc0 (const u8 48)) (gt pc0 (const u8 57)))
+      (do (return (const i64 -2005))) (do))
+    (if (and (gt pn (const u64 1)) (eq pc0 (const u8 48)))
+      (do (return (const i64 -2005))) (do))
+    (let pi (const u64 0))
+    (let pidx (const u64 0))
+    (let pover (const bool false))
+    (let pc (const u8 0))
+    (let pdigit (const u64 0))
+    (while (lt pi pn) (do
+      (set pc (str.byte_at tok pi))
+      (if (or (lt pc (const u8 48)) (gt pc (const u8 57)))
+        (do (return (const i64 -2005))) (do))
+      (if (not pover) (do
+        (set pdigit (cast wrap u64 (sub pc (const u8 48))))
+        (if (or (gt pidx (const u64 1844674407370955161))
+                (and (eq pidx (const u64 1844674407370955161))
+                     (gt pdigit (const u64 5))))
+          (do (set pover (const bool true))) (do
+          (set pidx (add (mul pidx (const u64 10)) pdigit)))))
+        (do))
+      (set pi (add pi (const u64 1)))))
+    (if (or pover (gt pidx (const u64 9223372036854775807)))
+      (do (return (const i64 -2006))) (do))
+    (return (cast wrap i64 pidx)))
+
+  (fn patch_resolve_node
+    (params (rh i64) (rptr string)) (ret i64) (effects alloc)
+    (if (not (call valid_handle_native rh)) (do (return (const i64 -2001))) (do))
+    (if (not (call pointer_valid_native rptr)) (do (return (const i64 -2002))) (do))
+    (if (not (call str_valid_utf8 rptr)) (do (return (const i64 -2002))) (do))
+    (let rnode (cast wrap i64 (vec.get_u32 rh (const u64 4) (const u32 0))))
+    (let rplen (cast wrap i64 (str.len rptr)))
+    (if (eq rplen (const i64 0)) (do (return rnode)) (do))
+    (let rsh (call src_handle_of rh))
+    (let rsrc (str.pinned (call source_pin_of rh)))
+    (let rstart (const i64 1))
+    (let rslash (const i64 0))
+    (let rseg (const i64 0))
+    (let rkind (const u32 0))
+    (let rkey "")
+    (let rchild (const i64 -1))
+    (let rtoken "")
+    (let ridx (const i64 0))
+    (let rcnt (const i64 0))
+    (let rk (const i64 0))
+    (let rdone (const bool false))
+    (while (not rdone) (do
+      (set rslash (call next_slash_or_end_native rptr rstart rplen))
+      (set rseg (sub rslash rstart))
+      (set rkind (call patch_node_kind rh rnode))
+      (if (eq rkind (const u32 7)) (do
+        (set rkey (call pointer_unescape_or
+                    (str.slice rptr (cast wrap u64 rstart) (cast wrap u64 rseg)) ""))
+        (set rchild (call find_member rh rsrc rsh rnode rkey (const i64 0)
+                       (cast wrap i64 (str.len rkey))))
+        (if (lt rchild (const i64 0)) (do (return (const i64 -2003))) (do))
+        (set rnode rchild)) (do))
+      (if (eq rkind (const u32 6)) (do
+        (set rtoken (str.slice rptr (cast wrap u64 rstart) (cast wrap u64 rseg)))
+        (if (and (eq (str.len rtoken) (const u64 1))
+                 (eq (str.byte_at rtoken (const u64 0)) (const u8 45)))
+          (do (return (const i64 -2003))) (do))
+        (set ridx (call patch_parse_index rtoken))
+        (if (lt ridx (const i64 0)) (do (return ridx)) (do))
+        (set rcnt (cast wrap i64 (call node_word rh rnode (const u64 3))))
+        (if (ge ridx rcnt) (do (return (const i64 -2006))) (do))
+        (set rchild (add rnode (const i64 1)))
+        (set rk (const i64 0))
+        (while (lt rk ridx) (do
+          (set rchild (call next_sibling rh rchild))
+          (set rk (add rk (const i64 1)))))
+        (set rnode rchild)) (do))
+      (if (and (ne rkind (const u32 6)) (ne rkind (const u32 7)))
+        (do (return (const i64 -2004))) (do))
+      (if (eq rslash rplen) (do
+        (set rdone (const bool true))) (do
+        (set rstart (add rslash (const i64 1)))))))
+    (return rnode))
+
+  (fn patch_resolve_parent
+    (params (uh i64) (uptr string)) (ret patch_target) (effects alloc)
+    (if (not (call valid_handle_native uh))
+      (do (return (make patch_target err (field code (const i64 -2001))))) (do))
+    (if (not (call pointer_valid_native uptr))
+      (do (return (make patch_target err (field code (const i64 -2002))))) (do))
+    (if (not (call str_valid_utf8 uptr))
+      (do (return (make patch_target err (field code (const i64 -2002))))) (do))
+    (let uplen (cast wrap i64 (str.len uptr)))
+    (if (le uplen (const i64 0))
+      (do (return (make patch_target err (field code (const i64 -2002))))) (do))
+    (let ulast (call ptr_last_slash uptr uplen))
+    (if (lt ulast (const i64 0))
+      (do (return (make patch_target err (field code (const i64 -2002))))) (do))
+    (let uparent (const i64 0))
+    (if (eq ulast (const i64 0)) (do
+      (set uparent (cast wrap i64 (vec.get_u32 uh (const u64 4) (const u32 0))))) (do
+      (let uprefix (str.slice uptr (const u64 0) (cast wrap u64 ulast)))
+      (set uparent (call patch_resolve_node uh uprefix))
+      (if (lt uparent (const i64 0))
+        (do (return (make patch_target err (field code uparent)))) (do))))
+    (let upk (call patch_node_kind uh uparent))
+    (if (and (ne upk (const u32 6)) (ne upk (const u32 7)))
+      (do (return (make patch_target err (field code (const i64 -2004))))) (do))
+    (let utok (call pointer_unescape_or
+                (str.slice uptr (cast wrap u64 (add ulast (const i64 1)))
+                  (cast wrap u64 (sub uplen (add ulast (const i64 1))))) ""))
+    (return (make patch_target ok (field parent uparent) (field token utok))))
+
+  (fn patch_emit_value_compact
+    (params (eh i64) (enode i64) (eout i64)) (ret bool) (effects alloc)
+    (if (not (call valid_handle_native eh))
+      (do (return (const bool false)))
+      (do))
+    (let etotal (call node_total eh))
+    (if (or (lt enode (const i64 0)) (ge enode etotal))
+      (do (return (const bool false)))
+      (do))
+    (let esh (call src_handle_of eh))
+    (let esrc (str.pinned (call source_pin_of eh)))
+    (let est (vec.new_u32 (const u64 64)))
+    (if (le est (const i64 0))
+      (do (return (const bool false)))
+      (do))
+    (let eok (const bool true))
+    (let ekind (call patch_node_kind eh enode))
+    (if (and (ne ekind (const u32 6)) (ne ekind (const u32 7)))
+      (do
+        (set eok (call dom_emit_scalar eh esh esrc eout enode)))
+      (do
+        (let eopen (if (eq ekind (const u32 6)) (const u32 91) (const u32 123)))
+        (set eok (bytes.append_u8 eout eopen))
+        (if eok
+          (do
+            (let ecnt (call node_word eh enode (const u64 3)))
+            (set eok (vec.append_u32_4 est ekind
+                       (cast wrap u32 (add enode (const i64 1))) ecnt ecnt)))
+          (do))))
+    (while (and eok (gt (vec.len_u32 est) (const u64 0)))
+      (do
+        (let eslen (vec.len_u32 est))
+        (let ebase (sub eslen (const u64 4)))
+        (let efk (vec.get_u32 est ebase (const u32 0)))
+        (let enext (vec.get_u32 est (add ebase (const u64 1)) (const u32 0)))
+        (let erem (vec.get_u32 est (add ebase (const u64 2)) (const u32 0)))
+        (let etot (vec.get_u32 est (add ebase (const u64 3)) (const u32 0)))
+        (if (gt erem (const u32 0))
+          (do
+            (let echild (cast wrap i64 enext))
+            (let ens (call next_sibling eh echild))
+            (let es1 (vec.set_u32 est (add ebase (const u64 1)) (cast wrap u32 ens)))
+            (let es2 (vec.set_u32 est (add ebase (const u64 2)) (sub erem (const u32 1))))
+            (drop es1)
+            (drop es2)
+            (if (ne erem etot)
+              (do (set eok (bytes.append_u8 eout (const u32 44))))
+              (do))
+            (if (and eok (eq efk (const u32 7)))
+              (do
+                (set eok (call dom_emit_key eh esh esrc eout echild))
+                (if eok
+                  (do (set eok (bytes.append_u8 eout (const u32 58))))
+                  (do)))
+              (do))
+            (if eok
+              (do
+                (let eck (call patch_node_kind eh echild))
+                (if (or (eq eck (const u32 6)) (eq eck (const u32 7)))
+                  (do
+                    (let ecopen (if (eq eck (const u32 6)) (const u32 91) (const u32 123)))
+                    (set eok (bytes.append_u8 eout ecopen))
+                    (if eok
+                      (do
+                        (let ecc (call node_word eh echild (const u64 3)))
+                        (set eok (vec.append_u32_4 est eck
+                                   (cast wrap u32 (add echild (const i64 1))) ecc ecc)))
+                      (do)))
+                  (do
+                    (set eok (call dom_emit_scalar eh esh esrc eout echild)))))
+              (do)))
+          (do
+            (let eclose (if (eq efk (const u32 6)) (const u32 93) (const u32 125)))
+            (set eok (bytes.append_u8 eout eclose))
+            (let epop (vec.set_len_u32 est (sub eslen (const u64 4))))
+            (drop epop)))))
+    (vec.free_u32 est)
+    (return eok))
+
+  (fn patch_emit_normal_child
+    (params (nh i64) (nsh i64) (nsrc string) (nout i64) (nst i64)
+            (nchild i64) (npkind u32) (nwrote u32) (nmode u32) (nparent i64))
+    (ret bool) (effects alloc)
+    (let nok (const bool true))
+    (if (ne nwrote (const u32 0))
+      (do (set nok (bytes.append_u8 nout (const u32 44))))
+      (do))
+    (if (and nok (eq npkind (const u32 7)))
+      (do
+        (set nok (call dom_emit_key nh nsh nsrc nout nchild))
+        (if nok
+          (do (set nok (bytes.append_u8 nout (const u32 58))))
+          (do)))
+      (do))
+    (if nok
+      (do
+        (let nck (call patch_node_kind nh nchild))
+        (if (or (eq nck (const u32 6)) (eq nck (const u32 7)))
+          (do
+            (let nopen (if (eq nck (const u32 6)) (const u32 91) (const u32 123)))
+            (set nok (bytes.append_u8 nout nopen))
+            (if nok
+              (do
+                (let ncnt (call node_word nh nchild (const u64 3)))
+                (let napp (if (and (eq nmode (const u32 4)) (eq nchild nparent))
+                            (const u32 1) (const u32 0)))
+                (set nok (vec.append_u32_5 nst nck
+                            (cast wrap u32 (add nchild (const i64 1)))
+                            ncnt (const u32 0) napp)))
+              (do)))
+          (do
+            (set nok (call dom_emit_scalar nh nsh nsrc nout nchild)))))
+      (do))
+    (return nok))
+
+  (fn patch_emit_append_child
+    (params (ah i64) (ash i64) (asrc string) (aout i64) (avh i64) (avnode i64)
+            (afkind u32) (awrote u32) (akey string))
+    (ret bool) (effects alloc)
+    (let aok (const bool true))
+    (if (ne awrote (const u32 0))
+      (do (set aok (bytes.append_u8 aout (const u32 44))))
+      (do))
+    (if (and aok (eq afkind (const u32 7)))
+      (do
+        (set aok (call dom_emit_json_string aout akey))
+        (if aok
+          (do (set aok (bytes.append_u8 aout (const u32 58))))
+          (do)))
+      (do))
+    (if aok
+      (do (set aok (call patch_emit_value_compact avh avnode aout)))
+      (do))
+    (return aok))
+
+  (fn patch_emit_replaced_child
+    (params (rh i64) (rsh i64) (rsrc string) (rout i64) (rchild i64)
+            (rpkind u32) (rwrote u32) (rvh i64) (rvnode i64))
+    (ret bool) (effects alloc)
+    (let rok (const bool true))
+    (if (ne rwrote (const u32 0))
+      (do (set rok (bytes.append_u8 rout (const u32 44))))
+      (do))
+    (if (and rok (eq rpkind (const u32 7)))
+      (do
+        (set rok (call dom_emit_key rh rsh rsrc rout rchild))
+        (if rok
+          (do (set rok (bytes.append_u8 rout (const u32 58))))
+          (do)))
+      (do))
+    (if rok
+      (do (set rok (call patch_emit_value_compact rvh rvnode rout)))
+      (do))
+    (return rok))
+
+  (fn patch_serialize_edit
+    (params (sh_h i64) (smode u32) (starget i64) (sparent i64)
+            (svh i64) (svnode i64) (skey string)) (ret string) (effects alloc)
+    (if (not (call valid_handle_native sh_h))
+      (do (return ""))
+      (do))
+    (if (not (call valid_handle_native svh))
+      (do (return ""))
+      (do))
+    (let shtotal (call node_total sh_h))
+    (let svtotal (call node_total svh))
+    (if (or (lt svnode (const i64 0)) (ge svnode svtotal))
+      (do (return ""))
+      (do))
+    (if (eq smode (const u32 5))
+      (do
+        (let svout (bytes.new (const u64 64)))
+        (if (le svout (const i64 0))
+          (do (return ""))
+          (do))
+        (let svok (call patch_emit_value_compact svh svnode svout))
+        (let svtxt "")
+        (if svok
+          (do (set svtxt (bytes.take_string svout)))
+          (do))
+        (bytes.free svout)
+        (return svtxt))
+      (do))
+    (if (or (eq smode (const u32 1))
+            (or (eq smode (const u32 2)) (eq smode (const u32 3))))
+      (do
+        (if (or (lt starget (const i64 0)) (ge starget shtotal))
+          (do (return ""))
+          (do)))
+      (do))
+    (if (eq smode (const u32 4))
+      (do
+        (if (or (lt sparent (const i64 0)) (ge sparent shtotal))
+          (do (return ""))
+          (do))
+        (let spkind (call patch_node_kind sh_h sparent))
+        (if (and (ne spkind (const u32 6)) (ne spkind (const u32 7)))
+          (do (return ""))
+          (do)))
+      (do))
+    (let sout (bytes.new (const u64 64)))
+    (if (le sout (const i64 0))
+      (do (return ""))
+      (do))
+    (let sst (vec.new_u32 (const u64 64)))
+    (if (le sst (const i64 0))
+      (do
+        (bytes.free sout)
+        (return ""))
+      (do))
+    (let sok (const bool true))
+    (let ssh (call src_handle_of sh_h))
+    (let ssrc (str.pinned (call source_pin_of sh_h)))
+    (let sroot (cast wrap i64 (vec.get_u32 sh_h (const u64 4) (const u32 0))))
+    (let srkind (call patch_node_kind sh_h sroot))
+    (if (or (eq srkind (const u32 6)) (eq srkind (const u32 7)))
+      (do
+        (let sropen (if (eq srkind (const u32 6)) (const u32 91) (const u32 123)))
+        (set sok (bytes.append_u8 sout sropen))
+        (if sok
+          (do
+            (let srcnt (call node_word sh_h sroot (const u64 3)))
+            (let srapp (if (and (eq smode (const u32 4)) (eq sparent sroot))
+                         (const u32 1) (const u32 0)))
+            (set sok (vec.append_u32_5 sst srkind
+                       (cast wrap u32 (add sroot (const i64 1)))
+                       srcnt (const u32 0) srapp)))
+          (do)))
+      (do
+        (set sok (call dom_emit_scalar sh_h ssh ssrc sout sroot))))
+    (while (and sok (gt (vec.len_u32 sst) (const u64 0)))
+      (do
+        (let sslen (vec.len_u32 sst))
+        (let sbase (sub sslen (const u64 5)))
+        (let sfk (vec.get_u32 sst sbase (const u32 0)))
+        (let snext (vec.get_u32 sst (add sbase (const u64 1)) (const u32 0)))
+        (let srem (vec.get_u32 sst (add sbase (const u64 2)) (const u32 0)))
+        (let swrote (vec.get_u32 sst (add sbase (const u64 3)) (const u32 0)))
+        (let sapp (vec.get_u32 sst (add sbase (const u64 4)) (const u32 0)))
+        (if (gt srem (const u32 0))
+          (do
+            (let schild (cast wrap i64 snext))
+            (let sns (call next_sibling sh_h schild))
+            (let sk1 (vec.set_u32 sst (add sbase (const u64 1)) (cast wrap u32 sns)))
+            (let sk2 (vec.set_u32 sst (add sbase (const u64 2)) (sub srem (const u32 1))))
+            (drop sk1)
+            (drop sk2)
+            (let sskip (const bool false))
+            (if (and (eq smode (const u32 2)) (eq schild starget))
+              (do (set sskip (const bool true)))
+              (do))
+            (if (and sok (and (not sskip)
+                              (and (eq smode (const u32 3)) (eq schild starget))))
+              (do
+                (if (ne swrote (const u32 0))
+                  (do (set sok (bytes.append_u8 sout (const u32 44))))
+                  (do))
+                (if sok
+                  (do (set sok (call patch_emit_value_compact svh svnode sout)))
+                  (do))
+                (if sok
+                  (do
+                    (let siw (vec.set_u32 sst (add sbase (const u64 3)) (const u32 1)))
+                    (drop siw)
+                    (set swrote (const u32 1)))
+                  (do)))
+              (do))
+            (if (and sok (and (not sskip)
+                              (and (eq smode (const u32 1)) (eq schild starget))))
+              (do
+                (set sok (call patch_emit_replaced_child sh_h ssh ssrc sout schild
+                            sfk swrote svh svnode))
+                (if sok
+                  (do
+                    (let srw (vec.set_u32 sst (add sbase (const u64 3)) (const u32 1)))
+                    (drop srw)
+                    (set swrote (const u32 1)))
+                  (do))
+                (set sskip (const bool true)))
+              (do))
+            (if (and sok (not sskip))
+              (do
+                (let snw (vec.set_u32 sst (add sbase (const u64 3)) (const u32 1)))
+                (drop snw)
+                (set sok (call patch_emit_normal_child sh_h ssh ssrc sout sst
+                            schild sfk swrote smode sparent)))
+              (do)))
+          (do
+            (if (and sok (and (eq sapp (const u32 1)) (eq smode (const u32 4))))
+              (do
+                (set sok (call patch_emit_append_child sh_h ssh ssrc sout
+                            svh svnode sfk swrote skey)))
+              (do))
+            (let sclose (if (eq sfk (const u32 6)) (const u32 93) (const u32 125)))
+            (set sok (bytes.append_u8 sout sclose))
+            (let spop (vec.set_len_u32 sst (sub sslen (const u64 5))))
+            (drop spop)))))
+    (vec.free_u32 sst)
+    (let stxt "")
+    (if sok
+      (do (set stxt (bytes.take_string sout)))
+      (do))
+    (bytes.free sout)
+    (return stxt))
+
+  (fn patch_transform_new
+    (params (th i64) (tmode u32) (ttarget i64) (tparent i64)
+            (tvh i64) (tvnode i64) (tkey string)) (ret i64) (effects alloc)
+    (if (not (call valid_handle_native th)) (do (return (const i64 -2001))) (do))
+    (if (not (call valid_handle_native tvh)) (do (return (const i64 -2001))) (do))
+    (let ttext (call patch_serialize_edit th tmode ttarget tparent tvh tvnode tkey))
+    (if (eq (str.len ttext) (const u64 0)) (do (return (const i64 -2009))) (do))
+    (let tr (call parse_result ttext))
+    (return (match tr
+      (ok tnh) tnh
+      (err toff) (do (drop toff) (const i64 -2009)))))
+
+  (fn patch_add_on
+    (params (ah i64) (apath string) (avh i64) (avnode i64)) (ret i64) (effects alloc)
+    (if (not (call valid_handle_native ah)) (do (return (const i64 -2001))) (do))
+    (if (not (call pointer_valid_native apath)) (do (return (const i64 -2002))) (do))
+    (if (not (call str_valid_utf8 apath)) (do (return (const i64 -2002))) (do))
+    (if (eq (str.len apath) (const u64 0))
+      (do (return (call patch_transform_new ah (const u32 5) (const i64 -1) (const i64 -1)
+                    avh avnode "")))
+      (do))
+    (let aloc (call patch_resolve_parent ah apath))
+    (let ares (match aloc
+      (ok apar atok) (do
+        (let apk (call patch_node_kind ah apar))
+        (if (eq apk (const u32 7))
+          (do
+            (let aexist (call patch_find_key ah apar atok))
+            (if (ge aexist (const i64 0))
+              (call patch_transform_new ah (const u32 1) aexist (const i64 -1)
+                avh avnode "")
+              (if (not (call str_valid_utf8 atok))
+                (const i64 -2002)
+                (call patch_transform_new ah (const u32 4) (const i64 -1) apar
+                  avh avnode atok))))
+          (if (eq apk (const u32 6))
+            (do
+              (if (and (eq (str.len atok) (const u64 1))
+                       (eq (str.byte_at atok (const u64 0)) (const u8 45)))
+                (call patch_transform_new ah (const u32 4) (const i64 -1) apar
+                  avh avnode "")
+                (do
+                  (let aidx (call patch_parse_index atok))
+                  (if (lt aidx (const i64 0))
+                    aidx
+                    (do
+                      (let acnt (cast wrap i64 (call node_word ah apar (const u64 3))))
+                      (if (gt aidx acnt)
+                        (const i64 -2006)
+                        (if (eq aidx acnt)
+                          (call patch_transform_new ah (const u32 4) (const i64 -1) apar
+                            avh avnode "")
+                          (do
+                            (let achild (add apar (const i64 1)))
+                            (let ak (const i64 0))
+                            (while (lt ak aidx)
+                              (do
+                                (set achild (call next_sibling ah achild))
+                                (set ak (add ak (const i64 1)))))
+                            (call patch_transform_new ah (const u32 3) achild (const i64 -1)
+                              avh avnode "")))))))))
+            (const i64 -2004))))
+      (err acode) acode))
+    (return ares))
+
+  (fn patch_replace_on
+    (params (rh i64) (rpath string) (rvh i64) (rvnode i64)) (ret i64) (effects alloc)
+    (if (not (call valid_handle_native rh)) (do (return (const i64 -2001))) (do))
+    (if (not (call pointer_valid_native rpath)) (do (return (const i64 -2002))) (do))
+    (if (not (call str_valid_utf8 rpath)) (do (return (const i64 -2002))) (do))
+    (if (eq (str.len rpath) (const u64 0))
+      (do (return (call patch_transform_new rh (const u32 5) (const i64 -1) (const i64 -1)
+                    rvh rvnode "")))
+      (do))
+    (let rloc (call patch_resolve_parent rh rpath))
+    (let rres (match rloc
+      (ok rpar rtok) (do
+        (let rpk (call patch_node_kind rh rpar))
+        (if (eq rpk (const u32 7))
+          (do
+            (let rexist (call patch_find_key rh rpar rtok))
+            (if (lt rexist (const i64 0))
+              (const i64 -2003)
+              (call patch_transform_new rh (const u32 1) rexist (const i64 -1)
+                rvh rvnode "")))
+          (if (eq rpk (const u32 6))
+            (do
+              (if (and (eq (str.len rtok) (const u64 1))
+                       (eq (str.byte_at rtok (const u64 0)) (const u8 45)))
+                (const i64 -2003)
+                (do
+                  (let ridx (call patch_parse_index rtok))
+                  (if (lt ridx (const i64 0))
+                    ridx
+                    (do
+                      (let rcnt (cast wrap i64 (call node_word rh rpar (const u64 3))))
+                      (if (ge ridx rcnt)
+                        (const i64 -2006)
+                        (do
+                          (let rchild (add rpar (const i64 1)))
+                          (let rk (const i64 0))
+                          (while (lt rk ridx)
+                            (do
+                              (set rchild (call next_sibling rh rchild))
+                              (set rk (add rk (const i64 1)))))
+                          (call patch_transform_new rh (const u32 1) rchild (const i64 -1)
+                            rvh rvnode ""))))))))
+            (const i64 -2004))))
+      (err rcode) rcode))
+    (return rres))
+
+  (fn patch_remove_on
+    (params (dh i64) (dpath string)) (ret i64) (effects alloc)
+    (if (not (call valid_handle_native dh)) (do (return (const i64 -2001))) (do))
+    (if (not (call pointer_valid_native dpath)) (do (return (const i64 -2002))) (do))
+    (if (not (call str_valid_utf8 dpath)) (do (return (const i64 -2002))) (do))
+    (if (eq (str.len dpath) (const u64 0))
+      (do (return (const i64 -2009)))
+      (do))
+    (let dloc (call patch_resolve_parent dh dpath))
+    (let dres (match dloc
+      (ok dpar dtok) (do
+        (let dpk (call patch_node_kind dh dpar))
+        (if (eq dpk (const u32 7))
+          (do
+            (let dexist (call patch_find_key dh dpar dtok))
+            (if (lt dexist (const i64 0))
+              (const i64 -2003)
+              (call patch_transform_new dh (const u32 2) dexist (const i64 -1)
+                dh (const i64 0) "")))
+          (if (eq dpk (const u32 6))
+            (do
+              (if (and (eq (str.len dtok) (const u64 1))
+                       (eq (str.byte_at dtok (const u64 0)) (const u8 45)))
+                (const i64 -2003)
+                (do
+                  (let didx (call patch_parse_index dtok))
+                  (if (lt didx (const i64 0))
+                    didx
+                    (do
+                      (let dcnt (cast wrap i64 (call node_word dh dpar (const u64 3))))
+                      (if (ge didx dcnt)
+                        (const i64 -2006)
+                        (do
+                          (let dchild (add dpar (const i64 1)))
+                          (let dk (const i64 0))
+                          (while (lt dk didx)
+                            (do
+                              (set dchild (call next_sibling dh dchild))
+                              (set dk (add dk (const i64 1)))))
+                          (call patch_transform_new dh (const u32 2) dchild (const i64 -1)
+                            dh (const i64 0) ""))))))))
+            (const i64 -2004))))
+      (err dcode) dcode))
+    (return dres))
+
+  (fn patch_apply_op
+    (params (cur i64) (ph i64) (opobj i64)) (ret i64) (effects alloc)
+    (if (ne (call patch_node_kind ph opobj) (const u32 7))
+      (do (return (const i64 -2007))) (do))
+    (let opn (call patch_find_key ph opobj "op"))
+    (if (or (lt opn (const i64 0)) (ne (call patch_node_kind ph opn) (const u32 5)))
+      (do (return (const i64 -2007))) (do))
+    (let opstr (call patch_node_text ph opn))
+    (let pathn (call patch_find_key ph opobj "path"))
+    (if (or (lt pathn (const i64 0)) (ne (call patch_node_kind ph pathn) (const u32 5)))
+      (do (return (const i64 -2007))) (do))
+    (let pathstr (call patch_node_text ph pathn))
+    (if (str.eq opstr "add") (do
+      (let addvn (call patch_find_key ph opobj "value"))
+      (if (lt addvn (const i64 0)) (do (return (const i64 -2007))) (do))
+      (return (call patch_add_on cur pathstr ph addvn))) (do))
+    (if (str.eq opstr "replace") (do
+      (let repvn (call patch_find_key ph opobj "value"))
+      (if (lt repvn (const i64 0)) (do (return (const i64 -2007))) (do))
+      (return (call patch_replace_on cur pathstr ph repvn))) (do))
+    (if (str.eq opstr "remove") (do
+      (return (call patch_remove_on cur pathstr))) (do))
+    (if (str.eq opstr "test") (do
+      (let testvn (call patch_find_key ph opobj "value"))
+      (if (lt testvn (const i64 0)) (do (return (const i64 -2007))) (do))
+      (let testnode (call patch_resolve_node cur pathstr))
+      (if (lt testnode (const i64 0)) (do (return testnode)) (do))
+      (if (call patch_value_equal cur testnode ph testvn)
+        (do (return (const i64 0))) (do))
+      (return (const i64 -2008))) (do))
+    (let is_move (str.eq opstr "move"))
+    (let is_copy (str.eq opstr "copy"))
+    (if (or is_move is_copy) (do
+      (let fromn (call patch_find_key ph opobj "from"))
+      (if (or (lt fromn (const i64 0))
+              (ne (call patch_node_kind ph fromn) (const u32 5)))
+        (do (return (const i64 -2007))) (do))
+      (let fromstr (call patch_node_text ph fromn))
+      (if (not (call pointer_valid_native fromstr))
+        (do (return (const i64 -2002))) (do))
+      (if (not (call str_valid_utf8 fromstr))
+        (do (return (const i64 -2002))) (do))
+      (if (not (call pointer_valid_native pathstr))
+        (do (return (const i64 -2002))) (do))
+      (if (not (call str_valid_utf8 pathstr))
+        (do (return (const i64 -2002))) (do))
+      (let fromnode (call patch_resolve_node cur fromstr))
+      (if (lt fromnode (const i64 0)) (do (return fromnode)) (do))
+      (if (and is_move (str.eq fromstr pathstr))
+        (do (return (const i64 0))) (do))
+      (if is_move (do
+        (let fl (str.len fromstr))
+        (let pl (str.len pathstr))
+        (let proper (const bool false))
+        (if (eq fl (const u64 0)) (do
+          (set proper (gt pl (const u64 0)))) (do
+          (if (and (gt pl fl) (eq (str.byte_at pathstr fl) (const u8 47))) (do
+            (set proper (str.eq (str.slice pathstr (const u64 0) fl) fromstr))) (do))))
+        (if proper (do (return (const i64 -2007))) (do))) (do))
+      (let mvh (call patch_transform_new cur (const u32 5) (const i64 -1) (const i64 -1)
+                  cur fromnode ""))
+      (if (lt mvh (const i64 0)) (do (return mvh)) (do))
+      (let mvroot (cast wrap i64 (vec.get_u32 mvh (const u64 4) (const u32 0))))
+      (if is_copy (do
+        (let cpnh (call patch_add_on cur pathstr mvh mvroot))
+        (call free_handle mvh)
+        (return cpnh)) (do))
+      (let rmh (call patch_remove_on cur fromstr))
+      (if (lt rmh (const i64 0)) (do
+        (call free_handle mvh)
+        (return rmh)) (do))
+      (let mvnh (call patch_add_on rmh pathstr mvh mvroot))
+      (if (lt mvnh (const i64 0)) (do
+        (call free_handle rmh)
+        (call free_handle mvh)
+        (return mvnh)) (do))
+      (call free_handle rmh)
+      (call free_handle mvh)
+      (return mvnh)) (do))
+    (return (const i64 -2007)))
+
+  (fn patch_commit_handle
+    (params (ch i64) (cnh i64)) (ret bool) (effects alloc)
+    (if (or (not (call valid_handle_native ch))
+            (not (call valid_handle_native cnh))) (do (return (const bool false))) (do))
+    (if (eq ch cnh) (do (return (const bool true))) (do))
+    (let cnh_len (vec.len_u32 cnh))
+    (if (not (vec.reserve_u32 ch cnh_len)) (do (return (const bool false))) (do))
+    (let cold_pin (call source_pin_of ch))
+    (let cold_sh (call src_handle_of ch))
+    (call clear_caches_native ch)
+    (let cmagic (vec.get_u32 cnh (const u64 0) (const u32 0)))
+    (let cshlo (vec.get_u32 cnh (const u64 1) (const u32 0)))
+    (let cshhi (vec.get_u32 cnh (const u64 2) (const u32 0)))
+    (let csrclen (vec.get_u32 cnh (const u64 3) (const u32 0)))
+    (let croot (vec.get_u32 cnh (const u64 4) (const u32 0)))
+    (let ccount (vec.get_u32 cnh (const u64 5) (const u32 0)))
+    (let cpinlo (vec.get_u32 cnh (const u64 6) (const u32 0)))
+    (let cpinhi (vec.get_u32 cnh (const u64 7) (const u32 0)))
+    (call clear_caches_native cnh)
+    (let cok (vec.set_len_u32 ch (const u64 12)))
+    (if cok (do
+      (call set_cell ch (const u64 0) cmagic)
+      (call set2_cell ch (const u64 1) cshlo cshhi)
+      (call set_cell ch (const u64 3) csrclen)
+      (call set_cell ch (const u64 4) croot)
+      (call set_cell ch (const u64 5) ccount)
+      (call set2_cell ch (const u64 6) cpinlo cpinhi)
+      (call set2_cell ch (const u64 8) (const u32 0) (const u32 0))
+      (call set2_cell ch (const u64 10) (const u32 0) (const u32 0))) (do))
+    (let coff (const u64 12))
+    (while (and cok (lt coff cnh_len)) (do
+      (let ca0 (vec.get_u32 cnh coff (const u32 0)))
+      (let ca1 (vec.get_u32 cnh (add coff (const u64 1)) (const u32 0)))
+      (let ca2 (vec.get_u32 cnh (add coff (const u64 2)) (const u32 0)))
+      (let ca3 (vec.get_u32 cnh (add coff (const u64 3)) (const u32 0)))
+      (set cok (vec.append_u32_4 ch ca0 ca1 ca2 ca3))
+      (set coff (add coff (const u64 4)))))
+    (if cok (do
+      (if (gt cold_pin (const i64 0)) (do (str.unpin cold_pin)) (do))
+      (if (gt cold_sh (const i64 0)) (do (vec.free_u32 cold_sh)) (do))
+      (call set2_cell cnh (const u64 1) (const u32 0) (const u32 0))
+      (call set2_cell cnh (const u64 6) (const u32 0) (const u32 0))
+      (vec.free_u32 cnh)) (do))
+    (return cok))
+
+  (fn patch_apply_parsed
+    (params (ah_dst i64) (ah_ph i64)) (ret patch_status) (effects alloc)
+    (let ap_root (cast wrap i64 (vec.get_u32 ah_ph (const u64 4) (const u32 0))))
+    (if (ne (call patch_node_kind ah_ph ap_root) (const u32 6)) (do
+      (return (make patch_status err_invalid_patch))) (do))
+    (let ap_count (cast wrap u64 (call node_word ah_ph ap_root (const u64 3))))
+    (let ap_cur ah_dst)
+    (let ap_child (add ap_root (const i64 1)))
+    (let ap_i (const u64 0))
+    (let ap_err (const i64 0))
+    (let ap_go (const bool true))
+    (while (and ap_go (lt ap_i ap_count)) (do
+      (let ap_r (call patch_apply_op ap_cur ah_ph ap_child))
+      (if (lt ap_r (const i64 0)) (do
+        (set ap_err ap_r)
+        (set ap_go (const bool false))) (do
+        (if (gt ap_r (const i64 0)) (do
+          (if (ne ap_cur ah_dst) (do (call free_handle ap_cur)) (do))
+          (set ap_cur ap_r)) (do))
+        (set ap_child (call next_sibling ah_ph ap_child))
+        (set ap_i (add ap_i (const u64 1)))))))
+    (if (eq ap_err (const i64 0))
+      (do
+        (if (ne ap_cur ah_dst)
+          (do
+            (if (call patch_commit_handle ah_dst ap_cur)
+              (do
+                (set ap_cur ah_dst))
+              (do
+                (set ap_err (const i64 -2009)))))
+          (do)))
+      (do))
+    (if (ne ap_cur ah_dst) (do (call free_handle ap_cur)) (do))
+    (if (ne ap_err (const i64 0)) (do
+      (return (call patch_status_from_code ap_err))) (do))
+    (return (make patch_status ok)))
+
+  (fn patch_apply
+    (doc "apply an RFC 6902 JSON Patch document (JSON array of add/remove/replace/move/copy/test operations) atomically to a DOM handle; on error the handle is unchanged")
+    (params (h i64) (patch string)) (ret patch_status) (effects alloc)
+    (if (not (call valid_handle_native h)) (do
+      (return (make patch_status err_invalid_handle))) (do))
+    (let ppr (call parse_result patch))
+    (return (match ppr
+      (err poff) (do (drop poff) (make patch_status err_invalid_patch))
+      (ok pph) (do
+        (let pst (call patch_apply_parsed h pph))
+        (call free_handle pph)
+        pst))))
+
+  (fn patch_merge_push
+    (params (qst i64) (qtobj u32) (qpobj u32) (qtnext u32) (qtrem u32)
+            (qpnext u32) (qprem u32))
+    (ret bool) (effects alloc)
+    (let qa (vec.append_u32_4 qst qtobj qpobj qtnext qtrem))
+    (if qa
+      (do (return (vec.append_u32_4 qst qpnext qprem (const u32 0) (const u32 0))))
+      (do))
+    (return (const bool false)))
+
+  (fn patch_merge_emit
+    (params (mht i64) (mhp i64) (mout i64)) (ret bool) (effects alloc)
+    (if (not (call valid_handle_native mht))
+      (do (return (const bool false)))
+      (do))
+    (if (not (call valid_handle_native mhp))
+      (do (return (const bool false)))
+      (do))
+    (let mrootp (cast wrap i64 (vec.get_u32 mhp (const u64 4) (const u32 0))))
+    (let mroott (cast wrap i64 (vec.get_u32 mht (const u64 4) (const u32 0))))
+    (if (ne (call patch_node_kind mhp mrootp) (const u32 7))
+      (do (return (call patch_emit_value_compact mhp mrootp mout)))
+      (do))
+    (let mst (vec.new_u32 (const u64 64)))
+    (if (le mst (const i64 0))
+      (do (return (const bool false)))
+      (do))
+    (let mok (bytes.append_u8 mout (const u32 123)))
+    (if mok
+      (do
+        (let mtrootk (call patch_node_kind mht mroott))
+        (let mttobj (if (eq mtrootk (const u32 7))
+                       (cast wrap u32 mroott)
+                       (const u32 4294967295)))
+        (let mttnext (if (eq mtrootk (const u32 7))
+                        (cast wrap u32 (add mroott (const i64 1)))
+                        (const u32 0)))
+        (let mttrem (if (eq mtrootk (const u32 7))
+                       (call node_word mht mroott (const u64 3))
+                       (const u32 0)))
+        (set mok (call patch_merge_push mst mttobj (cast wrap u32 mrootp)
+                     mttnext mttrem (const u32 0) (const u32 0))))
+      (do))
+    (let mshp (call src_handle_of mhp))
+    (let msrcp (str.pinned (call source_pin_of mhp)))
+    (let msht (call src_handle_of mht))
+    (let msrct (str.pinned (call source_pin_of mht)))
+    (while (and mok (gt (vec.len_u32 mst) (const u64 0)))
+      (do
+        (let msl (vec.len_u32 mst))
+        (let mbase (sub msl (const u64 8)))
+        (let mtobj (vec.get_u32 mst mbase (const u32 0)))
+        (let mpobj (vec.get_u32 mst (add mbase (const u64 1)) (const u32 0)))
+        (let mtnext (vec.get_u32 mst (add mbase (const u64 2)) (const u32 0)))
+        (let mtrem (vec.get_u32 mst (add mbase (const u64 3)) (const u32 0)))
+        (let mpnext (vec.get_u32 mst (add mbase (const u64 4)) (const u32 0)))
+        (let mprem (vec.get_u32 mst (add mbase (const u64 5)) (const u32 0)))
+        (let mphase (vec.get_u32 mst (add mbase (const u64 6)) (const u32 0)))
+        (let mwrote (vec.get_u32 mst (add mbase (const u64 7)) (const u32 0)))
+        (if (eq mphase (const u32 0))
+          (do
+            (if (gt mtrem (const u32 0))
+              (do
+                (let mtchild (cast wrap i64 mtnext))
+                (let mtns (call next_sibling mht mtchild))
+                (let mwt1 (vec.set_u32 mst (add mbase (const u64 2)) (cast wrap u32 mtns)))
+                (let mwt2 (vec.set_u32 mst (add mbase (const u64 3)) (sub mtrem (const u32 1))))
+                (drop mwt1)
+                (drop mwt2)
+                (let mtkey (call patch_key_text mht mtchild))
+                (let mtpc (call find_member mhp msrcp mshp (cast wrap i64 mpobj) mtkey
+                             (const i64 0) (cast wrap i64 (str.len mtkey))))
+                (if (ge mtpc (const i64 0))
+                  (do
+                    (let mtpck (call patch_node_kind mhp mtpc))
+                    (if (ne mtpck (const u32 1))
+                      (do
+                        (if (ne mwrote (const u32 0))
+                          (do (set mok (bytes.append_u8 mout (const u32 44))))
+                          (do))
+                        (if mok
+                          (do (set mok (call dom_emit_key mht msht msrct mout mtchild)))
+                          (do))
+                        (if mok
+                          (do (set mok (bytes.append_u8 mout (const u32 58))))
+                          (do))
+                        (if mok
+                          (do
+                            (let mtw3 (vec.set_u32 mst (add mbase (const u64 7)) (const u32 1)))
+                            (drop mtw3)
+                            (if (eq mtpck (const u32 7))
+                              (do
+                                (set mok (bytes.append_u8 mout (const u32 123)))
+                                (if mok
+                                  (do
+                                    (let mtck (call patch_node_kind mht mtchild))
+                                    (let mntobj (if (eq mtck (const u32 7))
+                                                   (cast wrap u32 mtchild)
+                                                   (const u32 4294967295)))
+                                    (let mntnext (if (eq mtck (const u32 7))
+                                                    (cast wrap u32 (add mtchild (const i64 1)))
+                                                    (const u32 0)))
+                                    (let mntrem (if (eq mtck (const u32 7))
+                                                   (call node_word mht mtchild (const u64 3))
+                                                   (const u32 0)))
+                                    (set mok (call patch_merge_push mst mntobj
+                                                 (cast wrap u32 mtpc) mntnext mntrem
+                                                 (const u32 0) (const u32 0))))
+                                  (do)))
+                              (do
+                                (set mok (call patch_emit_value_compact mhp mtpc mout)))))
+                          (do)))
+                      (do)))
+                  (do
+                    (if (ne mwrote (const u32 0))
+                      (do (set mok (bytes.append_u8 mout (const u32 44))))
+                      (do))
+                    (if mok
+                      (do (set mok (call dom_emit_key mht msht msrct mout mtchild)))
+                      (do))
+                    (if mok
+                      (do (set mok (bytes.append_u8 mout (const u32 58))))
+                      (do))
+                    (if mok
+                      (do
+                        (let mtw4 (vec.set_u32 mst (add mbase (const u64 7)) (const u32 1)))
+                        (drop mtw4)
+                        (set mok (call patch_emit_value_compact mht mtchild mout)))
+                      (do)))))
+              (do
+                (let mph (vec.set_u32 mst (add mbase (const u64 6)) (const u32 1)))
+                (let mpn (vec.set_u32 mst (add mbase (const u64 4))
+                            (cast wrap u32 (add (cast wrap i64 mpobj) (const i64 1)))))
+                (let mpr (vec.set_u32 mst (add mbase (const u64 5))
+                            (call node_word mhp (cast wrap i64 mpobj) (const u64 3))))
+                (drop mph)
+                (drop mpn)
+                (drop mpr))))
+          (do
+            (if (gt mprem (const u32 0))
+              (do
+                (let mpchild (cast wrap i64 mpnext))
+                (let mpns (call next_sibling mhp mpchild))
+                (let mwp1 (vec.set_u32 mst (add mbase (const u64 4)) (cast wrap u32 mpns)))
+                (let mwp2 (vec.set_u32 mst (add mbase (const u64 5)) (sub mprem (const u32 1))))
+                (drop mwp1)
+                (drop mwp2)
+                (let mpkey (call patch_key_text mhp mpchild))
+                (let mskip (const bool false))
+                (if (ne mtobj (const u32 4294967295))
+                  (do
+                    (let mtmatch (call find_member mht msrct msht (cast wrap i64 mtobj) mpkey
+                                    (const i64 0) (cast wrap i64 (str.len mpkey))))
+                    (if (ge mtmatch (const i64 0))
+                      (do (set mskip (const bool true)))
+                      (do)))
+                  (do))
+                (if (not mskip)
+                  (do
+                    (let mppk (call patch_node_kind mhp mpchild))
+                    (if (ne mppk (const u32 1))
+                      (do
+                        (if (ne mwrote (const u32 0))
+                          (do (set mok (bytes.append_u8 mout (const u32 44))))
+                          (do))
+                        (if mok
+                          (do (set mok (call dom_emit_json_string mout mpkey)))
+                          (do))
+                        (if mok
+                          (do (set mok (bytes.append_u8 mout (const u32 58))))
+                          (do))
+                        (if mok
+                          (do
+                            (let mpw (vec.set_u32 mst (add mbase (const u64 7)) (const u32 1)))
+                            (drop mpw)
+                            (if (eq mppk (const u32 7))
+                              (do
+                                (set mok (bytes.append_u8 mout (const u32 123)))
+                                (if mok
+                                  (do
+                                    (set mok (call patch_merge_push mst
+                                                 (const u32 4294967295)
+                                                 (cast wrap u32 mpchild)
+                                                 (const u32 0) (const u32 0)
+                                                 (const u32 0) (const u32 0))))
+                                  (do)))
+                              (do
+                                (set mok (call patch_emit_value_compact mhp mpchild mout)))))
+                          (do)))
+                      (do)))
+                  (do)))
+              (do
+                (set mok (bytes.append_u8 mout (const u32 125)))
+                (let mpop (vec.set_len_u32 mst (sub msl (const u64 8))))
+                (drop mpop)))))))
+    (vec.free_u32 mst)
+    (return mok))
+
+  (fn merge_patch_apply
+    (doc "apply an RFC 7396 JSON Merge Patch document atomically to a DOM handle; null members remove keys, nested objects merge recursively, non-object patches replace the document; on error the handle is unchanged")
+    (params (h i64) (patch string)) (ret patch_status) (effects alloc)
+    (if (not (call valid_handle_native h))
+      (do (return (make patch_status err_invalid_handle)))
+      (do))
+    (let mpr (call parse_result patch))
+    (let mstatus (match mpr
+      (err mpoff) (do (drop mpoff) (make patch_status err_invalid_patch))
+      (ok mph) (do
+        (let mout (bytes.new (const u64 64)))
+        (if (le mout (const i64 0))
+          (do
+            (call free_handle mph)
+            (make patch_status err_invalid_value))
+          (do
+            (let mok (call patch_merge_emit h mph mout))
+            (if (not mok)
+              (do
+                (bytes.free mout)
+                (call free_handle mph)
+                (make patch_status err_invalid_value))
+              (do
+                (let mtext (bytes.take_string mout))
+                (bytes.free mout)
+                (let mnr (call parse_result mtext))
+                (call free_handle mph)
+                (match mnr
+                  (err mnoff) (do (drop mnoff) (make patch_status err_invalid_value))
+                  (ok mnh) (do
+                    (if (call patch_commit_handle h mnh)
+                      (make patch_status ok)
+                      (do
+                        (call free_handle mnh)
+                        (make patch_status err_invalid_value))))))))))))
+    (return mstatus))
 
 )

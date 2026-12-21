@@ -38,12 +38,25 @@
     (variant err (field offset u64))
     (variant err_invalid_handle))
 
+  (type enum patch_status
+    (variant ok)
+    (variant err_invalid_handle)
+    (variant err_invalid_pointer)
+    (variant err_invalid_patch)
+    (variant err_missing)
+    (variant err_type_mismatch)
+    (variant err_invalid_index)
+    (variant err_index_out_of_range)
+    (variant err_test_failed)
+    (variant err_invalid_value))
+
   (import "../vendor/anjson/anjson.anl"
     (only
       (doc_result anjson_doc_result)
       (ptr_result anjson_ptr_result)
       (ptr_status anjson_ptr_status)
       (stream_token anjson_stream_token)
+      (patch_status anjson_patch_status)
       (hex_digit anjson_hex_digit)
       (append_range_inline anjson_append_range_inline)
       (emit_escape_byte_native anjson_emit_escape_byte_native)
@@ -189,6 +202,8 @@
       (stream_reset anjson_stream_reset)
       (stream_free anjson_stream_free)
       (stream_next anjson_stream_next)
+      (patch_apply anjson_patch_apply)
+      (merge_patch_apply anjson_merge_patch_apply)
     ))
 
   (fn hex_digit
@@ -888,5 +903,28 @@
     (params (h i64)) (ret stream_token) (effects alloc)
     (return (call stream_token_from (call anjson_stream_next h))))
 
+  (fn patch_status_from
+    (params (s anjson_patch_status)) (ret patch_status) (effects alloc)
+    (return (match s
+      (ok) (make patch_status ok)
+      (err_invalid_handle) (make patch_status err_invalid_handle)
+      (err_invalid_pointer) (make patch_status err_invalid_pointer)
+      (err_invalid_patch) (make patch_status err_invalid_patch)
+      (err_missing) (make patch_status err_missing)
+      (err_type_mismatch) (make patch_status err_type_mismatch)
+      (err_invalid_index) (make patch_status err_invalid_index)
+      (err_index_out_of_range) (make patch_status err_index_out_of_range)
+      (err_test_failed) (make patch_status err_test_failed)
+      (err_invalid_value) (make patch_status err_invalid_value))))
+
+  (fn patch_apply
+    (doc "apply an RFC 6902 JSON Patch array (add/remove/replace/move/copy/test) atomically to a DOM handle; on any error the document handle is unchanged")
+    (params (h i64) (patch string)) (ret patch_status) (effects alloc)
+    (return (call patch_status_from (call anjson_patch_apply h patch))))
+
+  (fn merge_patch_apply
+    (doc "apply an RFC 7396 JSON Merge Patch document atomically to a DOM handle; null members remove keys, objects merge recursively, non-object patches replace the document; on error the handle is unchanged")
+    (params (h i64) (patch string)) (ret patch_status) (effects alloc)
+    (return (call patch_status_from (call anjson_merge_patch_apply h patch))))
 
 )
