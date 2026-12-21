@@ -92,7 +92,7 @@ providers.
 - **Systems:** `fs`, `path`, `process`, `args`, `env`, `time`, `random`, `errno`
 - **Data:** `json` (pure AnLang SIMD DOM + validator, vendored from
   [Antruly/anjson](https://github.com/Antruly/anjson) and re-exported by a thin adapter), `map`,
-  `set`, `hash`, `codec`, `utf8`
+  `set`, `hash`, `codec`, `utf8`, `unicode_data`
 - **Security:** `crypto` (OpenSSL/mbedTLS providers, SHA/HMAC/AES-GCM/PBKDF2/random),
   `tls`
 - **Network and concurrency:** `net` (TCP/UDP/DNS), `async` (epoll/timerfd),

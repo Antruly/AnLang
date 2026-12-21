@@ -2,6 +2,16 @@
   (module std.utf8)
 
   (import "strbuf.anl" (only (new sb_new) (append_byte sb_byte) (append sb_append) (finish sb_finish) (free sb_free)))
+  (import "unicode_data.anl" (only
+    (category_code ud_category)
+    (is_alphabetic ud_alphabetic)
+    (is_numeric ud_numeric)
+    (is_upper ud_upper)
+    (is_lower ud_lower)
+    (is_whitespace ud_whitespace)
+    (upper_cp ud_upper_cp)
+    (lower_cp ud_lower_cp)
+    (fold_cp ud_fold_cp)))
 
   (fn char_count
     (doc "count UTF-8 codepoints (non-continuation bytes)")
@@ -605,25 +615,225 @@
   (fn is_whitespace
     (doc "Unicode White_Space property")
     (params (cp u32)) (ret bool) (effects)
-    (if (and (ge cp (const u32 9)) (le cp (const u32 13)))
-      (do (return (const bool true))) (do))
-    (if (eq cp (const u32 32)) (do (return (const bool true))) (do))
-    (if (eq cp (const u32 133)) (do (return (const bool true))) (do))
-    (if (eq cp (const u32 160)) (do (return (const bool true))) (do))
-    (if (eq cp (const u32 5760)) (do (return (const bool true))) (do))
-    (if (and (ge cp (const u32 8192)) (le cp (const u32 8202)))
-      (do (return (const bool true))) (do))
-    (if (eq cp (const u32 8232)) (do (return (const bool true))) (do))
-    (if (eq cp (const u32 8233)) (do (return (const bool true))) (do))
-    (if (eq cp (const u32 8239)) (do (return (const bool true))) (do))
-    (if (eq cp (const u32 8287)) (do (return (const bool true))) (do))
-    (return (eq cp (const u32 12288))))
+    (return (call ud_whitespace cp)))
 
   (fn is_control
     (doc "Unicode general category Cc")
     (params (cp u32)) (ret bool) (effects)
-    (if (le cp (const u32 31)) (do (return (const bool true))) (do))
-    (if (and (ge cp (const u32 127)) (le cp (const u32 159)))
-      (do (return (const bool true))) (do))
-    (return (const bool false)))
+    (return (eq (call ud_category cp) (const u32 26))))
+
+  (fn is_alphabetic
+    (doc "Unicode Alphabetic property")
+    (params (cp u32)) (ret bool) (effects)
+    (return (call ud_alphabetic cp)))
+
+  (fn is_numeric
+    (doc "Unicode Numeric property")
+    (params (cp u32)) (ret bool) (effects)
+    (return (call ud_numeric cp)))
+
+  (fn is_upper
+    (doc "Unicode Uppercase property")
+    (params (cp u32)) (ret bool) (effects)
+    (return (call ud_upper cp)))
+
+  (fn is_lower
+    (doc "Unicode Lowercase property")
+    (params (cp u32)) (ret bool) (effects)
+    (return (call ud_lower cp)))
+
+  (fn category
+    (doc "Unicode general category code 0..29 (0 Cn, 1 Lu, 2 Ll, 3 Lt, 4 Lm, 5 Lo, 6 Mn, 7 Mc, 8 Me, 9 Nd, 10 Nl, 11 No, 12 Pc, 13 Pd, 14 Ps, 15 Pe, 16 Pi, 17 Pf, 18 Po, 19 Sm, 20 Sc, 21 Sk, 22 So, 23 Zs, 24 Zl, 25 Zp, 26 Cc, 27 Cf, 28 Cs, 29 Co); invalid/out-of-range returns 0")
+    (params (cp u32)) (ret u32) (effects)
+    (return (call ud_category cp)))
+
+  (fn decode_seq_packed
+    (private)
+    (doc "strict UTF-8 decode at pos: (width << 32) | cp, or 0 when invalid/truncated")
+    (params (s string) (pos u64)) (ret u64) (effects)
+    (let n (str.len s))
+    (if (ge pos n) (do (return (const u64 0))) (do))
+    (let b (str.byte_at s pos))
+    (if (lt b (const u8 128))
+      (do (return (add (shl (const u64 1) (const u64 32)) (cast wrap u64 b)))) (do))
+    (let b1 (const u8 0))
+    (let b2 (const u8 0))
+    (let b3 (const u8 0))
+    (let cp (const u32 0))
+    (if (and (ge b (const u8 194)) (le b (const u8 223))) (do
+      (if (ge (add pos (const u64 1)) n) (do (return (const u64 0))) (do))
+      (set b1 (str.byte_at s (add pos (const u64 1))))
+      (if (not (and (ge b1 (const u8 128)) (le b1 (const u8 191))))
+        (do (return (const u64 0))) (do))
+      (set cp (bor (shl (cast wrap u32 (band b (const u8 31))) (const u32 6))
+                   (cast wrap u32 (band b1 (const u8 63)))))
+      (return (add (shl (const u64 2) (const u64 32)) (cast wrap u64 cp))))
+      (do))
+    (if (and (ge b (const u8 224)) (le b (const u8 239))) (do
+      (if (ge (add pos (const u64 2)) n) (do (return (const u64 0))) (do))
+      (set b1 (str.byte_at s (add pos (const u64 1))))
+      (set b2 (str.byte_at s (add pos (const u64 2))))
+      (if (not (and (ge b1 (const u8 128)) (le b1 (const u8 191))))
+        (do (return (const u64 0))) (do))
+      (if (not (and (ge b2 (const u8 128)) (le b2 (const u8 191))))
+        (do (return (const u64 0))) (do))
+      (set cp (bor (shl (cast wrap u32 (band b (const u8 15))) (const u32 12))
+                (bor (shl (cast wrap u32 (band b1 (const u8 63))) (const u32 6))
+                     (cast wrap u32 (band b2 (const u8 63))))))
+      (if (lt cp (const u32 2048)) (do (return (const u64 0))) (do))
+      (if (and (ge cp (const u32 55296)) (le cp (const u32 57343)))
+        (do (return (const u64 0))) (do))
+      (return (add (shl (const u64 3) (const u64 32)) (cast wrap u64 cp))))
+      (do))
+    (if (and (ge b (const u8 240)) (le b (const u8 244))) (do
+      (if (ge (add pos (const u64 3)) n) (do (return (const u64 0))) (do))
+      (set b1 (str.byte_at s (add pos (const u64 1))))
+      (set b2 (str.byte_at s (add pos (const u64 2))))
+      (set b3 (str.byte_at s (add pos (const u64 3))))
+      (if (not (and (ge b1 (const u8 128)) (le b1 (const u8 191))))
+        (do (return (const u64 0))) (do))
+      (if (not (and (ge b2 (const u8 128)) (le b2 (const u8 191))))
+        (do (return (const u64 0))) (do))
+      (if (not (and (ge b3 (const u8 128)) (le b3 (const u8 191))))
+        (do (return (const u64 0))) (do))
+      (set cp (bor (shl (cast wrap u32 (band b (const u8 7))) (const u32 18))
+                (bor (shl (cast wrap u32 (band b1 (const u8 63))) (const u32 12))
+                  (bor (shl (cast wrap u32 (band b2 (const u8 63))) (const u32 6))
+                       (cast wrap u32 (band b3 (const u8 63)))))))
+      (if (gt cp (const u32 1114111)) (do (return (const u64 0))) (do))
+      (if (lt cp (const u32 65536)) (do (return (const u64 0))) (do))
+      (return (add (shl (const u64 4) (const u64 32)) (cast wrap u64 cp))))
+      (do))
+    (return (const u64 0)))
+
+  (fn append_cp
+    (private)
+    (doc "append one valid Unicode scalar as UTF-8 bytes to a strbuf handle")
+    (params (h i64) (c u32)) (ret bool) (effects alloc)
+    (let ok (const bool true))
+    (if (lt c (const u32 128)) (do
+      (set ok (call sb_byte h c))) (do))
+    (if (and (ge c (const u32 128)) (lt c (const u32 2048))) (do
+      (set ok (call sb_byte h (add (const u32 192) (shr c (const u32 6)))))
+      (set ok (call sb_byte h (add (const u32 128) (band c (const u32 63))))))
+      (do))
+    (if (and (ge c (const u32 2048)) (lt c (const u32 65536))) (do
+      (set ok (call sb_byte h (add (const u32 224) (shr c (const u32 12)))))
+      (set ok (call sb_byte h (add (const u32 128) (band (shr c (const u32 6)) (const u32 63)))))
+      (set ok (call sb_byte h (add (const u32 128) (band c (const u32 63))))))
+      (do))
+    (if (ge c (const u32 65536)) (do
+      (set ok (call sb_byte h (add (const u32 240) (shr c (const u32 18)))))
+      (set ok (call sb_byte h (add (const u32 128) (band (shr c (const u32 12)) (const u32 63)))))
+      (set ok (call sb_byte h (add (const u32 128) (band (shr c (const u32 6)) (const u32 63)))))
+      (set ok (call sb_byte h (add (const u32 128) (band c (const u32 63))))))
+      (do))
+    (return ok))
+
+  (fn map_case
+    (private)
+    (doc "simple case mapping transform (0 upper, 1 lower, 2 fold); preserves malformed UTF-8 bytes")
+    (params (s string) (mode u32)) (ret string) (effects alloc)
+    (let n (str.len s))
+    (let ascii (const bool true))
+    (let j (const u64 0))
+    (let b (const u8 0))
+    (while (and ascii (lt j n)) (do
+      (set b (str.byte_at s j))
+      (if (ge b (const u8 128)) (do (set ascii (const bool false))) (do))
+      (set j (add j (const u64 1)))))
+    (if ascii (do
+      (if (eq mode (const u32 0)) (do (return (str.to_upper s))) (do))
+      (return (str.to_lower s)))
+      (do))
+    (let h (call sb_new (add n (const u64 8))))
+    (let i (const u64 0))
+    (let ok (const bool true))
+    (let packed (const u64 0))
+    (let width (const u64 1))
+    (let cp (const u32 0))
+    (let mapped (const u32 0))
+    (while (lt i n) (do
+      (set b (str.byte_at s i))
+      (if (lt b (const u8 128))
+        (do
+          (if (eq mode (const u32 0))
+            (do
+              (if (and (ge b (const u8 97)) (le b (const u8 122)))
+                (do (set b (sub b (const u8 32))))
+                (do)))
+            (do
+              (if (and (ge b (const u8 65)) (le b (const u8 90)))
+                (do (set b (add b (const u8 32))))
+                (do))))
+          (set ok (call sb_byte h (cast wrap u32 b)))
+          (set i (add i (const u64 1))))
+        (do
+          (set packed (call decode_seq_packed s i))
+          (if (eq packed (const u64 0))
+            (do
+              (set ok (call sb_byte h (cast wrap u32 b)))
+              (set i (add i (const u64 1))))
+            (do
+              (set width (shr packed (const u64 32)))
+              (set cp (cast wrap u32 (band packed (const u64 4294967295))))
+              (set mapped cp)
+              (if (eq mode (const u32 0))
+                (do (set mapped (call ud_upper_cp cp)))
+                (do))
+              (if (eq mode (const u32 1))
+                (do (set mapped (call ud_lower_cp cp)))
+                (do))
+              (if (eq mode (const u32 2))
+                (do (set mapped (call ud_fold_cp cp)))
+                (do))
+              (set ok (call append_cp h mapped))
+              (set i (add i width))))))))
+    (let out (call sb_finish h))
+    (call sb_free h)
+    (return out))
+
+  (fn to_upper
+    (doc "simple Unicode uppercase mapping per code point; ASCII fast path; malformed UTF-8 bytes are copied unchanged; multi-code-point mappings (e.g. ß) are left unchanged")
+    (params (s string)) (ret string) (effects alloc)
+    (return (call map_case s (const u32 0))))
+
+  (fn to_lower
+    (doc "simple Unicode lowercase mapping per code point; ASCII fast path; malformed UTF-8 bytes are copied unchanged; multi-code-point mappings (e.g. İ) are left unchanged")
+    (params (s string)) (ret string) (effects alloc)
+    (return (call map_case s (const u32 1))))
+
+  (fn fold_case
+    (doc "simple 1:1 Unicode case folding per code point; ASCII fast path; malformed UTF-8 bytes are copied unchanged; multi-code-point folds are left unchanged")
+    (params (s string)) (ret string) (effects alloc)
+    (return (call map_case s (const u32 2))))
+
+  (fn trim_whitespace
+    (doc "trim leading and trailing Unicode White_Space code points; malformed UTF-8 bytes are preserved and stop trimming")
+    (params (s string)) (ret string) (effects alloc)
+    (let n (str.len s))
+    (let i (const u64 0))
+    (let start n)
+    (let end (const u64 0))
+    (let packed (const u64 0))
+    (let width (const u64 1))
+    (let cp (const u32 0))
+    (let ws (const bool false))
+    (while (lt i n) (do
+      (set packed (call decode_seq_packed s i))
+      (set ws (const bool false))
+      (if (eq packed (const u64 0))
+        (do (set width (const u64 1)))
+        (do
+          (set width (shr packed (const u64 32)))
+          (set cp (cast wrap u32 (band packed (const u64 4294967295))))
+          (set ws (call is_whitespace cp))))
+      (if ws
+        (do)
+        (do
+          (if (eq start n) (do (set start i)) (do))
+          (set end (add i width))))
+      (set i (add i width))))
+    (if (eq start n) (do (return "")) (do))
+    (return (str.slice s start (sub end start))))
 )
