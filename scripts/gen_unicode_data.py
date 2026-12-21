@@ -2,9 +2,12 @@
 """Generate lib/std/unicode_data.anl from Python's unicodedata module.
 
 Source and version: Python standard library `unicodedata`
-(`unicodedata.unidata_version`, currently 16.0.0 in the build environment).
-The generated file records the exact Unicode version in its header comment.
-No C tables, external modules, or hand-written ranges are used.
+(`unicodedata.unidata_version`, currently 16.0.0 in the build environment)
+plus the Unicode 16.0.0 UCD property files vendored in `scripts/ucd/`
+(`GraphemeBreakProperty`, `emoji-data` Extended_Pictographic and
+`DerivedCoreProperties` Indic_Conjunct_Break).  The generated file records
+the exact Unicode version in its header comment.  No C tables, external
+modules, or hand-written ranges are used.
 
 Generation method:
   * Properties are derived for every scalar and surrogate code point
@@ -18,6 +21,22 @@ Generation method:
     a contiguous range table sorted by start code point.  Each record is
     8 lowercase ASCII hex digits packing `(start << 10) | (category << 5) |
     flags` so binary search only decodes fixed-width records.
+  * Extended grapheme cluster properties (UAX #29) are derived from the
+    vendored Unicode 16.0.0 UCD files and packed into one contiguous range
+    table: `(start << 10) | (gcb << 6) | (incb << 4) | flags`, where gcb is
+    the Grapheme_Cluster_Break class (0 Other, 1 CR, 2 LF, 3 Control,
+    4 Extend, 5 ZWJ, 6 Regional_Indicator, 7 Prepend, 8 SpacingMark, 9 L,
+    10 V, 11 T, 12 LV, 13 LVT), incb is Indic_Conjunct_Break (0 None,
+    1 Linker, 2 Consonant, 3 Extend) and flag bit 0 is Extended_Pictographic.
+  * Canonical normalization data is derived from Python `unicodedata`:
+      - canonical decomposition table: sorted records of 18 hex digits
+        `(source, d1, d2)` with `d2 == 0` for singleton decompositions;
+        Hangul syllables are algorithmic and intentionally absent.
+      - canonical combining class table: contiguous ranges of 8 hex digits
+        `(start << 8) | ccc`.
+      - canonical composition table: sorted `(a, b, composite)` triples of
+        18 hex digits, excluding composition exclusions (verified with
+        `unicodedata.normalize("NFC", a + b) == composite`).
   * Simple 1:1 case mappings use `str.upper()`, `str.lower()` and
     `str.casefold()` restricted to single-code-point results.  Multi-code-point
     full mappings (for example U+00DF -> "SS", U+0130 -> "i" + U+0307) and
@@ -33,6 +52,32 @@ from __future__ import annotations
 
 import unicodedata
 from pathlib import Path
+
+UCD_VERSION = "16.0.0"
+UCD_DIR = Path(__file__).resolve().parent / "ucd"
+
+GCB_CLASSES = {
+    "Other": 0,
+    "CR": 1,
+    "LF": 2,
+    "Control": 3,
+    "Extend": 4,
+    "ZWJ": 5,
+    "Regional_Indicator": 6,
+    "Prepend": 7,
+    "SpacingMark": 8,
+    "L": 9,
+    "V": 10,
+    "T": 11,
+    "LV": 12,
+    "LVT": 13,
+}
+INCB_CLASSES = {
+    "None": 0,
+    "Linker": 1,
+    "Consonant": 2,
+    "Extend": 3,
+}
 
 WHITESPACE = frozenset(
     {0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x85, 0xA0, 0x1680}
@@ -144,13 +189,179 @@ def encode_case_table(pairs: list[tuple[int, int]]) -> str:
     return table
 
 
+def parse_ucd_ranges(path: Path, predicate=None) -> list[tuple[int, int, list[str]]]:
+    entries: list[tuple[int, int, list[str]]] = []
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            parts = [part.strip() for part in line.split(";")]
+            if len(parts) < 2:
+                continue
+            if predicate is not None and not predicate(parts):
+                continue
+            rng = parts[0]
+            if ".." in rng:
+                lo_s, hi_s = rng.split("..")
+                lo, hi = int(lo_s, 16), int(hi_s, 16)
+            else:
+                lo = hi = int(rng, 16)
+            assert 0 <= lo <= hi <= 0x10FFFF
+            entries.append((lo, hi, parts[1:]))
+    return entries
+
+
+def build_grapheme_table() -> tuple[str, int]:
+    gcb = bytearray(0x110000)
+    incb = bytearray(0x110000)
+    ep = bytearray(0x110000)
+
+    for lo, hi, rest in parse_ucd_ranges(UCD_DIR / f"GraphemeBreakProperty-{UCD_VERSION}.txt"):
+        value = GCB_CLASSES[rest[0]]
+        gcb[lo:hi + 1] = bytes([value]) * (hi - lo + 1)
+
+    for lo, hi, rest in parse_ucd_ranges(
+        UCD_DIR / f"emoji-data-{UCD_VERSION}.txt",
+        lambda parts: len(parts) > 1 and parts[1] == "Extended_Pictographic",
+    ):
+        ep[lo:hi + 1] = b"\x01" * (hi - lo + 1)
+
+    for lo, hi, rest in parse_ucd_ranges(
+        UCD_DIR / f"DerivedCoreProperties-InCB-{UCD_VERSION}.txt",
+        lambda parts: len(parts) > 2 and parts[1] == "InCB",
+    ):
+        value = INCB_CLASSES[rest[1]]
+        incb[lo:hi + 1] = bytes([value]) * (hi - lo + 1)
+
+    # Spot-check representative code points from every property family.
+    assert gcb[0x000D] == GCB_CLASSES["CR"]
+    assert gcb[0x000A] == GCB_CLASSES["LF"]
+    assert gcb[0x0000] == GCB_CLASSES["Control"]
+    assert gcb[0x0308] == GCB_CLASSES["Extend"]
+    assert gcb[0x200D] == GCB_CLASSES["ZWJ"]
+    assert gcb[0x1F1E6] == GCB_CLASSES["Regional_Indicator"]
+    assert gcb[0x0600] == GCB_CLASSES["Prepend"]
+    assert gcb[0x0903] == GCB_CLASSES["SpacingMark"]
+    assert gcb[0x1100] == GCB_CLASSES["L"]
+    assert gcb[0x1161] == GCB_CLASSES["V"]
+    assert gcb[0x11A8] == GCB_CLASSES["T"]
+    assert gcb[0xAC00] == GCB_CLASSES["LV"]
+    assert gcb[0xAC01] == GCB_CLASSES["LVT"]
+    assert ep[0x00A9] and ep[0x1F600] and not ep[0x0041]
+    assert incb[0x0915] == INCB_CLASSES["Consonant"]
+    assert incb[0x094D] == INCB_CLASSES["Linker"]
+    assert incb[0x1F3FB] == INCB_CLASSES["Extend"]
+
+    def state(cp: int) -> int:
+        return (gcb[cp] << 6) | (incb[cp] << 4) | ep[cp]
+
+    records: list[str] = []
+    start = 0
+    last = state(0)
+    for cp in range(1, 0x110000):
+        cur = state(cp)
+        if cur != last:
+            records.append(f"{(start << 10) | last:08x}")
+            start = cp
+            last = cur
+    records.append(f"{(start << 10) | last:08x}")
+    parsed = [(int(r, 16) >> 10, int(r, 16) & 1023) for r in records]
+    assert parsed[0][0] == 0
+    assert all(len(r) == 8 for r in records)
+    assert all(parsed[i - 1][0] < parsed[i][0] for i in range(1, len(parsed)))
+    assert parsed[0][1] == (GCB_CLASSES["Control"] << 6)
+    return "".join(records), len(records)
+
+
+def canonical_decomposition(cp: int) -> list[int] | None:
+    decomp = unicodedata.decomposition(chr(cp))
+    if not decomp or decomp.startswith("<"):
+        return None
+    return [int(part, 16) for part in decomp.split()]
+
+
+def build_decomp_table() -> tuple[str, int]:
+    entries: list[tuple[int, int, int]] = []
+    for cp in range(0x110000):
+        if 0xAC00 <= cp <= 0xD7A3:
+            continue  # Hangul syllables decompose algorithmically
+        parts = canonical_decomposition(cp)
+        if parts is None:
+            continue
+        assert len(parts) in (1, 2), (hex(cp), parts)
+        d1 = parts[0]
+        d2 = parts[1] if len(parts) == 2 else 0
+        assert d1 != 0
+        entries.append((cp, d1, d2))
+    assert entries == sorted(entries)
+    assert len({cp for cp, _, _ in entries}) == len(entries)
+    table = "".join(f"{cp:06x}{d1:06x}{d2:06x}" for cp, d1, d2 in entries)
+    assert len(table) % 18 == 0
+    for idx in range(0, len(table), 18):
+        src = int(table[idx:idx + 6], 16)
+        d1 = int(table[idx + 6:idx + 12], 16)
+        d2 = int(table[idx + 12:idx + 18], 16)
+        assert d1 != 0
+        if idx:
+            prev = int(table[idx - 18:idx - 12], 16)
+            assert prev < src
+    return table, len(entries)
+
+
+def build_ccc_table() -> tuple[str, int]:
+    records: list[str] = []
+    start = 0
+    last = unicodedata.combining(chr(0))
+    for cp in range(1, 0x110000):
+        cur = unicodedata.combining(chr(cp))
+        assert 0 <= cur < 256
+        if cur != last:
+            records.append(f"{(start << 8) | last:08x}")
+            start = cp
+            last = cur
+    records.append(f"{(start << 8) | last:08x}")
+    parsed = [(int(r, 16) >> 8, int(r, 16) & 255) for r in records]
+    assert parsed[0][0] == 0 and parsed[0][1] == 0
+    assert all(len(r) == 8 for r in records)
+    assert all(parsed[i - 1][0] < parsed[i][0] for i in range(1, len(parsed)))
+    return "".join(records), len(records)
+
+
+def build_composition_table() -> tuple[str, int]:
+    entries: list[tuple[int, int, int]] = []
+    for cp in range(0x110000):
+        parts = canonical_decomposition(cp)
+        if parts is None or len(parts) != 2:
+            continue
+        a, b = parts
+        if unicodedata.normalize("NFC", chr(a) + chr(b)) == chr(cp):
+            entries.append((a, b, cp))
+    entries.sort()
+    assert entries
+    assert all(
+        (entries[i - 1][0], entries[i - 1][1]) < (entries[i][0], entries[i][1])
+        for i in range(1, len(entries))
+    )
+    table = "".join(f"{a:06x}{b:06x}{cp:06x}" for a, b, cp in entries)
+    assert len(table) % 18 == 0
+    for idx in range(0, len(table), 18):
+        a = int(table[idx:idx + 6], 16)
+        b = int(table[idx + 6:idx + 12], 16)
+        cp = int(table[idx + 12:idx + 18], 16)
+        assert unicodedata.normalize("NFC", chr(a) + chr(b)) == chr(cp)
+    return table, len(entries)
+
+
 def template(version: str, props_tbl: str, upper_tbl: str,
-             lower_tbl: str, fold_tbl: str) -> str:
+             lower_tbl: str, fold_tbl: str, grapheme_tbl: str,
+             decomp_tbl: str, ccc_tbl: str, compose_tbl: str) -> str:
     return f'''(anl 1
   (module std.unicode_data)
 
   ; Generated by scripts/gen_unicode_data.py. Do not edit by hand.
-  ; Source: Python unicodedata {version} (Unicode {version}).
+  ; Source: Python unicodedata {version} (Unicode {version}) and vendored
+  ;   Unicode {version} UCD grapheme data under scripts/ucd/.
   ; Property table: sorted contiguous ranges, 8 ASCII hex chars per record:
   ;   (start << 10) | (category << 5) | flags
   ; Category codes: 0 Cn, 1 Lu, 2 Ll, 3 Lt, 4 Lm, 5 Lo, 6 Mn, 7 Mc,
@@ -161,6 +372,19 @@ def template(version: str, props_tbl: str, upper_tbl: str,
   ;   16 White_Space.
   ; Case tables: sorted (source, target) pairs, 12 ASCII hex chars per
   ;   record, simple 1:1 mappings only (identity when absent).
+  ; Grapheme table: sorted contiguous ranges, 8 ASCII hex chars per record:
+  ;   (start << 10) | (gcb << 6) | (incb << 4) | flags
+  ; Grapheme_Cluster_Break codes: 0 Other, 1 CR, 2 LF, 3 Control, 4 Extend,
+  ;   5 ZWJ, 6 Regional_Indicator, 7 Prepend, 8 SpacingMark, 9 L, 10 V,
+  ;   11 T, 12 LV, 13 LVT.
+  ; Indic_Conjunct_Break codes: 0 None, 1 Linker, 2 Consonant, 3 Extend.
+  ; Grapheme flags: 1 Extended_Pictographic.
+  ; Canonical decomposition table: sorted 18-hex-char records
+  ;   (source, d1, d2); d2 == 0 for singleton decompositions; Hangul
+  ;   syllables are algorithmic and absent.
+  ; Combining class table: sorted contiguous ranges, 8 hex chars per record:
+  ;   (start << 8) | ccc.
+  ; Composition table: sorted 18-hex-char triples (a, b, composite).
 
   (fn props_table
     (private)
@@ -185,6 +409,30 @@ def template(version: str, props_tbl: str, upper_tbl: str,
     (doc "generated sorted simple 1:1 case-folding mapping table string")
     (params) (ret string) (effects)
     (return "{fold_tbl}"))
+
+  (fn grapheme_table
+    (private)
+    (doc "generated sorted grapheme break property range table string")
+    (params) (ret string) (effects)
+    (return "{grapheme_tbl}"))
+
+  (fn decomp_table
+    (private)
+    (doc "generated sorted canonical decomposition table string")
+    (params) (ret string) (effects)
+    (return "{decomp_tbl}"))
+
+  (fn ccc_table
+    (private)
+    (doc "generated sorted canonical combining class range table string")
+    (params) (ret string) (effects)
+    (return "{ccc_tbl}"))
+
+  (fn compose_table
+    (private)
+    (doc "generated sorted canonical composition table string")
+    (params) (ret string) (effects)
+    (return "{compose_tbl}"))
 
   (fn hex_nibble
     (private) (inline)
@@ -230,11 +478,10 @@ def template(version: str, props_tbl: str, upper_tbl: str,
                       (add (shl f (const u32 8))
                         (add (shl g (const u32 4)) h)))))))))
 
-  (fn property_record
-    (doc "packed (category << 5) | property flags for cp; 0 (Cn) outside Unicode range")
-    (params (cp u32)) (ret u32) (effects)
-    (if (gt cp (const u32 1114111)) (do (return (const u32 0))) (do))
-    (let t (call props_table))
+  (fn range_lookup_u32
+    (private)
+    (doc "binary search sorted 8-hex range table (start << shift) | payload")
+    (params (t string) (cp u32) (shift u32) (mask u32)) (ret u32) (effects)
     (let lo (const u64 0))
     (let hi (shr (str.len t) (const u64 3)))
     (let mid (const u64 0))
@@ -244,11 +491,17 @@ def template(version: str, props_tbl: str, upper_tbl: str,
       (set mid (shr (add lo hi) (const u64 1)))
       (set off (shl mid (const u64 3)))
       (set rec (call hex8 t off))
-      (if (le (shr rec (const u32 10)) cp)
+      (if (le (shr rec shift) cp)
         (do (set lo (add mid (const u64 1))))
         (do (set hi mid)))))
     (set off (shl (sub lo (const u64 1)) (const u64 3)))
-    (return (band (call hex8 t off) (const u32 1023))))
+    (return (band (call hex8 t off) mask)))
+
+  (fn property_record
+    (doc "packed (category << 5) | property flags for cp; 0 (Cn) outside Unicode range")
+    (params (cp u32)) (ret u32) (effects)
+    (if (gt cp (const u32 1114111)) (do (return (const u32 0))) (do))
+    (return (call range_lookup_u32 (call props_table) cp (const u32 10) (const u32 1023))))
 
   (fn lookup_case
     (private)
@@ -318,16 +571,94 @@ def template(version: str, props_tbl: str, upper_tbl: str,
     (doc "simple 1:1 Unicode case-fold mapping for cp (identity when unmapped)")
     (params (cp u32)) (ret u32) (effects)
     (return (call lookup_case (call fold_table) cp)))
+
+  (fn grapheme_props
+    (doc "packed grapheme properties for cp: (gcb << 6) | (incb << 4) | flags (bit 0 Extended_Pictographic); out of range returns 0")
+    (params (cp u32)) (ret u32) (effects)
+    (if (gt cp (const u32 1114111)) (do (return (const u32 0))) (do))
+    (return (call range_lookup_u32 (call grapheme_table) cp (const u32 10) (const u32 1023))))
+
+  (fn decomp_packed
+    (doc "packed canonical decomposition for cp: d1 | (d2 << 21), 0 when none; singleton has d2 == 0; Hangul is algorithmic and absent")
+    (params (cp u32)) (ret u64) (effects)
+    (if (gt cp (const u32 1114111)) (do (return (const u64 0))) (do))
+    (let t (call decomp_table))
+    (let total (match (div (str.len t) (const u64 18))
+                 (ok v) v
+                 (err) (const u64 0)))
+    (let lo (const u64 0))
+    (let hi total)
+    (let mid (const u64 0))
+    (let off (const u64 0))
+    (let key (const u32 0))
+    (let d1 (const u32 0))
+    (let d2 (const u32 0))
+    (while (lt lo hi) (do
+      (set mid (shr (add lo hi) (const u64 1)))
+      (set off (mul mid (const u64 18)))
+      (set key (call hex6 t off))
+      (if (lt key cp)
+        (do (set lo (add mid (const u64 1))))
+        (do
+          (if (gt key cp)
+            (do (set hi mid))
+            (do
+              (set d1 (call hex6 t (add off (const u64 6))))
+              (set d2 (call hex6 t (add off (const u64 12))))
+              (return (bor (cast wrap u64 d1)
+                           (shl (cast wrap u64 d2) (const u64 21))))))))))
+    (return (const u64 0)))
+
+  (fn combining_class
+    (doc "canonical combining class 0..255 for cp (0 for starters/out of range)")
+    (params (cp u32)) (ret u32) (effects)
+    (if (gt cp (const u32 1114111)) (do (return (const u32 0))) (do))
+    (return (call range_lookup_u32 (call ccc_table) cp (const u32 8) (const u32 255))))
+
+  (fn compose_pair
+    (doc "canonical composition of pair (a, b) from table, or 0 when none; Hangul is algorithmic and absent")
+    (params (a u32) (b u32)) (ret u32) (effects)
+    (let t (call compose_table))
+    (let total (match (div (str.len t) (const u64 18))
+                 (ok v) v
+                 (err) (const u64 0)))
+    (let lo (const u64 0))
+    (let hi total)
+    (let mid (const u64 0))
+    (let off (const u64 0))
+    (let ka (const u32 0))
+    (let kb (const u32 0))
+    (while (lt lo hi) (do
+      (set mid (shr (add lo hi) (const u64 1)))
+      (set off (mul mid (const u64 18)))
+      (set ka (call hex6 t off))
+      (set kb (call hex6 t (add off (const u64 6))))
+      (if (or (lt ka a) (and (eq ka a) (lt kb b)))
+        (do (set lo (add mid (const u64 1))))
+        (do
+          (if (or (gt ka a) (and (eq ka a) (gt kb b)))
+            (do (set hi mid))
+            (do (return (call hex6 t (add off (const u64 12))))))))))
+    (return (const u32 0)))
 )
 '''
 
 
 def main() -> None:
     version = unicodedata.unidata_version
+    if version != UCD_VERSION:
+        raise SystemExit(
+            f"Python unicodedata is Unicode {version}, but vendored UCD files "
+            f"are Unicode {UCD_VERSION}; update scripts/ucd/ together with Python"
+        )
     props_tbl = build_property_table()
     upper = simple_mapping(str.upper)
     lower = simple_mapping(str.lower)
     fold = simple_mapping(str.casefold)
+    grapheme_tbl, grapheme_ranges = build_grapheme_table()
+    decomp_tbl, decomp_count = build_decomp_table()
+    ccc_tbl, ccc_ranges = build_ccc_table()
+    compose_tbl, compose_count = build_composition_table()
     # Cross-check expected simple-mapping behavior before emitting.
     upper_map = dict(upper)
     lower_map = dict(lower)
@@ -339,17 +670,23 @@ def main() -> None:
     assert fold_map.get(0x3C2) == 0x3C3
     assert upper_map.get(0x10428) == 0x10400
     assert lower_map.get(0x10400) == 0x10428
+    assert len(decomp_tbl) == decomp_count * 18
+    assert len(compose_tbl) == compose_count * 18
 
     out = Path(__file__).resolve().parents[1] / "lib" / "std" / "unicode_data.anl"
     out.write_text(
         template(version, props_tbl, encode_case_table(upper),
-                 encode_case_table(lower), encode_case_table(fold)),
+                 encode_case_table(lower), encode_case_table(fold),
+                 grapheme_tbl, decomp_tbl, ccc_tbl, compose_tbl),
         encoding="utf-8",
     )
     print(
         f"wrote {out} (Unicode {version}, "
         f"{len(props_tbl) // 8} property ranges, "
-        f"{len(upper)} upper, {len(lower)} lower, {len(fold)} fold pairs)"
+        f"{len(upper)} upper, {len(lower)} lower, {len(fold)} fold pairs, "
+        f"{grapheme_ranges} grapheme ranges, "
+        f"{decomp_count} canonical decompositions, "
+        f"{ccc_ranges} ccc ranges, {compose_count} compositions)"
     )
 
 
