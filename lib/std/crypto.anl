@@ -111,8 +111,10 @@
     (return (crypto.hmac_sha512_hex_or key message "")))
 
   (fn aes256_gcm_encrypt_or
-    (doc "AES-256-GCM encrypt: 32-byte key, 12-byte nonce; returns ciphertext||16-byte tag or fallback")
+    (doc "AES-256-GCM encrypt: 32-byte key, 12-byte nonce; returns ciphertext||16-byte tag or fallback; never reuse nonce with the same key")
     (params (key string) (nonce string) (data string) (aad string) (fallback string)) (ret string) (effects alloc)
+    (if (ne (str.len key) (const u64 32)) (do (return fallback)) (do))
+    (if (ne (str.len nonce) (const u64 12)) (do (return fallback)) (do))
     (return (crypto.aes_gcm_encrypt_or key nonce data aad fallback)))
 
   (fn aes256_gcm_encrypt
@@ -120,8 +122,10 @@
     (return (crypto.aes_gcm_encrypt_or key nonce data aad "")))
 
   (fn aes256_gcm_decrypt_or
-    (doc "AES-256-GCM decrypt: input ciphertext||tag; returns plaintext or fallback on auth failure")
+    (doc "AES-256-GCM decrypt: 32-byte key, 12-byte nonce, input ciphertext||16-byte tag; returns plaintext or fallback on auth failure")
     (params (key string) (nonce string) (ciphertext string) (aad string) (fallback string)) (ret string) (effects alloc)
+    (if (ne (str.len key) (const u64 32)) (do (return fallback)) (do))
+    (if (ne (str.len nonce) (const u64 12)) (do (return fallback)) (do))
     (return (crypto.aes_gcm_decrypt_or key nonce ciphertext aad fallback)))
 
   (fn aes256_gcm_decrypt
@@ -136,5 +140,128 @@
   (fn pbkdf2_sha256_hex
     (params (password string) (salt string) (iterations u32) (out_len u32)) (ret string) (effects alloc)
     (return (crypto.pbkdf2_sha256_hex_or password salt iterations out_len "")))
+
+  (fn sha1_hex_or
+    (doc "LEGACY ONLY: SHA-1 digest as lowercase hex (not collision-resistant; never use for new signatures/integrity); fallback on runtime error")
+    (params (data string) (fallback string)) (ret string) (effects alloc)
+    (return (crypto.sha1_hex_or data fallback)))
+
+  (fn sha1_hex
+    (doc "LEGACY ONLY: SHA-1 digest as lowercase hex (not collision-resistant; empty string on runtime error)")
+    (params (data string)) (ret string) (effects alloc)
+    (return (crypto.sha1_hex_or data "")))
+
+  (fn hmac_sha1_hex_or
+    (doc "LEGACY ONLY: HMAC-SHA1 as lowercase hex for legacy protocol compatibility; prefer hmac_sha256_hex; fallback on runtime error")
+    (params (key string) (message string) (fallback string)) (ret string) (effects alloc)
+    (return (crypto.hmac_sha1_hex_or key message fallback)))
+
+  (fn hmac_sha1_hex
+    (doc "LEGACY ONLY: HMAC-SHA1 as lowercase hex for legacy protocol compatibility (empty string on runtime error)")
+    (params (key string) (message string)) (ret string) (effects alloc)
+    (return (crypto.hmac_sha1_hex_or key message "")))
+
+  (fn aes128_gcm_encrypt_or
+    (doc "AES-128-GCM encrypt: 16-byte key, 12-byte nonce; returns ciphertext||16-byte tag or fallback; never reuse a nonce with the same key")
+    (params (key string) (nonce string) (data string) (aad string) (fallback string)) (ret string) (effects alloc)
+    (if (ne (str.len key) (const u64 16)) (do (return fallback)) (do))
+    (if (ne (str.len nonce) (const u64 12)) (do (return fallback)) (do))
+    (return (crypto.aes_gcm_encrypt_or key nonce data aad fallback)))
+
+  (fn aes128_gcm_encrypt
+    (doc "AES-128-GCM encrypt (16-byte key, 12-byte nonce); empty string on invalid input/error; never reuse a nonce with the same key")
+    (params (key string) (nonce string) (data string) (aad string)) (ret string) (effects alloc)
+    (return (call aes128_gcm_encrypt_or key nonce data aad "")))
+
+  (fn aes128_gcm_decrypt_or
+    (doc "AES-128-GCM decrypt: 16-byte key, 12-byte nonce, ciphertext||16-byte tag; returns plaintext or fallback on auth failure")
+    (params (key string) (nonce string) (ciphertext string) (aad string) (fallback string)) (ret string) (effects alloc)
+    (if (ne (str.len key) (const u64 16)) (do (return fallback)) (do))
+    (if (ne (str.len nonce) (const u64 12)) (do (return fallback)) (do))
+    (return (crypto.aes_gcm_decrypt_or key nonce ciphertext aad fallback)))
+
+  (fn aes128_gcm_decrypt
+    (doc "AES-128-GCM decrypt (16-byte key, 12-byte nonce, ciphertext||16-byte tag); empty string on auth failure/invalid input")
+    (params (key string) (nonce string) (ciphertext string) (aad string)) (ret string) (effects alloc)
+    (return (call aes128_gcm_decrypt_or key nonce ciphertext aad "")))
+
+  (fn aes192_gcm_encrypt_or
+    (doc "AES-192-GCM encrypt: 24-byte key, 12-byte nonce; returns ciphertext||16-byte tag or fallback; never reuse a nonce with the same key")
+    (params (key string) (nonce string) (data string) (aad string) (fallback string)) (ret string) (effects alloc)
+    (if (ne (str.len key) (const u64 24)) (do (return fallback)) (do))
+    (if (ne (str.len nonce) (const u64 12)) (do (return fallback)) (do))
+    (return (crypto.aes_gcm_encrypt_or key nonce data aad fallback)))
+
+  (fn aes192_gcm_encrypt
+    (doc "AES-192-GCM encrypt (24-byte key, 12-byte nonce); empty string on invalid input/error; never reuse a nonce with the same key")
+    (params (key string) (nonce string) (data string) (aad string)) (ret string) (effects alloc)
+    (return (call aes192_gcm_encrypt_or key nonce data aad "")))
+
+  (fn aes192_gcm_decrypt_or
+    (doc "AES-192-GCM decrypt: 24-byte key, 12-byte nonce, ciphertext||16-byte tag; returns plaintext or fallback on auth failure")
+    (params (key string) (nonce string) (ciphertext string) (aad string) (fallback string)) (ret string) (effects alloc)
+    (if (ne (str.len key) (const u64 24)) (do (return fallback)) (do))
+    (if (ne (str.len nonce) (const u64 12)) (do (return fallback)) (do))
+    (return (crypto.aes_gcm_decrypt_or key nonce ciphertext aad fallback)))
+
+  (fn aes192_gcm_decrypt
+    (doc "AES-192-GCM decrypt (24-byte key, 12-byte nonce, ciphertext||16-byte tag); empty string on auth failure/invalid input")
+    (params (key string) (nonce string) (ciphertext string) (aad string)) (ret string) (effects alloc)
+    (return (call aes192_gcm_decrypt_or key nonce ciphertext aad "")))
+
+  (fn chacha20_poly1305_encrypt_or
+    (doc "ChaCha20-Poly1305 (RFC 8439) encrypt: 32-byte key, 12-byte nonce; returns ciphertext||16-byte tag or fallback; never reuse a nonce with the same key")
+    (params (key string) (nonce string) (data string) (aad string) (fallback string)) (ret string) (effects alloc)
+    (if (ne (str.len key) (const u64 32)) (do (return fallback)) (do))
+    (if (ne (str.len nonce) (const u64 12)) (do (return fallback)) (do))
+    (return (crypto.chacha20_poly1305_encrypt_or key nonce data aad fallback)))
+
+  (fn chacha20_poly1305_encrypt
+    (doc "ChaCha20-Poly1305 (RFC 8439) encrypt (32-byte key, 12-byte nonce); empty string on invalid input/error")
+    (params (key string) (nonce string) (data string) (aad string)) (ret string) (effects alloc)
+    (return (call chacha20_poly1305_encrypt_or key nonce data aad "")))
+
+  (fn chacha20_poly1305_decrypt_or
+    (doc "ChaCha20-Poly1305 (RFC 8439) decrypt: 32-byte key, 12-byte nonce, ciphertext||16-byte tag; returns plaintext or fallback on auth failure")
+    (params (key string) (nonce string) (ciphertext string) (aad string) (fallback string)) (ret string) (effects alloc)
+    (if (ne (str.len key) (const u64 32)) (do (return fallback)) (do))
+    (if (ne (str.len nonce) (const u64 12)) (do (return fallback)) (do))
+    (return (crypto.chacha20_poly1305_decrypt_or key nonce ciphertext aad fallback)))
+
+  (fn chacha20_poly1305_decrypt
+    (doc "ChaCha20-Poly1305 (RFC 8439) decrypt (32-byte key, 12-byte nonce, ciphertext||16-byte tag); empty string on auth failure/invalid input")
+    (params (key string) (nonce string) (ciphertext string) (aad string)) (ret string) (effects alloc)
+    (return (call chacha20_poly1305_decrypt_or key nonce ciphertext aad "")))
+
+  (fn hkdf_sha256_or
+    (doc "HKDF-SHA256 (RFC 5869 extract+expand): returns raw OKM bytes of out_len (1..8160); salt/info may be empty; fallback on invalid args/runtime error")
+    (params (ikm string) (salt string) (info string) (out_len u32) (fallback string)) (ret string) (effects alloc)
+    (return (crypto.hkdf_sha256_or ikm salt info out_len fallback)))
+
+  (fn hkdf_sha256
+    (doc "HKDF-SHA256 (RFC 5869) raw OKM bytes of out_len (1..8160); empty string on invalid args/runtime error")
+    (params (ikm string) (salt string) (info string) (out_len u32)) (ret string) (effects alloc)
+    (return (crypto.hkdf_sha256_or ikm salt info out_len "")))
+
+  (fn hkdf_sha512_or
+    (doc "HKDF-SHA512 (RFC 5869 extract+expand): returns raw OKM bytes of out_len (1..16320); salt/info may be empty; fallback on invalid args/runtime error")
+    (params (ikm string) (salt string) (info string) (out_len u32) (fallback string)) (ret string) (effects alloc)
+    (return (crypto.hkdf_sha512_or ikm salt info out_len fallback)))
+
+  (fn hkdf_sha512
+    (doc "HKDF-SHA512 (RFC 5869) raw OKM bytes of out_len (1..16320); empty string on invalid args/runtime error")
+    (params (ikm string) (salt string) (info string) (out_len u32)) (ret string) (effects alloc)
+    (return (crypto.hkdf_sha512_or ikm salt info out_len "")))
+
+  (fn ct_equal
+    (doc "constant-time equality for two strings of equal length (length mismatch returns false quickly; lengths are not secret)")
+    (params (a string) (b string)) (ret bool) (effects)
+    (return (crypto.ct_equal a b)))
+
+  (fn zeroize_bytes
+    (doc "overwrite a live mutable bytes buffer in place (length and full capacity) with volatile zero stores; returns false for invalid/freed handles; strings are immutable and cannot be securely zeroized")
+    (params (h i64)) (ret bool) (effects alloc)
+    (return (bytes.zeroize h)))
+
 
 )

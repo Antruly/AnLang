@@ -1,7 +1,7 @@
 (anl 1
   (module std.tls)
 
-  (import "crypto.anl" (only pem_decode_or pem_encode))
+  (import "crypto.anl" (only pem_decode_or pem_encode ct_equal))
 
   (fn connect
     (doc "TLS client connect with hostname verification and system CA store")
@@ -313,5 +313,40 @@
     (if (eq code (const i64 7)) (do (return "bad_signature")) (do))
     (if (eq code (const i64 8)) (do (return "runtime_unavailable")) (do))
     (return "unknown"))
+
+  (fn cert_spki_sha256_hex_or
+    (doc "SHA-256 hash of the certificate SubjectPublicKeyInfo DER (lowercase hex key pin); fallback on invalid handle/error")
+    (params (h i64) (fallback string)) (ret string) (effects io alloc)
+    (return (tls.query_string h (const u32 0) (const u32 10) fallback)))
+
+  (fn cert_spki_sha256_hex
+    (doc "SHA-256 hash of the certificate SubjectPublicKeyInfo DER (lowercase hex key pin; empty string on invalid handle/error)")
+    (params (h i64)) (ret string) (effects io alloc)
+    (return (tls.query_string h (const u32 0) (const u32 10) "")))
+
+  (fn cert_spki_sha512_hex_or
+    (doc "SHA-512 hash of the certificate SubjectPublicKeyInfo DER (lowercase hex); fallback on invalid handle/error")
+    (params (h i64) (fallback string)) (ret string) (effects io alloc)
+    (return (tls.query_string h (const u32 0) (const u32 11) fallback)))
+
+  (fn cert_spki_sha512_hex
+    (doc "SHA-512 hash of the certificate SubjectPublicKeyInfo DER (lowercase hex; empty string on invalid handle/error)")
+    (params (h i64)) (ret string) (effects io alloc)
+    (return (tls.query_string h (const u32 0) (const u32 11) "")))
+
+  (fn cert_spki_sha256_matches
+    (doc "constant-time compare of certificate SPKI SHA-256 pin (lowercase hex); false for invalid handle or mismatch")
+    (params (h i64) (pin_hex string)) (ret bool) (effects io alloc)
+    (let got (call cert_spki_sha256_hex h))
+    (if (eq (str.len got) (const u64 0)) (do (return (const bool false))) (do))
+    (return (call ct_equal got pin_hex)))
+
+  (fn cert_spki_sha512_matches
+    (doc "constant-time compare of certificate SPKI SHA-512 pin (lowercase hex); false for invalid handle or mismatch")
+    (params (h i64) (pin_hex string)) (ret bool) (effects io alloc)
+    (let got (call cert_spki_sha512_hex h))
+    (if (eq (str.len got) (const u64 0)) (do (return (const bool false))) (do))
+    (return (call ct_equal got pin_hex)))
+
 
 )
