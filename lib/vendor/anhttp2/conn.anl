@@ -193,7 +193,9 @@
         (set i (add i (const u64 1)))))
     (call cset h (const u64 0) (cast wrap u32 role))
     (let initflags (const u64 0))
-    (if (eq role (call role_client)) (do (set initflags (const u64 3))) (do))
+    ;; Clients do not receive the connection preface, but the server's first
+    ;; frame must still be a non-ACK SETTINGS frame (RFC 9113 3.4).
+    (if (eq role (call role_client)) (do (set initflags (const u64 1))) (do))
     (call cset h (const u64 1) (cast wrap u32 initflags))
     (call cset h (const u64 2) (cast wrap u32 max_frame_size))
     (call cset h (const u64 3) (const u32 16384))
@@ -977,9 +979,12 @@
         (return (const u64 0)))
       (do))
     ;; Decoder spans were appended directly to hv with absolute body offsets.
-    ;; Store content-length on the target stream.
+    ;; Store content-length on the target stream.  PUSH_PROMISE header blocks
+    ;; describe the promised request and must not advance the promised
+    ;; stream's response state or header counters.
     (let slot (cast wrap u64 (call cget h (const u64 46))))
-    (if (ne slot (const u64 18446744073709551615))
+    (if (and (eq promised (const u64 0))
+             (ne slot (const u64 18446744073709551615)))
       (do
         (if (eq (band meta (const u64 2)) (const u64 0))
           (do
@@ -1013,8 +1018,9 @@
         (call ev_push h (call ev_headers) ev_stream raw_flags
           (const u64 0) (const u64 0) (const u64 0) (const u64 0) (const u64 0)
           (const u64 0) (const u32 0) (const u32 0) hstart hc)))
-    ;; State transition and end-stream content-length check.
-    (if (ne slot (const u64 18446744073709551615))
+    ;; State transition and end-stream content-length check (HEADERS only).
+    (if (and (eq promised (const u64 0))
+             (ne slot (const u64 18446744073709551615)))
       (do
         (if (ne (band raw_flags (call flag_end_stream)) (const u64 0))
           (do
@@ -1179,9 +1185,11 @@
         (drop sa2)
         (set meta (bor meta (const u64 4))))
       (do))
-    ;; Request vs response.
+    ;; Request vs response.  Trailers on server-received streams are
+    ;; validated as trailers, not as a second request header block.
     (if (and (eq (band meta (const u64 4)) (const u64 0))
-             (eq role (call role_server)))
+             (and (eq role (call role_server))
+                  (eq (band meta (const u64 2)) (const u64 0))))
       (do (set meta (bor meta (const u64 4)))) (do))
     (call cset h (const u64 20) (cast wrap u32 meta))
     (drop flags)
@@ -1230,8 +1238,14 @@
             (return (const u64 0)))))
       (do))
     (let stv (cast wrap u64 (call st_get h slot (const u64 1))))
-    (if (or (eq stv (call st_half_closed_remote))
-            (or (eq stv (call st_closed)) (eq stv (call st_reserved_remote))))
+    ;; RFC 9113 5.1: receiving DATA on a reserved stream is a connection
+    ;; PROTOCOL_ERROR; on half-closed(remote)/closed it is STREAM_CLOSED.
+    (if (or (eq stv (call st_reserved_local)) (eq stv (call st_reserved_remote)))
+      (do
+        (drop fv)
+        (return (call err_protocol)))
+      (do))
+    (if (or (eq stv (call st_half_closed_remote)) (eq stv (call st_closed)))
       (do
         (call conn_ev_stream_error h id (call err_stream_closed))
         (drop fv)

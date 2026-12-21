@@ -300,7 +300,9 @@
                       (do
                         (let tmask (sub (shl (const u64 1) nbits) (const u64 1)))
                         (let ttop (shr acc (sub (const u64 64) nbits)))
-                        (if (ne ttop tmask)
+                        ;; RFC 7541 5.2: padding strictly longer than 7 bits or
+                        ;; not all ones (the EOS prefix) is a decoding error.
+                        (if (or (gt nbits (const u64 7)) (ne ttop tmask))
                           (do (set ok (const bool false)))
                           (do))
                         (set tdone (const bool true))))))))

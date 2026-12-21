@@ -2058,11 +2058,29 @@
           (do (set w0 (bor w0 (shl v (shl cnt (const u64 3))))))
           (do (set w1 (bor w1 (shl v (shl (sub cnt (const u64 8)) (const u64 3)))))))
         (set cnt (add cnt (const u64 1)))))
-    (let st0 (bytes.store_u64_le_unchecked hb pos w0))
+    ;; Preserve bytes following the encoded integer: callers may have already
+    ;; written data there (e.g. a long Huffman literal shifted past the prefix).
+    (let old0 (bytes.load_u64_le_unchecked hb pos))
+    (let keep0 (const u64 0))
+    (if (lt cnt (const u64 8))
+      (do
+        (let mask0 (sub (shl (const u64 1) (shl cnt (const u64 3))) (const u64 1)))
+        (set keep0 (bxor (const u64 18446744073709551615) mask0)))
+      (do))
+    (let st0 (bytes.store_u64_le_unchecked hb pos (bor (band old0 keep0) w0)))
     (drop st0)
     (if (gt cnt (const u64 8))
       (do
-        (let st1 (bytes.store_u64_le_unchecked hb (add pos (const u64 8)) w1))
+        (let old1 (bytes.load_u64_le_unchecked hb (add pos (const u64 8))))
+        (let cnt1 (sub cnt (const u64 8)))
+        (let keep1 (const u64 0))
+        (if (lt cnt1 (const u64 8))
+          (do
+            (let mask1 (sub (shl (const u64 1) (shl cnt1 (const u64 3))) (const u64 1)))
+            (set keep1 (bxor (const u64 18446744073709551615) mask1)))
+          (do))
+        (let st1 (bytes.store_u64_le_unchecked hb (add pos (const u64 8))
+                    (bor (band old1 keep1) w1)))
         (drop st1))
       (do))
     (return (add pos cnt)))

@@ -109,6 +109,8 @@
     (ret u64)
     (effects alloc)
     ;; returns 0 when valid, otherwise an HTTP/2 error code
+    (if (ne (call urem length (const u64 6)) (const u64 0))
+      (do (return (call err_frame_size))) (do))
     (let i (const u64 0))
     (while (lt i length)
       (do
@@ -193,7 +195,7 @@
         (if (lt plen (add (const u64 1) padlen_h))
           (do (return (call fv_conn (call err_protocol)))) (do))
         (if (lt plen (add (add (const u64 1) padlen_h) prio_len))
-          (do (return (call fv_conn (call err_protocol)))) (do)))
+          (do (return (call fv_conn (call err_frame_size)))) (do)))
       (do
         (if (gt prio_len plen)
           (do (return (call fv_conn (call err_frame_size)))) (do))))
@@ -304,8 +306,10 @@
           (do (return (call fv_conn (call err_protocol)))) (do))
         (set padlen_pp (cast wrap u64 (str.byte_at_unchecked buf poff)))
         (set pos_pp (const u64 1))
+        (if (lt plen (add (const u64 1) padlen_pp))
+          (do (return (call fv_conn (call err_protocol)))) (do))
         (if (lt plen (add (add (const u64 1) padlen_pp) (const u64 4)))
-          (do (return (call fv_conn (call err_protocol)))) (do)))
+          (do (return (call fv_conn (call err_frame_size)))) (do)))
       (do
         (if (lt plen (const u64 4))
           (do (return (call fv_conn (call err_frame_size)))) (do))))
