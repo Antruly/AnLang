@@ -6,6 +6,43 @@
     (variant ok (field handle i64))
     (variant err (field offset i64)))
 
+  ; Typed RFC 6901 JSON Pointer results. Error offsets/codes are not used here:
+  ; each failure mode has its own variant so callers can exhaustively match.
+  (type enum ptr_result
+    (variant ok_null)
+    (variant ok_bool (field value bool))
+    (variant ok_int (field value i64))
+    (variant ok_uint (field value u64))
+    (variant ok_real (field value f64))
+    (variant ok_string (field value string))
+    (variant ok_array (field len u64))
+    (variant ok_object (field len u64))
+    (variant err_invalid_handle)
+    (variant err_invalid_pointer)
+    (variant err_missing)
+    (variant err_type_mismatch)
+    (variant err_invalid_value))
+
+  (type enum ptr_status
+    (variant ok)
+    (variant err_invalid_handle)
+    (variant err_invalid_pointer)
+    (variant err_missing)
+    (variant err_type_mismatch)
+    (variant err_invalid_value))
+
+  ; Pull tokenizer over a pinned JSON string. Kinds:
+  ; 1 object_begin, 2 object_end, 3 array_begin, 4 array_end,
+  ; 5 key, 6 value_string, 7 value_number, 8 value_true, 9 value_false,
+  ; 10 value_null. Token spans are 0-based [start, end) byte offsets into the
+  ; original input; strings (keys/values) include their enclosing quotes.
+  ; Stream errors use 1-based offsets matching validate().
+  (type enum stream_token
+    (variant token (field kind u32) (field start u64) (field end u64))
+    (variant end)
+    (variant err (field offset u64))
+    (variant err_invalid_handle))
+
   (fn hex_digit
     (params (n u32)) (ret u32) (effects alloc)
     (if (lt n (const u32 10)) (do (return (add (const u32 48) n))) (do))
@@ -2406,10 +2443,10 @@
         (do (set i (add i (const u64 1)))))))
     (return (const bool true)))
 
-  (fn pointer_lookup_node
+  (fn ptr_lookup_code
     (params (h i64) (pointer string)) (ret i64) (effects alloc)
-    (if (not (call valid_handle_native h)) (do (return (const i64 -1))) (do))
-    (if (not (call pointer_valid_native pointer)) (do (return (const i64 -1))) (do))
+    (if (not (call valid_handle_native h)) (do (return (const i64 -1001))) (do))
+    (if (not (call pointer_valid_native pointer)) (do (return (const i64 -1002))) (do))
     (let node (cast wrap i64 (vec.get_u32 h (const u64 4) (const u32 0))))
     (let plen (cast wrap i64 (str.len pointer)))
     (if (eq plen (const i64 0)) (do (return node)) (do))
@@ -2439,17 +2476,20 @@
                     ""))
         (set child (call find_member h src sh node key (const i64 0)
                       (cast wrap i64 (str.len key))))
-        (if (lt child (const i64 0)) (do (return (const i64 -1))) (do))
+        (if (lt child (const i64 0)) (do (return (const i64 -1003))) (do))
         (set node child)) (do))
       (if (eq kind (const u32 6)) (do
-        (if (eq seg_len (const i64 0)) (do (return (const i64 -1))) (do))
+        (if (eq seg_len (const i64 0)) (do (return (const i64 -1004))) (do))
+        (if (and (eq seg_len (const i64 1))
+                 (eq (str.byte_at pointer (cast wrap u64 start)) (const u8 45)))
+          (do (return (const i64 -1003))) (do))
         (set idxv (const u64 0))
         (set over (const bool false))
         (set j (const i64 0))
         (while (lt j seg_len) (do
           (set c (str.byte_at pointer (cast wrap u64 (add start j))))
           (if (or (lt c (const u8 48)) (gt c (const u8 57)))
-            (do (return (const i64 -1))) (do))
+            (do (return (const i64 -1004))) (do))
           (set digit (cast wrap u64 (sub c (const u8 48))))
           (if (not over) (do
             (if (or (gt idxv (const u64 1844674407370955161))
@@ -2459,9 +2499,9 @@
               (do (set idxv (add (mul idxv (const u64 10)) digit)))))
             (do))
           (set j (add j (const i64 1)))))
-        (if over (do (return (const i64 -1))) (do))
+        (if over (do (return (const i64 -1003))) (do))
         (set cnt (cast wrap u64 (call node_word h node (const u64 3))))
-        (if (ge idxv cnt) (do (return (const i64 -1))) (do))
+        (if (ge idxv cnt) (do (return (const i64 -1003))) (do))
         (set child (add node (const i64 1)))
         (set k (const u64 0))
         (while (lt k idxv) (do
@@ -2469,11 +2509,17 @@
           (set k (add k (const u64 1)))))
         (set node child)) (do))
       (if (and (ne kind (const u32 7)) (ne kind (const u32 6)))
-        (do (return (const i64 -1))) (do))
+        (do (return (const i64 -1004))) (do))
       (if (eq slash plen)
         (do (set done (const bool true)))
         (do (set start (add slash (const i64 1)))))))
     (return node))
+
+  (fn pointer_lookup_node
+    (params (h i64) (pointer string)) (ret i64) (effects alloc)
+    (let r (call ptr_lookup_code h pointer))
+    (if (ge r (const i64 0)) (do (return r)) (do))
+    (return (const i64 -1)))
   (fn pointer_type
     (doc "RFC 6901 JSON Pointer lookup type code (0 missing/invalid, 1..7 value kinds)")
     (params (h i64) (pointer string)) (ret u32) (effects alloc)
@@ -2573,6 +2619,124 @@
     (let src4 (str.pinned pid4))
     (return (str.slice src4 (cast wrap u64 off) (cast wrap u64 len))))
 
+
+  (fn ptr_result_from_code
+    (params (c i64)) (ret ptr_result) (effects alloc)
+    (if (eq c (const i64 -1001)) (do (return (make ptr_result err_invalid_handle))) (do))
+    (if (eq c (const i64 -1002)) (do (return (make ptr_result err_invalid_pointer))) (do))
+    (if (eq c (const i64 -1003)) (do (return (make ptr_result err_missing))) (do))
+    (if (eq c (const i64 -1004)) (do (return (make ptr_result err_type_mismatch))) (do))
+    (return (make ptr_result err_invalid_value)))
+
+  (fn ptr_status_from_code
+    (params (c i64)) (ret ptr_status) (effects alloc)
+    (if (ge c (const i64 0)) (do (return (make ptr_status ok))) (do))
+    (if (eq c (const i64 -1001)) (do (return (make ptr_status err_invalid_handle))) (do))
+    (if (eq c (const i64 -1002)) (do (return (make ptr_status err_invalid_pointer))) (do))
+    (if (eq c (const i64 -1003)) (do (return (make ptr_status err_missing))) (do))
+    (if (eq c (const i64 -1004)) (do (return (make ptr_status err_type_mismatch))) (do))
+    (return (make ptr_status err_invalid_value)))
+
+  (fn ptr_token_valid_native
+    (params (token string)) (ret bool) (effects alloc)
+    (let n (str.len token))
+    (let i (const u64 0))
+    (let c (const u8 0))
+    (let nb (const u8 0))
+    (while (lt i n) (do
+      (set c (str.byte_at token i))
+      (if (eq c (const u8 0)) (do (return (const bool false))) (do))
+      (if (eq c (const u8 126)) (do
+        (if (ge (add i (const u64 1)) n) (do (return (const bool false))) (do))
+        (set nb (str.byte_at token (add i (const u64 1))))
+        (if (and (ne nb (const u8 48)) (ne nb (const u8 49)))
+          (do (return (const bool false)))
+          (do))
+        (set i (add i (const u64 2))))
+        (do (set i (add i (const u64 1)))))))
+    (return (const bool true)))
+
+  (fn ptr_get
+    (doc "RFC 6901 JSON Pointer lookup returning a typed ptr_result")
+    (params (h i64) (pointer string)) (ret ptr_result) (effects alloc)
+    (let node (call ptr_lookup_code h pointer))
+    (if (lt node (const i64 0))
+      (do (return (call ptr_result_from_code node)))
+      (do))
+    (let kf (call node_word h node (const u64 0)))
+    (let kind (band kf (const u32 7)))
+    (if (eq kind (const u32 1)) (do
+      (return (make ptr_result ok_null))) (do))
+    (if (eq kind (const u32 2)) (do
+      (return (make ptr_result ok_bool
+                (field value (ne (call node_word h node (const u64 2)) (const u32 0)))))
+    ) (do))
+    (if (eq kind (const u32 3)) (do
+      (let lo (call node_word h node (const u64 2)))
+      (let hi (call node_word h node (const u64 3)))
+      (let raw (bor (cast wrap u64 lo) (shl (cast wrap u64 hi) (const u64 32))))
+      (if (ne (band kf (const u32 16)) (const u32 0))
+        (do (return (make ptr_result ok_int (field value (cast wrap i64 raw)))))
+        (do))
+      (return (make ptr_result ok_uint (field value raw)))) (do))
+    (if (eq kind (const u32 4)) (do
+      (let off (call node_word h node (const u64 2)))
+      (let len (call node_word h node (const u64 3)))
+      (if (ne (band off (const u32 2147483648)) (const u32 0))
+        (do
+          (let shf (call src_handle_of h))
+          (let basef (band off (const u32 2147483647)))
+          (let tokf (vec.slice_to_string_u32 shf (cast wrap u64 basef) (cast wrap u64 len)))
+          (return (make ptr_result ok_real
+                    (field value (call fast_f64_or_native tokf (const u64 0)
+                                    (cast wrap u64 len) (const f64 0.0))))))
+        (do))
+      (let pid3 (call source_pin_of h))
+      (let src3 (str.pinned pid3))
+      (return (make ptr_result ok_real
+                (field value (call fast_f64_or_native src3 (cast wrap u64 off)
+                                (cast wrap u64 len) (const f64 0.0)))))) (do))
+    (if (eq kind (const u32 5)) (do
+      (let soff (call node_word h node (const u64 2)))
+      (let slen2 (call node_word h node (const u64 3)))
+      (if (ne (band soff (const u32 2147483648)) (const u32 0))
+        (do
+          (let sh5 (call src_handle_of h))
+          (let base5 (band soff (const u32 2147483647)))
+          (return (make ptr_result ok_string
+                    (field value (vec.slice_to_string_u32 sh5
+                                    (cast wrap u64 base5) (cast wrap u64 slen2))))))
+        (do))
+      (let pid4 (call source_pin_of h))
+      (let src4 (str.pinned pid4))
+      (return (make ptr_result ok_string
+                (field value (str.slice src4 (cast wrap u64 soff) (cast wrap u64 slen2)))))) (do))
+    (if (eq kind (const u32 6)) (do
+      (return (make ptr_result ok_array
+                (field len (cast wrap u64 (call node_word h node (const u64 3))))))) (do))
+    (if (eq kind (const u32 7)) (do
+      (return (make ptr_result ok_object
+                (field len (cast wrap u64 (call node_word h node (const u64 3))))))) (do))
+    (return (make ptr_result err_invalid_value)))
+
+  (fn ptr_exists
+    (doc "true when handle is valid, pointer is a valid RFC 6901 pointer, and the target exists")
+    (params (h i64) (pointer string)) (ret bool) (effects alloc)
+    (return (ge (call ptr_lookup_code h pointer) (const i64 0))))
+
+  (fn ptr_escape
+    (doc "escape one JSON Pointer reference token per RFC 6901 as a typed result")
+    (params (token string)) (ret ptr_result) (effects alloc)
+    (return (make ptr_result ok_string (field value (call pointer_escape token)))))
+
+  (fn ptr_unescape
+    (doc "unescape one JSON Pointer reference token per RFC 6901 and return a typed result; NUL, dangling ~, or bad ~ escape returns err_invalid_pointer")
+    (params (token string)) (ret ptr_result) (effects alloc)
+    (if (not (call ptr_token_valid_native token))
+      (do (return (make ptr_result err_invalid_pointer)))
+      (do))
+    (return (make ptr_result ok_string
+              (field value (call pointer_unescape_or token "")))))
 
   (fn clear_caches_native
     (params (h i64)) (ret unit) (effects alloc)
@@ -3142,6 +3306,655 @@
     (if (lt child (const i64 0)) (do (return (const bool false))) (do))
     (return (call dom_rewrite h (const u32 1) child (const i64 0)
               (const u32 1) (const u32 0) (const u32 0) (const u32 0))))
+
+  ; ---- RFC 6901 JSON Pointer mutation (typed status errors) ----
+
+  (fn ptr_last_slash
+    (params (pointer string) (plen i64)) (ret i64) (effects alloc)
+    (let i (const i64 0))
+    (let last (const i64 -1))
+    (while (lt i plen) (do
+      (if (eq (str.byte_at pointer (cast wrap u64 i)) (const u8 47))
+        (do (set last i)) (do))
+      (set i (add i (const i64 1)))))
+    (return last))
+
+  (fn ptr_final_token
+    (params (pointer string) (plen i64)) (ret string) (effects alloc)
+    (let last (call ptr_last_slash pointer plen))
+    (if (lt last (const i64 0)) (do (return "")) (do))
+    (let start (add last (const i64 1)))
+    (let seg_len (sub plen start))
+    (if (le seg_len (const i64 0)) (do (return "")) (do))
+    (return (call pointer_unescape_or
+              (str.slice pointer (cast wrap u64 start) (cast wrap u64 seg_len)) "")))
+
+  (fn ptr_parent_node
+    (params (h i64) (pointer string)) (ret i64) (effects alloc)
+    (if (not (call valid_handle_native h)) (do (return (const i64 -1001))) (do))
+    (if (not (call pointer_valid_native pointer)) (do (return (const i64 -1002))) (do))
+    (let plen (cast wrap i64 (str.len pointer)))
+    (if (le plen (const i64 0)) (do (return (const i64 -1005))) (do))
+    (let last (call ptr_last_slash pointer plen))
+    (if (lt last (const i64 0)) (do (return (const i64 -1002))) (do))
+    (if (eq last (const i64 0)) (do (return (call ptr_lookup_code h ""))) (do))
+    (let parent (str.slice pointer (const u64 0) (cast wrap u64 last)))
+    (return (call ptr_lookup_code h parent)))
+
+  (fn ptr_parse_array_index
+    (params (token string)) (ret i64) (effects alloc)
+    (let n (str.len token))
+    (if (eq n (const u64 0)) (do (return (const i64 -1004))) (do))
+    (let i (const u64 0))
+    (let idxv (const u64 0))
+    (let over (const bool false))
+    (let c (const u8 0))
+    (let digit (const u64 0))
+    (while (lt i n) (do
+      (set c (str.byte_at token i))
+      (if (or (lt c (const u8 48)) (gt c (const u8 57)))
+        (do (return (const i64 -1004))) (do))
+      (set digit (cast wrap u64 (sub c (const u8 48))))
+      (if (not over) (do
+        (if (or (gt idxv (const u64 1844674407370955161))
+                (and (eq idxv (const u64 1844674407370955161))
+                     (gt digit (const u64 5))))
+          (do (set over (const bool true)))
+          (do (set idxv (add (mul idxv (const u64 10)) digit)))))
+        (do))
+      (set i (add i (const u64 1)))))
+    (if over (do (return (const i64 -1003))) (do))
+    (if (gt idxv (const u64 9223372036854775807))
+      (do (return (const i64 -1003))) (do))
+    (return (cast wrap i64 idxv)))
+
+  (fn ptr_assign_at
+    (params (h i64) (parent i64) (token string) (kf u32) (a u32) (b u32))
+    (ret ptr_status) (effects alloc)
+    (let pk (band (call node_word h parent (const u64 0)) (const u32 7)))
+    (let sh (const i64 0))
+    (let src "")
+    (let child (const i64 -1))
+    (let koff_i (const i64 0))
+    (let idx (const i64 0))
+    (let cnt (const u64 0))
+    (let k (const u64 0))
+    (if (eq pk (const u32 7)) (do
+      (set sh (call src_handle_of h))
+      (set src (str.pinned (call source_pin_of h)))
+      (set child (call find_member h src sh parent token (const i64 0)
+                    (cast wrap i64 (str.len token))))
+      (if (ge child (const i64 0)) (do
+        (if (call dom_replace_idx h child kf a b)
+          (do (return (make ptr_status ok))) (do))
+        (return (make ptr_status err_invalid_value)))
+        (do))
+      (if (not (call str_valid_utf8 token))
+        (do (return (make ptr_status err_invalid_value))) (do))
+      (set koff_i (call sh_put_str h token))
+      (if (lt koff_i (const i64 0))
+        (do (return (make ptr_status err_invalid_value))) (do))
+      (if (call dom_rewrite h (const u32 2) (const i64 0) parent kf
+                (cast wrap u32 koff_i) a b)
+        (do (return (make ptr_status ok))) (do))
+      (return (make ptr_status err_invalid_value)))
+      (do))
+    (if (eq pk (const u32 6)) (do
+      (if (and (eq (str.len token) (const u64 1))
+               (eq (str.byte_at token (const u64 0)) (const u8 45)))
+        (do
+          (if (call dom_rewrite h (const u32 2) (const i64 0) parent kf
+                    (const u32 0) a b)
+            (do (return (make ptr_status ok))) (do))
+          (return (make ptr_status err_invalid_value)))
+        (do))
+      (set idx (call ptr_parse_array_index token))
+      (if (lt idx (const i64 0))
+        (do (return (call ptr_status_from_code idx))) (do))
+      (set cnt (cast wrap u64 (call node_word h parent (const u64 3))))
+      (if (ge (cast wrap u64 idx) cnt)
+        (do (return (make ptr_status err_missing))) (do))
+      (set child (add parent (const i64 1)))
+      (while (lt k (cast wrap u64 idx)) (do
+        (set child (call next_sibling h child))
+        (set k (add k (const u64 1)))))
+      (if (call dom_replace_idx h child kf a b)
+        (do (return (make ptr_status ok))) (do))
+      (return (make ptr_status err_invalid_value)))
+      (do))
+    (return (make ptr_status err_type_mismatch)))
+
+  (fn ptr_set_core
+    (params (h i64) (pointer string) (kf u32) (a u32) (b u32))
+    (ret ptr_status) (effects alloc)
+    (if (not (call valid_handle_native h))
+      (do (return (make ptr_status err_invalid_handle))) (do))
+    (if (not (call pointer_valid_native pointer))
+      (do (return (make ptr_status err_invalid_pointer))) (do))
+    (let plen (cast wrap i64 (str.len pointer)))
+    (if (eq plen (const i64 0)) (do
+      (let root (cast wrap i64 (vec.get_u32 h (const u64 4) (const u32 0))))
+      (if (call dom_replace_idx h root kf a b)
+        (do (return (make ptr_status ok))) (do))
+      (return (make ptr_status err_invalid_value))) (do))
+    (let parent (call ptr_parent_node h pointer))
+    (if (lt parent (const i64 0))
+      (do (return (call ptr_status_from_code parent))) (do))
+    (let token (call ptr_final_token pointer plen))
+    (return (call ptr_assign_at h parent token kf a b)))
+
+  (fn ptr_set_null
+    (doc "set the value at a valid RFC 6901 pointer to null; creates missing object members and appends arrays with token '-'")
+    (params (h i64) (pointer string)) (ret ptr_status) (effects alloc)
+    (return (call ptr_set_core h pointer (const u32 1) (const u32 0) (const u32 0))))
+
+  (fn ptr_set_bool
+    (doc "set the value at a valid RFC 6901 pointer to a boolean")
+    (params (h i64) (pointer string) (value bool)) (ret ptr_status) (effects alloc)
+    (let a (if value (const u32 1) (const u32 0)))
+    (return (call ptr_set_core h pointer (const u32 2) a (const u32 0))))
+
+  (fn ptr_set_u64
+    (doc "set the value at a valid RFC 6901 pointer to an unsigned integer")
+    (params (h i64) (pointer string) (value u64)) (ret ptr_status) (effects alloc)
+    (let a (cast wrap u32 value))
+    (let b (cast wrap u32 (shr value (const u64 32))))
+    (return (call ptr_set_core h pointer (const u32 3) a b)))
+
+  (fn ptr_set_i64
+    (doc "set the value at a valid RFC 6901 pointer to a signed integer")
+    (params (h i64) (pointer string) (value i64)) (ret ptr_status) (effects alloc)
+    (let bits (cast wrap u64 value))
+    (let kf (if (lt value (const i64 0)) (const u32 19) (const u32 3)))
+    (let a (cast wrap u32 bits))
+    (let b (cast wrap u32 (shr bits (const u64 32))))
+    (return (call ptr_set_core h pointer kf a b)))
+
+  (fn ptr_set_array
+    (doc "set the value at a valid RFC 6901 pointer to an empty array")
+    (params (h i64) (pointer string)) (ret ptr_status) (effects alloc)
+    (return (call ptr_set_core h pointer (const u32 6) (const u32 0) (const u32 0))))
+
+  (fn ptr_set_object
+    (doc "set the value at a valid RFC 6901 pointer to an empty object")
+    (params (h i64) (pointer string)) (ret ptr_status) (effects alloc)
+    (return (call ptr_set_core h pointer (const u32 7) (const u32 0) (const u32 0))))
+
+  (fn ptr_set_string
+    (doc "set the value at a valid RFC 6901 pointer to a valid UTF-8 string; creates missing object members and appends arrays with token '-'")
+    (params (h i64) (pointer string) (value string)) (ret ptr_status) (effects alloc)
+    (if (not (call valid_handle_native h))
+      (do (return (make ptr_status err_invalid_handle))) (do))
+    (if (not (call pointer_valid_native pointer))
+      (do (return (make ptr_status err_invalid_pointer))) (do))
+    (if (not (call str_valid_utf8 value))
+      (do (return (make ptr_status err_invalid_value))) (do))
+    (let plen (cast wrap i64 (str.len pointer)))
+    (let parent (const i64 0))
+    (if (gt plen (const i64 0)) (do
+      (set parent (call ptr_parent_node h pointer))
+      (if (lt parent (const i64 0))
+        (do (return (call ptr_status_from_code parent))) (do))) (do))
+    (let off (call sh_put_str h value))
+    (if (lt off (const i64 0))
+      (do (return (make ptr_status err_invalid_value))) (do))
+    (if (eq plen (const i64 0)) (do
+      (let root (cast wrap i64 (vec.get_u32 h (const u64 4) (const u32 0))))
+      (if (call dom_replace_idx h root (const u32 5)
+                (cast wrap u32 off) (cast wrap u32 (str.len value)))
+        (do (return (make ptr_status ok))) (do))
+      (return (make ptr_status err_invalid_value))) (do))
+    (let token (call ptr_final_token pointer plen))
+    (return (call ptr_assign_at h parent token (const u32 5)
+              (cast wrap u32 off) (cast wrap u32 (str.len value)))))
+
+  (fn ptr_set_f64
+    (doc "set the value at a valid RFC 6901 pointer to a finite floating-point number")
+    (params (h i64) (pointer string) (value f64)) (ret ptr_status) (effects alloc)
+    (if (not (call valid_handle_native h))
+      (do (return (make ptr_status err_invalid_handle))) (do))
+    (if (not (call pointer_valid_native pointer))
+      (do (return (make ptr_status err_invalid_pointer))) (do))
+    (let tok (call f64_literal_text value))
+    (let sl (str.len tok))
+    (if (eq sl (const u64 0))
+      (do (return (make ptr_status err_invalid_value))) (do))
+    (let plen (cast wrap i64 (str.len pointer)))
+    (let parent (const i64 0))
+    (if (gt plen (const i64 0)) (do
+      (set parent (call ptr_parent_node h pointer))
+      (if (lt parent (const i64 0))
+        (do (return (call ptr_status_from_code parent))) (do))) (do))
+    (let off (call sh_put_str h tok))
+    (if (lt off (const i64 0))
+      (do (return (make ptr_status err_invalid_value))) (do))
+    (if (eq plen (const i64 0)) (do
+      (let root (cast wrap i64 (vec.get_u32 h (const u64 4) (const u32 0))))
+      (if (call dom_replace_idx h root (const u32 4)
+                (cast wrap u32 off) (cast wrap u32 sl))
+        (do (return (make ptr_status ok))) (do))
+      (return (make ptr_status err_invalid_value))) (do))
+    (let token (call ptr_final_token pointer plen))
+    (return (call ptr_assign_at h parent token (const u32 4)
+              (cast wrap u32 off) (cast wrap u32 sl))))
+
+  (fn ptr_remove
+    (doc "remove the value at a valid RFC 6901 pointer (root cannot be removed); returns typed ptr_status")
+    (params (h i64) (pointer string)) (ret ptr_status) (effects alloc)
+    (if (not (call valid_handle_native h))
+      (do (return (make ptr_status err_invalid_handle))) (do))
+    (if (not (call pointer_valid_native pointer))
+      (do (return (make ptr_status err_invalid_pointer))) (do))
+    (let plen (cast wrap i64 (str.len pointer)))
+    (if (eq plen (const i64 0))
+      (do (return (make ptr_status err_invalid_value))) (do))
+    (let parent (call ptr_parent_node h pointer))
+    (if (lt parent (const i64 0))
+      (do (return (call ptr_status_from_code parent))) (do))
+    (let token (call ptr_final_token pointer plen))
+    (let pk (band (call node_word h parent (const u64 0)) (const u32 7)))
+    (let sh (const i64 0))
+    (let src "")
+    (let child (const i64 -1))
+    (let idx (const i64 0))
+    (let cnt (const u64 0))
+    (let k (const u64 0))
+    (if (eq pk (const u32 7)) (do
+      (set sh (call src_handle_of h))
+      (set src (str.pinned (call source_pin_of h)))
+      (set child (call find_member h src sh parent token (const i64 0)
+                    (cast wrap i64 (str.len token))))
+      (if (lt child (const i64 0))
+        (do (return (make ptr_status err_missing))) (do))
+      (if (call dom_rewrite h (const u32 1) child (const i64 0)
+                (const u32 1) (const u32 0) (const u32 0) (const u32 0))
+        (do (return (make ptr_status ok))) (do))
+      (return (make ptr_status err_invalid_value))) (do))
+    (if (eq pk (const u32 6)) (do
+      (if (and (eq (str.len token) (const u64 1))
+               (eq (str.byte_at token (const u64 0)) (const u8 45)))
+        (do (return (make ptr_status err_missing))) (do))
+      (set idx (call ptr_parse_array_index token))
+      (if (lt idx (const i64 0))
+        (do (return (call ptr_status_from_code idx))) (do))
+      (set cnt (cast wrap u64 (call node_word h parent (const u64 3))))
+      (if (ge (cast wrap u64 idx) cnt)
+        (do (return (make ptr_status err_missing))) (do))
+      (set child (add parent (const i64 1)))
+      (while (lt k (cast wrap u64 idx)) (do
+        (set child (call next_sibling h child))
+        (set k (add k (const u64 1)))))
+      (if (call dom_rewrite h (const u32 1) child (const i64 0)
+                (const u32 1) (const u32 0) (const u32 0) (const u32 0))
+        (do (return (make ptr_status ok))) (do))
+      (return (make ptr_status err_invalid_value))) (do))
+    (return (make ptr_status err_type_mismatch)))
+
+  ; ---- Pull streaming tokenizer (no DOM construction) ----
+
+  (fn stream_valid_handle_native
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (le h (const i64 4096)) (do (return (const bool false))) (do))
+    (if (ne (band (cast wrap u64 h) (const u64 7)) (const u64 0))
+      (do (return (const bool false))) (do))
+    (if (lt (vec.len_u32 h) (const u64 10))
+      (do (return (const bool false))) (do))
+    (return (eq (vec.get_u32 h (const u64 0) (const u32 0)) (const u32 1246975053))))
+
+  (fn stream_pin_of
+    (params (h i64)) (ret i64) (effects alloc)
+    (let lo (vec.get_u32 h (const u64 1) (const u32 0)))
+    (let hi (vec.get_u32 h (const u64 2) (const u32 0)))
+    (return (cast wrap i64 (bor (cast wrap u64 lo) (shl (cast wrap u64 hi) (const u64 32))))))
+
+  (fn stream_load_pos
+    (params (h i64)) (ret u64) (effects alloc)
+    (let lo (vec.get_u32 h (const u64 4) (const u32 0)))
+    (let hi (vec.get_u32 h (const u64 5) (const u32 0)))
+    (return (bor (cast wrap u64 lo) (shl (cast wrap u64 hi) (const u64 32)))))
+
+  (fn stream_save_pos
+    (params (h i64) (pos u64)) (ret unit) (effects alloc)
+    (call set2_cell h (const u64 4) (cast wrap u32 pos)
+          (cast wrap u32 (shr pos (const u64 32))))
+    (return (const unit)))
+
+  (fn stream_set_top
+    (params (h i64) (v u32)) (ret unit) (effects alloc)
+    (let idx (sub (vec.len_u32 h) (const u64 1)))
+    (let ok (vec.set_u32 h idx v))
+    (drop ok)
+    (return (const unit)))
+
+  (fn stream_pop
+    (params (h i64)) (ret unit) (effects alloc)
+    (let ok (vec.set_len_u32 h (sub (vec.len_u32 h) (const u64 1))))
+    (drop ok)
+    (return (const unit)))
+
+  (fn stream_new_depth
+    (doc "create a pull JSON tokenizer over text with max_depth nesting bound (1..1000000); returns opaque i64 handle or 0 on invalid arguments/allocation failure; caller releases with stream_free")
+    (params (text string) (max_depth u64)) (ret i64) (effects alloc)
+    (if (or (eq max_depth (const u64 0)) (gt max_depth (const u64 1000000)))
+      (do (return (const i64 0))) (do))
+    (let n (str.len text))
+    (if (gt n (const u64 2147483000)) (do (return (const i64 0))) (do))
+    (let h (vec.new_u32 (const u64 16)))
+    (if (le h (const i64 0)) (do (return (const i64 0))) (do))
+    (let ok (vec.set_len_u32 h (const u64 10)))
+    (if (not ok) (do (vec.free_u32 h) (return (const i64 0))) (do))
+    (let pid (str.pin text))
+    (call set_cell h (const u64 0) (const u32 1246975053))
+    (call set2_cell h (const u64 1) (cast wrap u32 pid)
+          (cast wrap u32 (shr (cast wrap u64 pid) (const u64 32))))
+    (call set_cell h (const u64 3) (cast wrap u32 n))
+    (call set2_cell h (const u64 4) (const u32 0) (const u32 0))
+    (call set_cell h (const u64 6) (const u32 0))
+    (call set_cell h (const u64 7) (cast wrap u32 max_depth))
+    (call set2_cell h (const u64 8) (const u32 0) (const u32 0))
+    (return h))
+
+  (fn stream_new
+    (doc "create a pull JSON tokenizer over text with default max_depth 65536; returns opaque i64 handle or 0; caller releases with stream_free")
+    (params (text string)) (ret i64) (effects alloc)
+    (return (call stream_new_depth text (const u64 65536))))
+
+  (fn stream_reset
+    (doc "rewind a tokenizer handle to the start of the pinned input; false for invalid handle")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (not (call stream_valid_handle_native h))
+      (do (return (const bool false))) (do))
+    (call stream_save_pos h (const u64 0))
+    (call set_cell h (const u64 6) (const u32 0))
+    (call set2_cell h (const u64 8) (const u32 0) (const u32 0))
+    (return (vec.set_len_u32 h (const u64 10))))
+
+  (fn stream_free
+    (doc "release a tokenizer handle and unpin its input; safe no-op for invalid handles")
+    (params (h i64)) (ret unit) (effects alloc)
+    (if (call stream_valid_handle_native h) (do
+      (let pid (call stream_pin_of h))
+      (if (gt pid (const i64 0)) (do (str.unpin pid)) (do))
+      (vec.free_u32 h)) (do))
+    (return (const unit)))
+
+  (fn stream_error
+    (params (h i64) (pos u64) (offset u64)) (ret stream_token) (effects alloc)
+    (call stream_save_pos h pos)
+    (call set_cell h (const u64 6) (const u32 3))
+    (call set2_cell h (const u64 8) (cast wrap u32 offset)
+          (cast wrap u32 (shr offset (const u64 32))))
+    (return (make stream_token err (field offset offset))))
+
+  (fn stream_emit
+    (params (h i64) (pos u64) (kind u32) (start u64) (end u64))
+    (ret stream_token) (effects alloc)
+    (call stream_save_pos h pos)
+    (return (make stream_token token (field kind kind) (field start start) (field end end))))
+
+  (fn stream_finish
+    (params (h i64) (pos u64)) (ret stream_token) (effects alloc)
+    (call stream_save_pos h pos)
+    (call set_cell h (const u64 6) (const u32 2))
+    (return (make stream_token end)))
+
+  (fn stream_parse_scalar_value
+    (params (s string) (pos u64) (slen u64)) (ret i64) (effects alloc)
+    (let c (str.byte_at s pos))
+    (let r (const i64 0))
+    (if (eq c (const u8 34)) (do
+      (set r (call parse_string s (cast wrap i64 pos)))
+      (if (lt r (const i64 0)) (do (return r)) (do))
+      (return (cast wrap i64 (bor (shl (cast wrap u64 r) (const u64 8))
+                                  (const u64 6))))) (do))
+    (if (or (eq c (const u8 45))
+            (and (ge c (const u8 48)) (le c (const u8 57)))) (do
+      (set r (call parse_number s (cast wrap i64 pos)))
+      (if (lt r (const i64 0)) (do (return r)) (do))
+      (return (cast wrap i64 (bor (shl (cast wrap u64 r) (const u64 8))
+                                  (const u64 7))))) (do))
+    (if (eq c (const u8 116)) (do
+      (if (call starts_at s (cast wrap i64 pos) "true")
+        (do (return (cast wrap i64 (bor (shl (add pos (const u64 4)) (const u64 8))
+                                        (const u64 8))))) (do))
+      (return (sub (const i64 0)
+                   (cast wrap i64 (add pos (const u64 1)))))) (do))
+    (if (eq c (const u8 102)) (do
+      (if (call starts_at s (cast wrap i64 pos) "false")
+        (do (return (cast wrap i64 (bor (shl (add pos (const u64 5)) (const u64 8))
+                                        (const u64 9))))) (do))
+      (return (sub (const i64 0)
+                   (cast wrap i64 (add pos (const u64 1)))))) (do))
+    (if (eq c (const u8 110)) (do
+      (if (call starts_at s (cast wrap i64 pos) "null")
+        (do (return (cast wrap i64 (bor (shl (add pos (const u64 4)) (const u64 8))
+                                        (const u64 10))))) (do))
+      (return (sub (const i64 0)
+                   (cast wrap i64 (add pos (const u64 1)))))) (do))
+    (return (sub (const i64 0) (cast wrap i64 (add pos (const u64 1))))))
+
+  (fn stream_value_frame
+    (params (h i64) (s string) (pos u64) (slen u64) (maxd u64) (depth u64)
+            (parent_frame u32) (close_byte u8) (allow_close bool))
+    (ret stream_token) (effects alloc)
+    (let p pos)
+    (let c (const u8 0))
+    (let startp (const u64 0))
+    (let kindv (const u32 0))
+    (let endv (const u64 0))
+    (let r (const i64 0))
+    (let frame (const u32 0))
+    (set p (call skip_ws_u s p slen))
+    (if (ge p slen)
+      (do (return (call stream_error h p (add p (const u64 1)))))
+      (do))
+    (set c (str.byte_at s p))
+    (if (and allow_close (eq c close_byte))
+      (do
+        (set startp p)
+        (call stream_pop h)
+        (set kindv (if (eq close_byte (const u8 93)) (const u32 4) (const u32 2)))
+        (return (call stream_emit h (add p (const u64 1)) kindv startp
+                  (add p (const u64 1)))))
+      (do))
+    (if (or (eq c (const u8 123)) (eq c (const u8 91)))
+      (do
+        (if (ge depth maxd)
+          (do (return (call stream_error h p (add p (const u64 1)))))
+          (do))
+        (set startp p)
+        (set kindv (if (eq c (const u8 123)) (const u32 1) (const u32 3)))
+        (set frame (if (eq c (const u8 123)) (const u32 1) (const u32 0)))
+        (call stream_set_top h parent_frame)
+        (if (not (vec.push_u32 h frame))
+          (do (return (call stream_error h p (add p (const u64 1)))))
+          (do))
+        (return (call stream_emit h (add p (const u64 1)) kindv startp
+                  (add p (const u64 1)))))
+      (do))
+    (set startp p)
+    (set r (call stream_parse_scalar_value s p slen))
+    (if (lt r (const i64 0))
+      (do (return (call stream_error h p (cast wrap u64 (sub (const i64 0) r)))))
+      (do))
+    (set kindv (cast wrap u32 (band (cast wrap u64 r) (const u64 255))))
+    (set endv (shr (cast wrap u64 r) (const u64 8)))
+    (call stream_set_top h parent_frame)
+    (return (call stream_emit h endv kindv startp endv)))
+
+  (fn stream_object_key_frame
+    (params (h i64) (s string) (pos u64) (slen u64) (fstate u32))
+    (ret stream_token) (effects alloc)
+    (let p pos)
+    (let c (const u8 0))
+    (let startp (const u64 0))
+    (let endv (const u64 0))
+    (let p2 (const u64 0))
+    (let r (const i64 0))
+    (set p (call skip_ws_u s p slen))
+    (if (ge p slen)
+      (do (return (call stream_error h p (add p (const u64 1)))))
+      (do))
+    (set c (str.byte_at s p))
+    (if (and (eq fstate (const u32 0)) (eq c (const u8 125)))
+      (do
+        (set startp p)
+        (call stream_pop h)
+        (return (call stream_emit h (add p (const u64 1)) (const u32 2)
+                  startp (add p (const u64 1)))))
+      (do))
+    (if (ne c (const u8 34))
+      (do (return (call stream_error h p (add p (const u64 1)))))
+      (do))
+    (set startp p)
+    (set r (call parse_string s (cast wrap i64 p)))
+    (if (lt r (const i64 0))
+      (do (return (call stream_error h p (cast wrap u64 (sub (const i64 0) r)))))
+      (do))
+    (set endv (cast wrap u64 r))
+    (set p2 (call skip_ws_u s endv slen))
+    (if (or (ge p2 slen) (ne (str.byte_at s p2) (const u8 58)))
+      (do (return (call stream_error h p2 (add p2 (const u64 1)))))
+      (do))
+    (call stream_set_top h (const u32 257))
+    (return (call stream_emit h (add p2 (const u64 1)) (const u32 5) startp endv)))
+
+  (fn stream_next
+    (doc "pull the next token (token kind and 0-based [start,end) offsets), end, or 1-based syntax error offset; invalid handles return err_invalid_handle")
+    (params (h i64)) (ret stream_token) (effects alloc)
+    (if (not (call stream_valid_handle_native h))
+      (do (return (make stream_token err_invalid_handle)))
+      (do))
+    (let state (vec.get_u32 h (const u64 6) (const u32 0)))
+    (if (eq state (const u32 2))
+      (do (return (make stream_token end)))
+      (do))
+    (if (eq state (const u32 3))
+      (do
+        (let elo (vec.get_u32 h (const u64 8) (const u32 0)))
+        (let ehi (vec.get_u32 h (const u64 9) (const u32 0)))
+        (let eo (bor (cast wrap u64 elo) (shl (cast wrap u64 ehi) (const u64 32))))
+        (return (make stream_token err (field offset eo))))
+      (do))
+    (let s (str.pinned (call stream_pin_of h)))
+    (let slen (cast wrap u64 (vec.get_u32 h (const u64 3) (const u32 0))))
+    (let pos (call stream_load_pos h))
+    (let maxd (cast wrap u64 (vec.get_u32 h (const u64 7) (const u32 0))))
+    (let depth (sub (vec.len_u32 h) (const u64 10)))
+    (let c (const u8 0))
+    (let r (const i64 0))
+    (let kindv (const u32 0))
+    (let endv (const u64 0))
+    (let startp (const u64 0))
+    (let frame (const u32 0))
+    (let fkind (const u32 0))
+    (let fstate (const u32 0))
+    (let looping (const bool true))
+    (if (eq depth (const u64 0))
+      (do
+        (if (eq state (const u32 0))
+          (do
+            (set pos (call skip_ws_u s pos slen))
+            (if (ge pos slen)
+              (do (return (call stream_error h pos (add pos (const u64 1)))))
+              (do))
+            (set c (str.byte_at s pos))
+            (if (or (eq c (const u8 123)) (eq c (const u8 91)))
+              (do
+                (if (lt maxd (const u64 1))
+                  (do (return (call stream_error h pos (add pos (const u64 1)))))
+                  (do))
+                (set startp pos)
+                (set kindv (if (eq c (const u8 123)) (const u32 1) (const u32 3)))
+                (set frame (if (eq c (const u8 123)) (const u32 1) (const u32 0)))
+                (if (not (vec.push_u32 h frame))
+                  (do (return (call stream_error h pos (add pos (const u64 1)))))
+                  (do))
+                (call set_cell h (const u64 6) (const u32 1))
+                (return (call stream_emit h (add pos (const u64 1)) kindv startp
+                          (add pos (const u64 1)))))
+              (do
+                (set r (call stream_parse_scalar_value s pos slen))
+                (if (lt r (const i64 0))
+                  (do (return (call stream_error h pos
+                                (cast wrap u64 (sub (const i64 0) r)))))
+                  (do))
+                (set kindv (cast wrap u32 (band (cast wrap u64 r) (const u64 255))))
+                (set endv (shr (cast wrap u64 r) (const u64 8)))
+                (call set_cell h (const u64 6) (const u32 1))
+                (return (call stream_emit h endv kindv pos endv)))))
+          (do
+            (set pos (call skip_ws_u s pos slen))
+            (if (ge pos slen)
+              (do (return (call stream_finish h pos)))
+              (do))
+            (return (call stream_error h pos (add pos (const u64 1)))))))
+      (do))
+    (while looping
+      (do
+        (set depth (sub (vec.len_u32 h) (const u64 10)))
+        (if (eq depth (const u64 0))
+          (do (set looping (const bool false)) (continue))
+          (do))
+        (set frame (vec.get_u32 h (sub (vec.len_u32 h) (const u64 1)) (const u32 0)))
+        (set fkind (band frame (const u32 1)))
+        (set fstate (shr frame (const u32 8)))
+        (if (eq fkind (const u32 0))
+          (do
+            (if (or (eq fstate (const u32 0)) (eq fstate (const u32 2)))
+              (do
+                (return (call stream_value_frame h s pos slen maxd depth
+                          (const u32 256) (const u8 93) (eq fstate (const u32 0)))))
+              (do))
+            (set pos (call skip_ws_u s pos slen))
+            (if (ge pos slen)
+              (do (return (call stream_error h pos (add pos (const u64 1)))))
+              (do))
+            (set c (str.byte_at s pos))
+            (if (eq c (const u8 93))
+              (do
+                (set startp pos)
+                (call stream_pop h)
+                (return (call stream_emit h (add pos (const u64 1)) (const u32 4)
+                          startp (add pos (const u64 1)))))
+              (do))
+            (if (eq c (const u8 44))
+              (do
+                (call stream_set_top h (const u32 512))
+                (set pos (add pos (const u64 1)))
+                (continue))
+              (do))
+            (return (call stream_error h pos (add pos (const u64 1)))))
+          (do
+            (if (or (eq fstate (const u32 0)) (eq fstate (const u32 3)))
+              (do
+                (return (call stream_object_key_frame h s pos slen fstate)))
+              (do))
+            (if (eq fstate (const u32 1))
+              (do
+                (return (call stream_value_frame h s pos slen maxd depth
+                          (const u32 513) (const u8 125) (const bool false))))
+              (do))
+            (set pos (call skip_ws_u s pos slen))
+            (if (ge pos slen)
+              (do (return (call stream_error h pos (add pos (const u64 1)))))
+              (do))
+            (set c (str.byte_at s pos))
+            (if (eq c (const u8 125))
+              (do
+                (set startp pos)
+                (call stream_pop h)
+                (return (call stream_emit h (add pos (const u64 1)) (const u32 2)
+                          startp (add pos (const u64 1)))))
+              (do))
+            (if (eq c (const u8 44))
+              (do
+                (call stream_set_top h (const u32 769))
+                (set pos (add pos (const u64 1)))
+                (continue))
+              (do))
+            (return (call stream_error h pos (add pos (const u64 1))))))))
+    (return (call stream_finish h pos)))
 
   (fn dom_emit_json_string
     (params (out i64) (s string)) (ret bool) (effects alloc)

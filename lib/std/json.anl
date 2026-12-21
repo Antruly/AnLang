@@ -9,9 +9,41 @@
     (variant ok (field handle i64))
     (variant err (field offset i64)))
 
+  (type enum ptr_result
+    (variant ok_null)
+    (variant ok_bool (field value bool))
+    (variant ok_int (field value i64))
+    (variant ok_uint (field value u64))
+    (variant ok_real (field value f64))
+    (variant ok_string (field value string))
+    (variant ok_array (field len u64))
+    (variant ok_object (field len u64))
+    (variant err_invalid_handle)
+    (variant err_invalid_pointer)
+    (variant err_missing)
+    (variant err_type_mismatch)
+    (variant err_invalid_value))
+
+  (type enum ptr_status
+    (variant ok)
+    (variant err_invalid_handle)
+    (variant err_invalid_pointer)
+    (variant err_missing)
+    (variant err_type_mismatch)
+    (variant err_invalid_value))
+
+  (type enum stream_token
+    (variant token (field kind u32) (field start u64) (field end u64))
+    (variant end)
+    (variant err (field offset u64))
+    (variant err_invalid_handle))
+
   (import "../vendor/anjson/anjson.anl"
     (only
       (doc_result anjson_doc_result)
+      (ptr_result anjson_ptr_result)
+      (ptr_status anjson_ptr_status)
+      (stream_token anjson_stream_token)
       (hex_digit anjson_hex_digit)
       (append_range_inline anjson_append_range_inline)
       (emit_escape_byte_native anjson_emit_escape_byte_native)
@@ -139,6 +171,24 @@
       (dom_object_remove anjson_dom_object_remove)
       (dom_compact_or anjson_dom_compact_or)
       (dom_pretty_or anjson_dom_pretty_or)
+      (ptr_get anjson_ptr_get)
+      (ptr_exists anjson_ptr_exists)
+      (ptr_escape anjson_ptr_escape)
+      (ptr_unescape anjson_ptr_unescape)
+      (ptr_set_null anjson_ptr_set_null)
+      (ptr_set_bool anjson_ptr_set_bool)
+      (ptr_set_u64 anjson_ptr_set_u64)
+      (ptr_set_i64 anjson_ptr_set_i64)
+      (ptr_set_f64 anjson_ptr_set_f64)
+      (ptr_set_string anjson_ptr_set_string)
+      (ptr_set_array anjson_ptr_set_array)
+      (ptr_set_object anjson_ptr_set_object)
+      (ptr_remove anjson_ptr_remove)
+      (stream_new anjson_stream_new)
+      (stream_new_depth anjson_stream_new_depth)
+      (stream_reset anjson_stream_reset)
+      (stream_free anjson_stream_free)
+      (stream_next anjson_stream_next)
     ))
 
   (fn hex_digit
@@ -711,5 +761,132 @@
     (doc "serialize a DOM handle to JSON with per-level indent spaces (0..8); invalid handle or indent returns fallback")
     (params (h i64) (indent u32) (fallback string)) (ret string) (effects alloc)
     (return (call anjson_dom_pretty_or h indent fallback)))
+
+  (fn ptr_result_from
+    (params (r anjson_ptr_result)) (ret ptr_result) (effects alloc)
+    (return (match r
+      (ok_null) (make ptr_result ok_null)
+      (ok_bool vb) (make ptr_result ok_bool (field value vb))
+      (ok_int vi) (make ptr_result ok_int (field value vi))
+      (ok_uint vu) (make ptr_result ok_uint (field value vu))
+      (ok_real vf) (make ptr_result ok_real (field value vf))
+      (ok_string vs) (make ptr_result ok_string (field value vs))
+      (ok_array la) (make ptr_result ok_array (field len la))
+      (ok_object lo) (make ptr_result ok_object (field len lo))
+      (err_invalid_handle) (make ptr_result err_invalid_handle)
+      (err_invalid_pointer) (make ptr_result err_invalid_pointer)
+      (err_missing) (make ptr_result err_missing)
+      (err_type_mismatch) (make ptr_result err_type_mismatch)
+      (err_invalid_value) (make ptr_result err_invalid_value))))
+
+  (fn ptr_status_from
+    (params (s anjson_ptr_status)) (ret ptr_status) (effects alloc)
+    (return (match s
+      (ok) (make ptr_status ok)
+      (err_invalid_handle) (make ptr_status err_invalid_handle)
+      (err_invalid_pointer) (make ptr_status err_invalid_pointer)
+      (err_missing) (make ptr_status err_missing)
+      (err_type_mismatch) (make ptr_status err_type_mismatch)
+      (err_invalid_value) (make ptr_status err_invalid_value))))
+
+  (fn stream_token_from
+    (params (t anjson_stream_token)) (ret stream_token) (effects alloc)
+    (return (match t
+      (token k s e) (make stream_token token (field kind k) (field start s) (field end e))
+      (end) (make stream_token end)
+      (err o) (make stream_token err (field offset o))
+      (err_invalid_handle) (make stream_token err_invalid_handle))))
+
+  (fn ptr_get
+    (doc "RFC 6901 JSON Pointer lookup returning a typed ptr_result (ok_null/bool/int/uint/real/string/array/object or err_invalid_handle/invalid_pointer/missing/type_mismatch/invalid_value)")
+    (params (h i64) (pointer string)) (ret ptr_result) (effects alloc)
+    (return (call ptr_result_from (call anjson_ptr_get h pointer))))
+
+  (fn ptr_exists
+    (doc "true when handle is valid, pointer is a valid RFC 6901 pointer, and the target exists")
+    (params (h i64) (pointer string)) (ret bool) (effects alloc)
+    (return (call anjson_ptr_exists h pointer)))
+
+  (fn ptr_escape
+    (doc "escape one JSON Pointer reference token per RFC 6901 and return a typed ok_string result")
+    (params (token string)) (ret ptr_result) (effects alloc)
+    (return (call ptr_result_from (call anjson_ptr_escape token))))
+
+  (fn ptr_unescape
+    (doc "unescape one JSON Pointer reference token per RFC 6901; NUL, dangling ~, or bad ~ escape returns err_invalid_pointer")
+    (params (token string)) (ret ptr_result) (effects alloc)
+    (return (call ptr_result_from (call anjson_ptr_unescape token))))
+
+  (fn ptr_set_null
+    (doc "set the value at a valid RFC 6901 pointer to null (creates missing object members, appends arrays with token '-')")
+    (params (h i64) (pointer string)) (ret ptr_status) (effects alloc)
+    (return (call ptr_status_from (call anjson_ptr_set_null h pointer))))
+
+  (fn ptr_set_bool
+    (doc "set the value at a valid RFC 6901 pointer to a boolean")
+    (params (h i64) (pointer string) (value bool)) (ret ptr_status) (effects alloc)
+    (return (call ptr_status_from (call anjson_ptr_set_bool h pointer value))))
+
+  (fn ptr_set_u64
+    (doc "set the value at a valid RFC 6901 pointer to an unsigned integer")
+    (params (h i64) (pointer string) (value u64)) (ret ptr_status) (effects alloc)
+    (return (call ptr_status_from (call anjson_ptr_set_u64 h pointer value))))
+
+  (fn ptr_set_i64
+    (doc "set the value at a valid RFC 6901 pointer to a signed integer")
+    (params (h i64) (pointer string) (value i64)) (ret ptr_status) (effects alloc)
+    (return (call ptr_status_from (call anjson_ptr_set_i64 h pointer value))))
+
+  (fn ptr_set_f64
+    (doc "set the value at a valid RFC 6901 pointer to a finite floating-point number")
+    (params (h i64) (pointer string) (value f64)) (ret ptr_status) (effects alloc)
+    (return (call ptr_status_from (call anjson_ptr_set_f64 h pointer value))))
+
+  (fn ptr_set_string
+    (doc "set the value at a valid RFC 6901 pointer to a valid UTF-8 string")
+    (params (h i64) (pointer string) (value string)) (ret ptr_status) (effects alloc)
+    (return (call ptr_status_from (call anjson_ptr_set_string h pointer value))))
+
+  (fn ptr_set_array
+    (doc "set the value at a valid RFC 6901 pointer to an empty array")
+    (params (h i64) (pointer string)) (ret ptr_status) (effects alloc)
+    (return (call ptr_status_from (call anjson_ptr_set_array h pointer))))
+
+  (fn ptr_set_object
+    (doc "set the value at a valid RFC 6901 pointer to an empty object")
+    (params (h i64) (pointer string)) (ret ptr_status) (effects alloc)
+    (return (call ptr_status_from (call anjson_ptr_set_object h pointer))))
+
+  (fn ptr_remove
+    (doc "remove the value at a valid RFC 6901 pointer (root cannot be removed) returning typed ptr_status")
+    (params (h i64) (pointer string)) (ret ptr_status) (effects alloc)
+    (return (call ptr_status_from (call anjson_ptr_remove h pointer))))
+
+  (fn stream_new
+    (doc "create a pull JSON tokenizer over text with default max_depth 65536; returns opaque i64 handle or 0; caller releases with stream_free")
+    (params (text string)) (ret i64) (effects alloc)
+    (return (call anjson_stream_new text)))
+
+  (fn stream_new_depth
+    (doc "create a pull JSON tokenizer over text with max_depth nesting bound (1..1000000); returns opaque i64 handle or 0; caller releases with stream_free")
+    (params (text string) (max_depth u64)) (ret i64) (effects alloc)
+    (return (call anjson_stream_new_depth text max_depth)))
+
+  (fn stream_reset
+    (doc "rewind a tokenizer handle to the start of the pinned input; false for invalid handle")
+    (params (h i64)) (ret bool) (effects alloc)
+    (return (call anjson_stream_reset h)))
+
+  (fn stream_free
+    (doc "release a tokenizer handle and unpin its input; safe no-op for invalid handles")
+    (params (h i64)) (ret unit) (effects alloc)
+    (call anjson_stream_free h)
+    (return (const unit)))
+
+  (fn stream_next
+    (doc "pull the next token (kind and 0-based [start,end) byte offsets), end, or 1-based syntax error offset")
+    (params (h i64)) (ret stream_token) (effects alloc)
+    (return (call stream_token_from (call anjson_stream_next h))))
+
 
 )
