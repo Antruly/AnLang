@@ -1,6 +1,9 @@
 (anl 1
   (module std.process)
 
+  (import "os.anl" (only (read os_read) (errno os_errno) (set_errno os_set_errno)))
+  (import "time.anl" (only (monotonic_ns time_monotonic_ns) (sleep_ms time_sleep_ms)))
+
   (type enum exec_result
     (variant ok
       (field stdout string)
@@ -104,4 +107,573 @@
     (if (eq code (const i64 27)) (do (return "EFBIG")) (do))
     (if (eq code (const i64 110)) (do (return "ETIMEDOUT")) (do))
     (return "EUNKNOWN"))
+
+  (type enum spawn_result
+    (variant ok (field child i64))
+    (variant err (field code i64)))
+
+  (type enum wait_result
+    (variant exited (field code i64))
+    (variant signaled (field sig i64))
+    (variant timed_out (field sig i64))
+    (variant running)
+    (variant err (field code i64)))
+
+  (type enum read_result
+    (variant data (field bytes string))
+    (variant eof)
+    (variant retry)
+    (variant err (field code i64)))
+
+  (type enum write_result
+    (variant ok (field written i64))
+    (variant err (field code i64)))
+
+  (fn signal_name
+    (doc "human-readable POSIX signal name for common signal numbers")
+    (params (sig i64)) (ret string) (effects)
+    (if (eq sig (const i64 1)) (do (return "SIGHUP")) (do))
+    (if (eq sig (const i64 2)) (do (return "SIGINT")) (do))
+    (if (eq sig (const i64 3)) (do (return "SIGQUIT")) (do))
+    (if (eq sig (const i64 4)) (do (return "SIGILL")) (do))
+    (if (eq sig (const i64 6)) (do (return "SIGABRT")) (do))
+    (if (eq sig (const i64 7)) (do (return "SIGBUS")) (do))
+    (if (eq sig (const i64 8)) (do (return "SIGFPE")) (do))
+    (if (eq sig (const i64 9)) (do (return "SIGKILL")) (do))
+    (if (eq sig (const i64 10)) (do (return "SIGUSR1")) (do))
+    (if (eq sig (const i64 11)) (do (return "SIGSEGV")) (do))
+    (if (eq sig (const i64 12)) (do (return "SIGUSR2")) (do))
+    (if (eq sig (const i64 13)) (do (return "SIGPIPE")) (do))
+    (if (eq sig (const i64 14)) (do (return "SIGALRM")) (do))
+    (if (eq sig (const i64 15)) (do (return "SIGTERM")) (do))
+    (if (eq sig (const i64 17)) (do (return "SIGCHLD")) (do))
+    (if (eq sig (const i64 18)) (do (return "SIGCONT")) (do))
+    (if (eq sig (const i64 19)) (do (return "SIGSTOP")) (do))
+    (if (eq sig (const i64 20)) (do (return "SIGTSTP")) (do))
+    (return "SIGUNKNOWN"))
+
+  (fn signal_int (params) (ret i64) (effects) (return (const i64 2)))
+  (fn signal_kill (params) (ret i64) (effects) (return (const i64 9)))
+  (fn signal_pipe (params) (ret i64) (effects) (return (const i64 13)))
+  (fn signal_term (params) (ret i64) (effects) (return (const i64 15)))
+  (fn signal_chld (params) (ret i64) (effects) (return (const i64 17)))
+
+  (fn signal_default
+    (doc "restore a signal to SIG_DFL; false on invalid number or failure")
+    (params (sig i64)) (ret bool) (effects io)
+    (return (eq (process.signal_set sig (const i64 0)) (const i64 0))))
+
+  (fn signal_ignore
+    (doc "ignore a signal (SIG_IGN); false on invalid number or failure")
+    (params (sig i64)) (ret bool) (effects io)
+    (return (eq (process.signal_set sig (const i64 1)) (const i64 0))))
+
+  (fn signal_pid
+    (doc "send a signal to a positive process id; returns 0 on success or negative -errno")
+    (params (pid i64) (sig i64)) (ret i64) (effects io)
+    (return (process.kill_pid pid sig)))
+
+  (fn raise_signal
+    (doc "send a signal to the current process; false on failure")
+    (params (sig i64)) (ret bool) (effects io)
+    (let p (process.pid))
+    (return (eq (process.kill_pid (cast wrap i64 p) sig) (const i64 0))))
+
+  (fn has_nul
+    (private)
+    (params (s string)) (ret bool) (effects)
+    (let n (str.len s))
+    (let i (const u64 0))
+    (let found (const bool false))
+    (while (and (not found) (lt i n)) (do
+      (if (eq (str.byte_at s i) (const u8 0))
+        (do (set found (const bool true)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (return found))
+
+  (fn env_new
+    (doc "create an empty environment block builder handle for spawn_replace_env")
+    (params) (ret i64) (effects alloc)
+    (return (bytes.new (const u64 64))))
+
+  (fn env_add
+    (doc "append KEY=VALUE with a NUL terminator to an environment builder; false on NUL or invalid key")
+    (params (h i64) (key string) (value string)) (ret bool) (effects alloc)
+    (if (eq (str.len key) (const u64 0))
+      (do (return (const bool false))) (do))
+    (if (call has_nul key) (do (return (const bool false))) (do))
+    (if (call has_nul value) (do (return (const bool false))) (do))
+    (if (ne (str.find key "=" (const u64 0)) (const u64 18446744073709551615))
+      (do (return (const bool false))) (do))
+    (let okk (bytes.append_str h key))
+    (if (not okk) (do (return (const bool false))) (do))
+    (let oke (bytes.append_u8 h (const u32 61)))
+    (if (not oke) (do (return (const bool false))) (do))
+    (let okv (bytes.append_str h value))
+    (if (not okv) (do (return (const bool false))) (do))
+    (return (bytes.append_u8 h (const u32 0))))
+
+  (fn env_finish
+    (doc "return the NUL-separated KEY=VALUE environment blob from a builder")
+    (params (h i64)) (ret string) (effects alloc)
+    (return (bytes.to_string h)))
+
+  (fn env_free
+    (doc "free an environment builder handle")
+    (params (h i64)) (ret unit) (effects alloc)
+    (bytes.free h)
+    (return (const unit)))
+
+  (fn spawn_opts
+    (doc "spawn a child with argv blob, workdir (empty inherits cwd), env blob and inherit_env flag; returns ok(child handle) or err(errno)")
+    (params (argv_blob string) (workdir string) (env_blob string) (inherit_env bool))
+    (ret spawn_result) (effects io)
+    (let mode (select inherit_env (const i64 0) (const i64 1)))
+    (let rc (process.spawn_child argv_blob workdir env_blob mode))
+    (if (gt rc (const i64 0))
+      (do (return (make spawn_result ok (field child rc))))
+      (do))
+    (if (lt rc (const i64 0))
+      (do (return (make spawn_result err (field code (sub (const i64 0) rc)))))
+      (do))
+    (return (make spawn_result err (field code (const i64 24)))))
+
+  (fn spawn
+    (doc "spawn a child process with pipes on stdin/stdout/stderr; empty env_blob inherits parent environment, non-empty replaces it")
+    (params (argv_blob string) (workdir string) (env_blob string))
+    (ret spawn_result) (effects io)
+    (let inherit (eq (str.len env_blob) (const u64 0)))
+    (return (call spawn_opts argv_blob workdir env_blob inherit)))
+
+  (fn spawn_replace_env
+    (doc "spawn a child process with an explicit environment (env_blob may be empty for an empty environment)")
+    (params (argv_blob string) (workdir string) (env_blob string))
+    (ret spawn_result) (effects io)
+    (return (call spawn_opts argv_blob workdir env_blob (const bool false))))
+
+  (fn child_pid
+    (doc "child process id, or 0 for an invalid handle")
+    (params (child i64)) (ret u64) (effects io)
+    (let p (process.child_info child (const i64 0)))
+    (if (gt p (const i64 0))
+      (do (return (cast wrap u64 p)))
+      (do))
+    (return (const u64 0)))
+
+  (fn stdin_fd
+    (doc "parent write end of child stdin pipe, or -1 when invalid/closed")
+    (params (child i64)) (ret i64) (effects io)
+    (return (process.child_info child (const i64 1))))
+
+  (fn stdout_fd
+    (doc "parent read end of child stdout pipe, or -1 when invalid/closed")
+    (params (child i64)) (ret i64) (effects io)
+    (return (process.child_info child (const i64 2))))
+
+  (fn stderr_fd
+    (doc "parent read end of child stderr pipe, or -1 when invalid/closed")
+    (params (child i64)) (ret i64) (effects io)
+    (return (process.child_info child (const i64 3))))
+
+  (fn close_stdin
+    (doc "close the child stdin write end so the child sees EOF; false when invalid/already closed")
+    (params (child i64)) (ret bool) (effects io)
+    (return (process.child_close_io child (const i64 0))))
+
+  (fn close_stdout
+    (doc "close the child stdout read end; false when invalid/already closed")
+    (params (child i64)) (ret bool) (effects io)
+    (return (process.child_close_io child (const i64 1))))
+
+  (fn close_stderr
+    (doc "close the child stderr read end; false when invalid/already closed")
+    (params (child i64)) (ret bool) (effects io)
+    (return (process.child_close_io child (const i64 2))))
+
+  (fn send_signal
+    (doc "send a signal to a spawned child; false for invalid handle or kill failure")
+    (params (child i64) (sig i64)) (ret bool) (effects io)
+    (let p (process.child_info child (const i64 0)))
+    (if (le p (const i64 0)) (do (return (const bool false))) (do))
+    (return (eq (process.kill_pid p sig) (const i64 0))))
+
+  (fn terminate
+    (doc "send SIGTERM to a spawned child")
+    (params (child i64)) (ret bool) (effects io)
+    (return (call send_signal child (const i64 15))))
+
+  (fn kill
+    (doc "send SIGKILL to a spawned child")
+    (params (child i64)) (ret bool) (effects io)
+    (return (call send_signal child (const i64 9))))
+
+  (fn wait
+    (doc "wait for a child to exit/signal; timeout_ms < 0 blocks, 0 polls (running), > 0 kills SIGKILL on timeout and returns timed_out")
+    (params (child i64) (timeout_ms i64)) (ret wait_result) (effects io)
+    (let r (process.child_wait child timeout_ms))
+    (if (eq r (const i64 0))
+      (do
+        (let ec (process.child_info child (const i64 4)))
+        (return (make wait_result exited (field code ec))))
+      (do))
+    (if (eq r (const i64 -110))
+      (do
+        (let sg (process.child_info child (const i64 5)))
+        (return (make wait_result timed_out
+          (field sig (select (gt sg (const i64 0)) sg (const i64 9))))))
+      (do))
+    (if (eq r (const i64 -11))
+      (do (return (make wait_result running)))
+      (do))
+    (if (gt r (const i64 0))
+      (do (return (make wait_result signaled (field sig r))))
+      (do))
+    (return (make wait_result err (field code (sub (const i64 0) r)))))
+
+  (fn try_wait
+    (doc "non-blocking child status check; returns running when still alive")
+    (params (child i64)) (ret wait_result) (effects io)
+    (return (call wait child (const i64 0))))
+
+  (fn exit_code
+    (doc "exit code of a reaped normal exit, or -1 when running/signaled/invalid")
+    (params (child i64)) (ret i64) (effects io)
+    (return (process.child_info child (const i64 4))))
+
+  (fn wait_signal
+    (doc "terminating signal of a reaped signaled child, 0 when not signaled, -1 for invalid handle")
+    (params (child i64)) (ret i64) (effects io)
+    (return (process.child_info child (const i64 5))))
+
+  (fn free
+    (doc "release a child handle: close remaining pipes, kill and reap if still running; false on stale/double free")
+    (params (child i64)) (ret bool) (effects io)
+    (return (process.child_free child)))
+
+  (fn read_fd_once
+    (private)
+    (params (fd i64) (max_len u64)) (ret read_result) (effects io alloc)
+    (if (lt fd (const i64 0))
+      (do (return (make read_result err (field code (const i64 9))))) (do))
+    (if (or (eq max_len (const u64 0)) (gt max_len (const u64 16777216)))
+      (do (return (make read_result err (field code (const i64 22))))) (do))
+    (let prev (call os_set_errno (const i64 0)))
+    (drop prev)
+    (let chunk (call os_read fd max_len))
+    (let e (call os_errno))
+    (if (gt (str.len chunk) (const u64 0))
+      (do (return (make read_result data (field bytes chunk)))) (do))
+    (if (eq e (const i64 0))
+      (do (return (make read_result eof))) (do))
+    (if (or (eq e (const i64 11)) (eq e (const i64 35)))
+      (do (return (make read_result retry))) (do))
+    (return (make read_result err (field code e))))
+
+  (fn wait_fd_read
+    (private)
+    (params (fd i64) (max_len u64) (timeout_ms i64)) (ret read_result) (effects io alloc)
+    (let start (call time_monotonic_ns))
+    (let done (const bool false))
+    (let result (make read_result retry))
+    (while (not done) (do
+      (let rr (call read_fd_once fd max_len))
+      (match rr
+        (data chunk) (do
+          (set result (make read_result data (field bytes chunk)))
+          (set done (const bool true))
+          (const unit))
+        (eof) (do
+          (set result (make read_result eof))
+          (set done (const bool true))
+          (const unit))
+        (err code) (do
+          (set result (make read_result err (field code code)))
+          (set done (const bool true))
+          (const unit))
+        (retry) (do
+          (if (eq timeout_ms (const i64 0))
+            (do
+              (set done (const bool true))
+              (const unit))
+            (do
+              (if (gt timeout_ms (const i64 0))
+                (do
+                  (let now (call time_monotonic_ns))
+                  (let diff (select (ge now start) (sub now start) (const u64 0)))
+                  (let elapsed (match (div diff (const u64 1000000)) (ok v) v (err) (const u64 0)))
+                  (if (ge elapsed (cast wrap u64 timeout_ms))
+                    (do
+                      (set result (make read_result err (field code (const i64 110))))
+                      (set done (const bool true))
+                      (const unit))
+                    (do
+                      (call time_sleep_ms (const u64 1))
+                      (const unit))))
+                (do
+                  (call time_sleep_ms (const u64 1))
+                  (const unit)))))))))
+    (return result))
+
+  (fn read_stdout_timeout
+    (doc "read up to max_len bytes from child stdout, waiting up to timeout_ms (-1 blocks) for data/EOF/timeout")
+    (params (child i64) (max_len u64) (timeout_ms i64)) (ret read_result) (effects io alloc)
+    (let fd (process.child_info child (const i64 2)))
+    (return (call wait_fd_read fd max_len timeout_ms)))
+
+  (fn read_stderr_timeout
+    (doc "read up to max_len bytes from child stderr, waiting up to timeout_ms (-1 blocks) for data/EOF/timeout")
+    (params (child i64) (max_len u64) (timeout_ms i64)) (ret read_result) (effects io alloc)
+    (let fd (process.child_info child (const i64 3)))
+    (return (call wait_fd_read fd max_len timeout_ms)))
+
+  (fn read_stdout
+    (doc "blocking read up to max_len bytes from child stdout until data/EOF")
+    (params (child i64) (max_len u64)) (ret read_result) (effects io alloc)
+    (return (call read_stdout_timeout child max_len (const i64 -1))))
+
+  (fn try_read_stdout
+    (doc "non-blocking read from child stdout; returns retry when no data is ready")
+    (params (child i64) (max_len u64)) (ret read_result) (effects io alloc)
+    (return (call read_stdout_timeout child max_len (const i64 0))))
+
+  (fn read_stderr
+    (doc "blocking read up to max_len bytes from child stderr until data/EOF")
+    (params (child i64) (max_len u64)) (ret read_result) (effects io alloc)
+    (return (call read_stderr_timeout child max_len (const i64 -1))))
+
+  (fn try_read_stderr
+    (doc "non-blocking read from child stderr; returns retry when no data is ready")
+    (params (child i64) (max_len u64)) (ret read_result) (effects io alloc)
+    (return (call read_stderr_timeout child max_len (const i64 0))))
+
+  (fn write_stdin_timeout
+    (doc "write data to child stdin; timeout_ms < 0 blocks, 0 performs a non-blocking best-effort write, > 0 waits up to timeout_ms for all bytes")
+    (params (child i64) (data string) (timeout_ms i64)) (ret write_result) (effects io)
+    (let total (str.len data))
+    (if (eq total (const u64 0))
+      (do (return (make write_result ok (field written (const i64 0))))) (do))
+    (let n (process.child_write child data timeout_ms))
+    (if (lt n (const i64 0))
+      (do (return (make write_result err (field code (sub (const i64 0) n))))) (do))
+    (if (eq (cast wrap u64 n) total)
+      (do (return (make write_result ok (field written n)))) (do))
+    (if (gt timeout_ms (const i64 0))
+      (do (return (make write_result err (field code (const i64 110))))) (do))
+    (return (make write_result ok (field written n))))
+
+  (fn write_stdin
+    (doc "write all data to child stdin, blocking until complete; err(EPIPE) when the child closed stdin")
+    (params (child i64) (data string)) (ret write_result) (effects io)
+    (return (call write_stdin_timeout child data (const i64 -1))))
+
+  (fn try_write_stdin
+    (doc "non-blocking best-effort write to child stdin; ok(written) may be partial")
+    (params (child i64) (data string)) (ret write_result) (effects io)
+    (return (call write_stdin_timeout child data (const i64 0))))
+
+  (fn append_capture_chunk
+    (private)
+    (params (buf i64) (chunk string) (max_output u64)) (ret i64) (effects alloc)
+    (let used (add (bytes.len buf) (str.len chunk)))
+    (if (gt used max_output)
+      (do (return (const i64 27)))
+      (do))
+    (if (not (bytes.append_str buf chunk))
+      (do (return (const i64 12)))
+      (do))
+    (return (const i64 0)))
+
+  (fn capture_child
+    (private)
+    (params (child i64) (input string) (max_output u64) (timeout_ms i64))
+    (ret exec_result) (effects io alloc)
+    (let in_off (const u64 0))
+    (let in_open (const bool true))
+    (let in_total (str.len input))
+    (let out_done (const bool false))
+    (let err_done (const bool false))
+    (let out_buf (bytes.new (const u64 4096)))
+    (let err_buf (bytes.new (const u64 4096)))
+    (if (or (le out_buf (const i64 0)) (le err_buf (const i64 0)))
+      (do
+        (if (gt out_buf (const i64 0)) (do (bytes.free out_buf)) (do))
+        (if (gt err_buf (const i64 0)) (do (bytes.free err_buf)) (do))
+        (let cf0 (process.child_free child))
+        (drop cf0)
+        (return (make exec_result err (field code (const i64 12)))))
+      (do))
+    (if (eq in_total (const u64 0))
+      (do
+        (let cl0 (process.child_close_io child (const i64 0)))
+        (drop cl0)
+        (set in_open (const bool false)))
+      (do))
+    (let start (call time_monotonic_ns))
+    (let failed (const i64 0))
+    (let active (const bool true))
+    (while (and (eq failed (const i64 0)) active) (do
+      (if (gt timeout_ms (const i64 0))
+        (do
+          (let now_t (call time_monotonic_ns))
+          (let diff_t (select (ge now_t start) (sub now_t start) (const u64 0)))
+          (let elapsed_t (match (div diff_t (const u64 1000000)) (ok v_t) v_t (err) (const u64 0)))
+          (if (ge elapsed_t (cast wrap u64 timeout_ms))
+            (do (set failed (const i64 110)))
+            (do)))
+        (do))
+      (if (eq failed (const i64 0))
+        (do
+          (if (and (not in_open) (and out_done err_done))
+            (do (set active (const bool false)))
+            (do
+              (let progress (const bool false))
+              (if (not out_done)
+                (do
+                  (let fd_out (process.child_info child (const i64 2)))
+                  (if (lt fd_out (const i64 0))
+                    (do (set out_done (const bool true)))
+                    (do
+                      (let rr_out (call read_fd_once fd_out (const u64 65536)))
+                      (match rr_out
+                        (data out_chunk) (do
+                          (let ap_out (call append_capture_chunk out_buf out_chunk max_output))
+                          (if (ne ap_out (const i64 0))
+                            (do (set failed ap_out) (const unit))
+                            (do (set progress (const bool true)) (const unit))))
+                        (eof) (do
+                          (let cl_out (process.child_close_io child (const i64 1)))
+                          (drop cl_out)
+                          (set out_done (const bool true))
+                          (set progress (const bool true))
+                          (const unit))
+                        (err out_code) (do
+                          (set failed out_code)
+                          (const unit))
+                        (retry) (do (const unit))))))
+                (do))
+              (if (and (eq failed (const i64 0)) (not err_done))
+                (do
+                  (let fd_err (process.child_info child (const i64 3)))
+                  (if (lt fd_err (const i64 0))
+                    (do (set err_done (const bool true)))
+                    (do
+                      (let rr_err (call read_fd_once fd_err (const u64 65536)))
+                      (match rr_err
+                        (data err_chunk) (do
+                          (let ap_err (call append_capture_chunk err_buf err_chunk max_output))
+                          (if (ne ap_err (const i64 0))
+                            (do (set failed ap_err) (const unit))
+                            (do (set progress (const bool true)) (const unit))))
+                        (eof) (do
+                          (let cl_err (process.child_close_io child (const i64 2)))
+                          (drop cl_err)
+                          (set err_done (const bool true))
+                          (set progress (const bool true))
+                          (const unit))
+                        (err err_code) (do
+                          (set failed err_code)
+                          (const unit))
+                        (retry) (do (const unit))))))
+                (do))
+              (if (and (eq failed (const i64 0)) in_open)
+                (do
+                  (let fd_in (process.child_info child (const i64 1)))
+                  (if (lt fd_in (const i64 0))
+                    (do (set in_open (const bool false)))
+                    (do
+                      (let in_chunk
+                        (select (eq in_off (const u64 0)) input
+                          (str.slice input in_off (sub in_total in_off))))
+                      (let wr_in (process.child_write child in_chunk (const i64 0)))
+                      (if (gt wr_in (const i64 0))
+                        (do
+                          (set progress (const bool true))
+                          (set in_off (add in_off (cast wrap u64 wr_in)))
+                          (if (ge in_off in_total)
+                            (do
+                              (let cl_in1 (process.child_close_io child (const i64 0)))
+                              (drop cl_in1)
+                              (set in_open (const bool false)))
+                            (do)))
+                        (do
+                          (if (eq wr_in (const i64 -32))
+                            (do
+                              (let cl_in2 (process.child_close_io child (const i64 0)))
+                              (drop cl_in2)
+                              (set in_open (const bool false))
+                              (set progress (const bool true)))
+                            (do
+                              (if (lt wr_in (const i64 0))
+                                (do (set failed (sub (const i64 0) wr_in)))
+                                (do)))))))))
+                (do))
+              (if (and (eq failed (const i64 0)) (not progress))
+                (do (call time_sleep_ms (const u64 1)))
+                (do)))))
+        (do))))
+    (if (ne failed (const i64 0))
+      (do
+        (let cf_err (process.child_free child))
+        (drop cf_err)
+        (bytes.free out_buf)
+        (bytes.free err_buf)
+        (return (make exec_result err (field code failed))))
+      (do))
+    (let wait_code (const i64 0))
+    (if (gt timeout_ms (const i64 0))
+      (do
+        (let now_w (call time_monotonic_ns))
+        (let diff_w (select (ge now_w start) (sub now_w start) (const u64 0)))
+        (let elapsed_w (match (div diff_w (const u64 1000000)) (ok v_w) v_w (err) (const u64 0)))
+        (let cap_w (cast wrap u64 timeout_ms))
+        (if (ge elapsed_w cap_w)
+          (do
+            (let wr0 (process.child_wait child (const i64 0)))
+            (if (eq wr0 (const i64 -11))
+              (do (set wait_code (const i64 -110)))
+              (do (set wait_code wr0))))
+          (do
+            (set wait_code
+              (process.child_wait child (sub timeout_ms (cast wrap i64 elapsed_w)))))))
+      (do
+        (set wait_code (process.child_wait child (const i64 -1)))))
+    (if (lt wait_code (const i64 0))
+      (do
+        (let cf_wait (process.child_free child))
+        (drop cf_wait)
+        (bytes.free out_buf)
+        (bytes.free err_buf)
+        (return (make exec_result err
+          (field code (sub (const i64 0) wait_code)))))
+      (do))
+    (let ec_final (const i64 -1))
+    (let sig_final (const i64 0))
+    (if (eq wait_code (const i64 0))
+      (do (set ec_final (process.child_info child (const i64 4))))
+      (do (set sig_final wait_code)))
+    (let out_str (bytes.to_string out_buf))
+    (let err_str (bytes.to_string err_buf))
+    (bytes.free out_buf)
+    (bytes.free err_buf)
+    (let cf_ok (process.child_free child))
+    (drop cf_ok)
+    (return (make exec_result ok
+      (field stdout out_str)
+      (field stderr err_str)
+      (field exit_code ec_final)
+      (field signal sig_final))))
+
+  (fn capture
+    (doc "spawn with pipes, stream stdin/stdout/stderr concurrently with output cap and timeout kill/reap, and return exec_result (with workdir and env control); timeout_ms <= 0 disables timeout")
+    (params (argv_blob string) (input string) (max_output u64) (timeout_ms i64)
+            (workdir string) (env_blob string) (inherit_env bool))
+    (ret exec_result) (effects io alloc)
+    (if (or (eq max_output (const u64 0)) (gt max_output (const u64 268435456)))
+      (do (return (make exec_result err (field code (const i64 22)))))
+      (do))
+    (let sr (call spawn_opts argv_blob workdir env_blob inherit_env))
+    (return (match sr
+      (err spawn_code) (make exec_result err (field code spawn_code))
+      (ok child) (call capture_child child input max_output timeout_ms))))
 )
