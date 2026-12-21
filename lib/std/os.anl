@@ -2,7 +2,7 @@
   (module std.os)
 
   (fn epoll_create
-    (doc "create an epoll instance with EPOLL_CLOEXEC; returns fd or -1")
+    (doc "create an epoll instance with EPOLL_CLOEXEC; returns fd or -1 (Linux; ENOSYS on Windows/other platforms)")
     (params) (ret i64) (effects io)
     (return (os.epoll_create)))
 
@@ -37,7 +37,7 @@
     (return (os.epoll_event_events i)))
 
   (fn eventfd_create
-    (doc "create a non-blocking close-on-exec eventfd counter; returns fd or -1")
+    (doc "create a non-blocking close-on-exec eventfd counter; returns fd or -1 (Linux; ENOSYS on Windows/other platforms)")
     (params) (ret i64) (effects io)
     (return (os.eventfd_create)))
 
@@ -52,7 +52,7 @@
     (return (os.eventfd_drain fd)))
 
   (fn fd_close
-    (doc "close fd; false on fd < 0 or close error")
+    (doc "close fd; false on fd < 0 or close error (Windows closes the file HANDLE or socket SOCKET)")
     (params (fd i64)) (ret bool) (effects io)
     (return (os.fd_close fd)))
 
@@ -107,12 +107,12 @@
     (return (os.seek fd offset whence)))
 
   (fn socket_stream
-    (doc "create non-blocking close-on-exec stream socket in domain; returns fd or -1")
+    (doc "create non-blocking close-on-exec stream socket in domain; returns fd or -1 (Windows: Winsock 2.2 lazily initialized, link ws2_32)")
     (params (domain u32)) (ret i64) (effects io)
     (return (os.socket_stream domain)))
 
   (fn socket_dgram
-    (doc "create non-blocking close-on-exec datagram socket in domain; returns fd or -1")
+    (doc "create non-blocking close-on-exec datagram socket in domain; returns fd or -1 (Windows: Winsock 2.2 lazily initialized, link ws2_32)")
     (params (domain u32)) (ret i64) (effects io)
     (return (os.socket_dgram domain)))
 
@@ -177,7 +177,7 @@
     (return (os.shutdown fd how)))
 
   (fn pipe
-    (doc "create a close-on-exec pipe, remember its write fd per thread; returns read fd or -1")
+    (doc "create a close-on-exec pipe, remember its write fd per thread; returns read fd or -1 (Windows: CreatePipe)")
     (params) (ret i64) (effects io)
     (return (os.pipe)))
 
@@ -197,7 +197,7 @@
     (return (os.dup2 oldfd newfd)))
 
   (fn fcntl
-    (doc "raw fcntl(fd, cmd, arg), retrying EINTR; returns raw result or -1 (errno preserved)")
+    (doc "raw fcntl(fd, cmd, arg), retrying EINTR; returns raw result or -1 (errno preserved; Windows emulates F_GETFD/F_SETFD/F_GETFL/F_SETFL/F_DUPFD_CLOEXEC, other commands ENOSYS)")
     (params (fd i64) (cmd u32) (arg i64)) (ret i64) (effects io)
     (return (os.fcntl fd cmd arg)))
 
@@ -218,7 +218,7 @@
     (return (os.stat_size path)))
 
   (fn stat_mode
-    (doc "permission bits (st_mode & 07777) via stat(path); -1 on error (errno preserved)")
+    (doc "permission bits (st_mode & 07777) via stat(path); -1 on error (errno preserved; Windows synthesizes 0644/0444 files and 0755/0555 dirs from the read-only attribute)")
     (params (path string)) (ret i64) (effects io)
     (return (os.stat_mode path)))
 
@@ -273,7 +273,7 @@
     (return (os.rmdir path)))
 
   (fn symlink
-    (doc "create symlink at path pointing to target; true on success, false with errno on failure")
+    (doc "create symlink at path pointing to target; true on success, false with errno on failure (Windows: CreateSymbolicLinkA, may require Developer Mode or administrator privilege)")
     (params (target string) (path string)) (ret bool) (effects io)
     (return (os.symlink target path)))
 
