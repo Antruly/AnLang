@@ -27,9 +27,20 @@
   ; unchanged on invalid headers, mismatched Deque fields or failures.
   ; Stage A provides new/len_h/capacity_h/get_or_h/len/capacity/get_or/
   ; push_back/push_front/free plus the helpers; stage B adds DequePop<T>
-  ; and pop_front/pop_back/pop_front_h/pop_back_h/set/set_h/clear.
-  ; Iterators, callbacks and borrow/ref accessors are left for later
-  ; stages. Every function that touches bytes declares (effects alloc).
+  ; and pop_front/pop_back/pop_front_h/pop_back_h/set/set_h/clear;
+  ; stage C adds the read-only iterator API: DequeIter<T> (buf/len/cap/
+  ; head/idx), DequeStep<T> (done/value/iter) and iter/iter_next/
+  ; iter_remaining/iter_free. iter consumes a Deque<T> and wraps its
+  ; validated buffer with idx = 0 without freeing the handle (all-zero
+  ; DequeIter when the buffer is invalid); iter_next validates the handle,
+  ; maps logical idx through slot_of(cap, head, idx) and elem_offset<T>,
+  ; loads via load_elem<T> while idx < len and advances idx by 1, or
+  ; returns done = true with fallback and the input iterator unchanged;
+  ; iter_remaining returns len - idx for a valid iterator with idx <= len
+  ; and 0 otherwise; iter_free releases a valid iterator's bytes handle
+  ; once and returns true, or returns false for an invalid handle without
+  ; freeing. Callbacks and borrow/ref accessors are left for later stages.
+  ; Every function that touches bytes declares (effects alloc).
 
   (type struct Deque
     (type-params (T))
@@ -42,6 +53,20 @@
     (type-params (T))
     (field deque (Deque T))
     (field value T))
+
+  (type struct DequeIter
+    (type-params (T))
+    (field buf i64)
+    (field len u64)
+    (field cap u64)
+    (field head u64)
+    (field idx u64))
+
+  (type struct DequeStep
+    (type-params (T))
+    (field done bool)
+    (field value T)
+    (field iter (DequeIter T)))
 
   (fn max_cap
     (doc "maximum slot capacity")
@@ -714,5 +739,107 @@
     (if (call (inst valid T) h) (do (bytes.free h)) (do))
     (drop v)
     (return (const unit)))
+
+  (fn iter
+    (doc "consume v and return a read-only deque iterator over its validated buffer, or an all-zero DequeIter when invalid")
+    (type-params (T))
+    (params (v (Deque T))) (ret (DequeIter T)) (effects alloc)
+    (let h (get v buf))
+    (let vlen (get v len))
+    (let vcap (get v cap))
+    (let vhead (get v head))
+    (if (not (call (inst valid T) h))
+      (do
+        (drop v)
+        (return
+          (make (DequeIter T)
+            (field buf (const i64 0))
+            (field len (const u64 0))
+            (field cap (const u64 0))
+            (field head (const u64 0))
+            (field idx (const u64 0)))))
+      (do))
+    (drop v)
+    (return
+      (make (DequeIter T)
+        (field buf h)
+        (field len vlen)
+        (field cap vcap)
+        (field head vhead)
+        (field idx (const u64 0)))))
+
+  (fn iter_next
+    (doc "consume it and return DequeStep with the next element at logical idx, done=false and idx+1, or done=true with fallback and the input iterator unchanged")
+    (type-params (T))
+    (params (it (DequeIter T)) (fallback T)) (ret (DequeStep T)) (effects alloc)
+    (let h (get it buf))
+    (let n (get it len))
+    (let c (get it cap))
+    (let hd (get it head))
+    (let i (get it idx))
+    (if (not (call (inst valid T) h))
+      (do
+        (return
+          (make (DequeStep T)
+            (field done (const bool true))
+            (field value fallback)
+            (field iter it))))
+      (do))
+    (if (ge i n)
+      (do
+        (return
+          (make (DequeStep T)
+            (field done (const bool true))
+            (field value fallback)
+            (field iter it))))
+      (do))
+    (let slot (call slot_of c hd i))
+    (let off (call (inst elem_offset T) slot))
+    (let val (call (inst load_elem T) h off fallback))
+    (drop it)
+    (return
+      (make (DequeStep T)
+        (field done (const bool false))
+        (field value val)
+        (field iter
+          (make (DequeIter T)
+            (field buf h)
+            (field len n)
+            (field cap c)
+            (field head hd)
+            (field idx (add i (const u64 1))))))))
+
+  (fn iter_remaining
+    (doc "remaining element count for a valid iterator with idx <= len, else 0")
+    (type-params (T))
+    (params (it (DequeIter T))) (ret u64) (effects alloc)
+    (let h (get it buf))
+    (let n (get it len))
+    (let i (get it idx))
+    (if (not (call (inst valid T) h))
+      (do
+        (drop it)
+        (return (const u64 0)))
+      (do))
+    (if (gt i n)
+      (do
+        (drop it)
+        (return (const u64 0)))
+      (do))
+    (drop it)
+    (return (sub n i)))
+
+  (fn iter_free
+    (doc "release the iterator backing buffer once and return true for a valid handle; invalid handles return false without freeing")
+    (type-params (T))
+    (params (it (DequeIter T))) (ret bool) (effects alloc)
+    (let h (get it buf))
+    (drop it)
+    (if (call (inst valid T) h)
+      (do
+        (bytes.free h)
+        (return (const bool true)))
+      (do))
+    (return (const bool false)))
 
 )
