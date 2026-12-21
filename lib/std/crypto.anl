@@ -263,5 +263,87 @@
     (params (h i64)) (ret bool) (effects alloc)
     (return (bytes.zeroize h)))
 
+  (fn ed25519_keygen
+    (doc "generate an Ed25519 signing key pair behind an opaque handle (0 on CSPRNG/runtime failure); release with ed25519_free")
+    (params) (ret i64) (effects alloc)
+    (return (crypto.ed25519_keygen)))
+
+  (fn ed25519_key_from_seed
+    (doc "create an Ed25519 key pair from a 32-byte seed behind an opaque handle (0 on wrong length/runtime failure); private material stays inside the handle")
+    (params (seed string)) (ret i64) (effects alloc)
+    (if (ne (str.len seed) (const u64 32)) (do (return (const i64 0))) (do))
+    (return (crypto.ed25519_key_from_seed seed)))
+
+  (fn ed25519_public_key_or
+    (doc "export the 32-byte Ed25519 public key for a live handle; fallback on invalid/freed handle or runtime failure")
+    (params (h i64) (fallback string)) (ret string) (effects alloc)
+    (return (crypto.ed25519_public_key_or h fallback)))
+
+  (fn ed25519_public_key
+    (doc "export the 32-byte Ed25519 public key for a live handle (empty string on error)")
+    (params (h i64)) (ret string) (effects alloc)
+    (return (call ed25519_public_key_or h "")))
+
+  (fn ed25519_sign_or
+    (doc "Ed25519 deterministic RFC 8032 signature (64 bytes) over message; fallback on invalid/freed handle or runtime failure")
+    (params (h i64) (message string) (fallback string)) (ret string) (effects alloc)
+    (return (crypto.ed25519_sign_or h message fallback)))
+
+  (fn ed25519_sign
+    (doc "Ed25519 deterministic RFC 8032 signature (64 bytes) over message (empty string on error)")
+    (params (h i64) (message string)) (ret string) (effects alloc)
+    (return (call ed25519_sign_or h message "")))
+
+  (fn ed25519_verify
+    (doc "verify an Ed25519 signature (64 bytes) for message under a 32-byte public key; false on tamper/malformed input/runtime failure")
+    (params (public_key string) (message string) (signature string)) (ret bool) (effects alloc)
+    (if (ne (str.len public_key) (const u64 32)) (do (return (const bool false))) (do))
+    (if (ne (str.len signature) (const u64 64)) (do (return (const bool false))) (do))
+    (return (crypto.ed25519_verify public_key message signature)))
+
+  (fn ed25519_free
+    (doc "release an Ed25519 key handle and zeroize its private seed; invalid/stale/double-free handles are ignored safely")
+    (params (h i64)) (ret unit) (effects alloc)
+    (crypto.ed25519_free h)
+    (return (const unit)))
+
+  (fn x25519_keygen
+    (doc "generate an X25519 key pair behind an opaque handle (0 on CSPRNG/runtime failure); release with x25519_free")
+    (params) (ret i64) (effects alloc)
+    (return (crypto.x25519_keygen)))
+
+  (fn x25519_key_from_secret
+    (doc "create an X25519 key pair from a 32-byte secret scalar behind an opaque handle (0 on wrong length/runtime failure); RFC 7748 clamping applies during use")
+    (params (secret string)) (ret i64) (effects alloc)
+    (if (ne (str.len secret) (const u64 32)) (do (return (const i64 0))) (do))
+    (return (crypto.x25519_key_from_secret secret)))
+
+  (fn x25519_public_key_or
+    (doc "export the 32-byte X25519 public key for a live handle; fallback on invalid/freed handle or runtime failure")
+    (params (h i64) (fallback string)) (ret string) (effects alloc)
+    (return (crypto.x25519_public_key_or h fallback)))
+
+  (fn x25519_public_key
+    (doc "export the 32-byte X25519 public key for a live handle (empty string on error)")
+    (params (h i64)) (ret string) (effects alloc)
+    (return (call x25519_public_key_or h "")))
+
+  (fn x25519_shared_secret_or
+    (doc "X25519 shared secret (32 bytes) with a 32-byte peer public key; rejects wrong lengths and all-zero/low-order shared secrets by returning fallback")
+    (params (h i64) (peer_public string) (fallback string)) (ret string) (effects alloc)
+    (if (ne (str.len peer_public) (const u64 32)) (do (return fallback)) (do))
+    (return (crypto.x25519_shared_secret_or h peer_public fallback)))
+
+  (fn x25519_shared_secret
+    (doc "X25519 shared secret (32 bytes) with a 32-byte peer public key (empty string on error or low-order peer key)")
+    (params (h i64) (peer_public string)) (ret string) (effects alloc)
+    (return (call x25519_shared_secret_or h peer_public "")))
+
+  (fn x25519_free
+    (doc "release an X25519 key handle and zeroize its private scalar; invalid/stale/double-free handles are ignored safely")
+    (params (h i64)) (ret unit) (effects alloc)
+    (crypto.x25519_free h)
+    (return (const unit)))
+
 
 )
