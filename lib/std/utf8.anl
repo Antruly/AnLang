@@ -2168,4 +2168,804 @@
     (doc "true if s is in Unicode NFC (compares normalize_nfc(s) with s byte-for-byte; allocates)")
     (params (s string)) (ret bool) (effects alloc)
     (return (str.eq (call normalize_nfc s) s)))
+  ; ---------------------------------------------------------------------
+  ; Streaming UTF-8 codec and fullwidth/halfwidth ASCII helpers.
+  ; ---------------------------------------------------------------------
+
+  (fn stream_dec_magic
+    (private)
+    (doc "magic header word identifying a streaming decoder handle")
+    (params) (ret u64) (effects)
+    (return (const u64 4705782590017651781)))
+
+  (fn stream_dec_version
+    (private)
+    (doc "streaming decoder state layout version")
+    (params) (ret u64) (effects)
+    (return (const u64 1)))
+
+  (fn stream_dec_header_len
+    (private)
+    (doc "byte length of the streaming decoder state header")
+    (params) (ret u64) (effects)
+    (return (const u64 128)))
+
+  (fn stream_dec_valid
+    (private)
+    (doc "true if h is a live bytes handle carrying a valid streaming decoder header")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (not (bytes.is_live h)) (do (return (const bool false))) (do))
+    (if (ne (bytes.len h) (call stream_dec_header_len))
+      (do (return (const bool false))) (do))
+    (if (ne (bytes.load_u64_le h (const u64 0) (const u64 0))
+            (call stream_dec_magic))
+      (do (return (const bool false))) (do))
+    (if (ne (bytes.load_u64_le h (const u64 8) (const u64 0))
+            (call stream_dec_version))
+      (do (return (const bool false))) (do))
+    (return (const bool true)))
+
+  (fn stream_lead_width
+    (private)
+    (doc "UTF-8 sequence width for a lead byte; 1 for ASCII and 0 for an invalid lead byte")
+    (params (b u8)) (ret u64) (effects)
+    (if (lt b (const u8 128)) (do (return (const u64 1))) (do))
+    (if (and (ge b (const u8 194)) (le b (const u8 223)))
+      (do (return (const u64 2))) (do))
+    (if (and (ge b (const u8 224)) (le b (const u8 239)))
+      (do (return (const u64 3))) (do))
+    (if (and (ge b (const u8 240)) (le b (const u8 244)))
+      (do (return (const u64 4))) (do))
+    (return (const u64 0)))
+
+  (fn stream_cont_reason
+    (private)
+    (doc "validate continuation byte b at pending position plen for lead byte p0: 0 valid, 2 invalid continuation, 3 overlong, 4 surrogate, 5 out of range")
+    (params (p0 u8) (plen u64) (b u8)) (ret u32) (effects)
+    (if (or (lt b (const u8 128)) (gt b (const u8 191)))
+      (do (return (const u32 2))) (do))
+    (if (eq plen (const u64 1))
+      (do
+        (if (and (eq p0 (const u8 224)) (lt b (const u8 160)))
+          (do (return (const u32 3))) (do))
+        (if (and (eq p0 (const u8 237)) (gt b (const u8 159)))
+          (do (return (const u32 4))) (do))
+        (if (and (eq p0 (const u8 240)) (lt b (const u8 144)))
+          (do (return (const u32 3))) (do))
+        (if (and (eq p0 (const u8 244)) (gt b (const u8 143)))
+          (do (return (const u32 5))) (do)))
+      (do))
+    (return (const u32 0)))
+
+  (fn stream_append_fffd
+    (private)
+    (doc "append U+FFFD encoded UTF-8 bytes to a bytes builder")
+    (params (out i64)) (ret unit) (effects alloc)
+    (let a (bytes.append_u8 out (const u32 239)))
+    (let b (bytes.append_u8 out (const u32 191)))
+    (let c (bytes.append_u8 out (const u32 189)))
+    (return (const unit)))
+
+  (fn stream_append_pending
+    (private)
+    (doc "append plen pending sequence bytes from packed low bytes of ppack to a bytes builder")
+    (params (out i64) (ppack u64) (plen u64)) (ret unit) (effects alloc)
+    (if (ge plen (const u64 1))
+      (do
+        (let a (bytes.append_u8 out
+          (cast wrap u32 (band ppack (const u64 255)))))
+        (const unit))
+      (do))
+    (if (ge plen (const u64 2))
+      (do
+        (let b (bytes.append_u8 out
+          (cast wrap u32 (band (shr ppack (const u64 8)) (const u64 255)))))
+        (const unit))
+      (do))
+    (if (ge plen (const u64 3))
+      (do
+        (let c (bytes.append_u8 out
+          (cast wrap u32 (band (shr ppack (const u64 16)) (const u64 255)))))
+        (const unit))
+      (do))
+    (if (ge plen (const u64 4))
+      (do
+        (let d (bytes.append_u8 out
+          (cast wrap u32 (band (shr ppack (const u64 24)) (const u64 255)))))
+        (const unit))
+      (do))
+    (return (const unit)))
+
+  (fn stream_decoder_new
+    (doc "create an incremental UTF-8 decoder handle; strict=false replaces ill-formed sequences, strict=true records the first error and stops; strategy 0 replaces every invalid byte (matches sanitize), strategy 1 replaces each maximal ill-formed subpart (Unicode/WHATWG recommendation); returns 0 for unsupported strategy or allocation failure; release with stream_decoder_free")
+    (params (strict bool) (strategy u32)) (ret i64) (effects alloc)
+    (if (gt strategy (const u32 1)) (do (return (const i64 0))) (do))
+    (let h (bytes.new (call stream_dec_header_len)))
+    (if (le h (const i64 0)) (do (return (const i64 0))) (do))
+    (if (not (bytes.set_len h (call stream_dec_header_len)))
+      (do (bytes.free h) (return (const i64 0))) (do))
+    (let w0 (bytes.store_u64_le h (const u64 0) (call stream_dec_magic)))
+    (let w1 (bytes.store_u64_le h (const u64 8) (call stream_dec_version)))
+    (let w2 (bytes.store_u64_le h (const u64 16)
+      (select strict (const u64 1) (const u64 0))))
+    (let w3 (bytes.store_u64_le h (const u64 24) (cast wrap u64 strategy)))
+    (return h))
+
+  (fn stream_decoder_valid
+    (doc "true if h is a live streaming decoder handle with a matching header (safe on freed or foreign handles)")
+    (params (h i64)) (ret bool) (effects alloc)
+    (return (call stream_dec_valid h)))
+
+  (fn stream_decoder_free
+    (doc "release a streaming decoder handle; safe no-op for invalid, freed or foreign handles")
+    (params (h i64)) (ret unit) (effects alloc)
+    (if (call stream_dec_valid h) (do (bytes.free h)) (do))
+    (return (const unit)))
+
+  (fn stream_decoder_reset
+    (doc "reset counters, pending bytes, error state and finished/failed flags while keeping strict and strategy; false for invalid handle")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (not (call stream_dec_valid h)) (do (return (const bool false))) (do))
+    (let w0 (bytes.store_u64_le h (const u64 32) (const u64 0)))
+    (let w1 (bytes.store_u64_le h (const u64 40) (const u64 0)))
+    (let w2 (bytes.store_u64_le h (const u64 48) (const u64 0)))
+    (let w3 (bytes.store_u64_le h (const u64 56) (const u64 0)))
+    (let w4 (bytes.store_u64_le h (const u64 64) (const u64 0)))
+    (let w5 (bytes.store_u64_le h (const u64 72) (const u64 0)))
+    (let w6 (bytes.store_u64_le h (const u64 80) (const u64 0)))
+    (let w7 (bytes.store_u64_le h (const u64 88) (const u64 0)))
+    (let w8 (bytes.store_u64_le h (const u64 96) (const u64 0)))
+    (let w9 (bytes.store_u64_le h (const u64 104) (const u64 0)))
+    (let w10 (bytes.store_u64_le h (const u64 112) (const u64 0)))
+    (let w11 (bytes.store_u64_le h (const u64 120) (const u64 0)))
+    (return (const bool true)))
+
+  (fn stream_decoder_strict
+    (doc "true when the decoder was created in strict mode; false for invalid handles")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (not (call stream_dec_valid h)) (do (return (const bool false))) (do))
+    (return (ne (bytes.load_u64_le h (const u64 16) (const u64 0))
+                (const u64 0))))
+
+  (fn stream_decoder_strategy
+    (doc "replacement strategy of the decoder (0 per-byte, 1 maximal subpart); 0 for invalid handles")
+    (params (h i64)) (ret u32) (effects alloc)
+    (if (not (call stream_dec_valid h)) (do (return (const u32 0))) (do))
+    (return (cast wrap u32 (bytes.load_u64_le h (const u64 24) (const u64 0)))))
+
+  (fn stream_decoder_finished
+    (doc "true after stream_decoder_finish has finalized the decoder; false for invalid handles")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (not (call stream_dec_valid h)) (do (return (const bool false))) (do))
+    (return (ne (bytes.load_u64_le h (const u64 32) (const u64 0))
+                (const u64 0))))
+
+  (fn stream_decoder_failed
+    (doc "true after a strict-mode decoding error; false for non-strict or invalid handles")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (not (call stream_dec_valid h)) (do (return (const bool false))) (do))
+    (return (ne (bytes.load_u64_le h (const u64 40) (const u64 0))
+                (const u64 0))))
+
+  (fn stream_decoder_has_error
+    (doc "true if any ill-formed sequence has been detected (recorded in both strict and replacement modes)")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (not (call stream_dec_valid h)) (do (return (const bool false))) (do))
+    (return (ne (bytes.load_u64_le h (const u64 96) (const u64 0))
+                (const u64 0))))
+
+  (fn stream_decoder_error_offset
+    (doc "0-based absolute byte offset of the first ill-formed sequence, or U64_MAX when no error/invalid handle")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call stream_dec_valid h))
+      (do (return (const u64 18446744073709551615))) (do))
+    (if (eq (bytes.load_u64_le h (const u64 96) (const u64 0)) (const u64 0))
+      (do (return (const u64 18446744073709551615))) (do))
+    (return (bytes.load_u64_le h (const u64 88) (const u64 0))))
+
+  (fn stream_decoder_error_length
+    (doc "byte length of the first ill-formed sequence when observed (maximal valid prefix length); 0 when no error or invalid handle")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call stream_dec_valid h)) (do (return (const u64 0))) (do))
+    (return (bytes.load_u64_le h (const u64 104) (const u64 0))))
+
+  (fn stream_decoder_error_reason
+    (doc "reason code for the first ill-formed sequence: 0 none, 1 invalid lead byte, 2 invalid continuation byte, 3 overlong encoding, 4 surrogate code point, 5 out-of-range code point, 6 truncated sequence at finish; 0 for invalid handle")
+    (params (h i64)) (ret u32) (effects alloc)
+    (if (not (call stream_dec_valid h)) (do (return (const u32 0))) (do))
+    (return (cast wrap u32 (bytes.load_u64_le h (const u64 96) (const u64 0)))))
+
+  (fn stream_decoder_bytes_in
+    (doc "total input bytes supplied to feed calls on this decoder (not counting bytes fed after finish/strict failure); 0 for invalid handle")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call stream_dec_valid h)) (do (return (const u64 0))) (do))
+    (return (bytes.load_u64_le h (const u64 48) (const u64 0))))
+
+  (fn stream_decoder_bytes_out
+    (doc "total UTF-8 bytes returned by feed and finish so far; 0 for invalid handle")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call stream_dec_valid h)) (do (return (const u64 0))) (do))
+    (return (bytes.load_u64_le h (const u64 56) (const u64 0))))
+
+  (fn stream_decoder_codepoints
+    (doc "number of valid Unicode scalar values decoded across feed/finish calls (does not count U+FFFD replacements); 0 for invalid handle")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call stream_dec_valid h)) (do (return (const u64 0))) (do))
+    (return (bytes.load_u64_le h (const u64 64) (const u64 0))))
+
+  (fn stream_decoder_invalid_bytes
+    (doc "number of input bytes belonging to ill-formed sequences consumed so far; 0 for invalid handle")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call stream_dec_valid h)) (do (return (const u64 0))) (do))
+    (return (bytes.load_u64_le h (const u64 72) (const u64 0))))
+
+  (fn stream_decoder_replacements
+    (doc "number of U+FFFD replacement characters emitted for ill-formed input; 0 in strict mode (and for invalid handles)")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call stream_dec_valid h)) (do (return (const u64 0))) (do))
+    (return (bytes.load_u64_le h (const u64 80) (const u64 0))))
+
+  (fn stream_decoder_pending_bytes
+    (doc "number of trailing bytes (0..3) of an incomplete UTF-8 sequence retained for the next chunk; 0 for invalid handle")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call stream_dec_valid h)) (do (return (const u64 0))) (do))
+    (return (bytes.load_u64_le h (const u64 112) (const u64 0))))
+
+  (fn stream_decoder_feed
+    (doc "feed one byte chunk to the decoder; returns newly decoded UTF-8 bytes (empty when the chunk only extended an incomplete trailing sequence or the handle is finished/failed/invalid); incomplete sequences are retained across chunk boundaries; in strict mode the valid prefix before the first ill-formed sequence is returned and failed becomes true")
+    (params (h i64) (s string)) (ret string) (effects alloc)
+    (if (not (call stream_dec_valid h)) (do (return "")) (do))
+    (if (ne (bytes.load_u64_le h (const u64 32) (const u64 0)) (const u64 0))
+      (do (return "")) (do))
+    (if (ne (bytes.load_u64_le h (const u64 40) (const u64 0)) (const u64 0))
+      (do (return "")) (do))
+    (let strict (ne (bytes.load_u64_le h (const u64 16) (const u64 0))
+                    (const u64 0)))
+    (let strategy (bytes.load_u64_le h (const u64 24) (const u64 0)))
+    (let n (str.len s))
+    (let old_in (bytes.load_u64_le h (const u64 48) (const u64 0)))
+    (let new_in (add old_in n))
+    (let w_in (bytes.store_u64_le h (const u64 48) new_in))
+    (let plen (bytes.load_u64_le h (const u64 112) (const u64 0)))
+    (let ppack (bytes.load_u64_le h (const u64 120) (const u64 0)))
+    (let from_prior (gt plen (const u64 0)))
+    (let seq_abs (const u64 0))
+    (if from_prior (do (set seq_abs (sub old_in plen))) (do))
+    (let bytes_out (bytes.load_u64_le h (const u64 56) (const u64 0)))
+    (let codepoints (bytes.load_u64_le h (const u64 64) (const u64 0)))
+    (let invalid_bytes (bytes.load_u64_le h (const u64 72) (const u64 0)))
+    (let replacements (bytes.load_u64_le h (const u64 80) (const u64 0)))
+    (let error_offset (bytes.load_u64_le h (const u64 88) (const u64 0)))
+    (let error_reason (bytes.load_u64_le h (const u64 96) (const u64 0)))
+    (let error_length (bytes.load_u64_le h (const u64 104) (const u64 0)))
+    (let failed (const bool false))
+    (let run_start (const u64 18446744073709551615))
+    (let pend_chunk_start (const u64 0))
+    (let pos (const u64 0))
+    (let stop (const bool false))
+    (let b (const u8 0))
+    (let p0 (const u8 0))
+    (let width (const u64 0))
+    (let newplen (const u64 0))
+    (let reason (const u32 0))
+    (let out (bytes.new (add n (const u64 16))))
+    (while (and (not stop) (lt pos n)) (do
+      (set b (str.byte_at s pos))
+      (if (eq plen (const u64 0))
+        (do
+          (if (lt b (const u8 128))
+            (do
+              (if (eq run_start (const u64 18446744073709551615))
+                (do (set run_start pos)) (do))
+              (set codepoints (add codepoints (const u64 1)))
+              (set pos (add pos (const u64 1))))
+            (do
+              (set width (call stream_lead_width b))
+              (if (eq width (const u64 0))
+                (do
+                  (if (eq error_reason (const u64 0))
+                    (do
+                      (set error_reason (const u64 1))
+                      (set error_offset (add old_in pos))
+                      (set error_length (const u64 1)))
+                    (do))
+                  (if strict
+                    (do
+                      (set failed (const bool true))
+                      (set invalid_bytes (add invalid_bytes (const u64 1)))
+                      (if (ne run_start (const u64 18446744073709551615))
+                        (do
+                          (if (gt pos run_start)
+                            (do
+                              (let wf_a (bytes.append_range out s run_start pos))
+                              (const unit))
+                            (do))
+                          (set run_start (const u64 18446744073709551615)))
+                        (do))
+                      (set plen (const u64 0))
+                      (set ppack (const u64 0))
+                      (set stop (const bool true)))
+                    (do
+                      (if (ne run_start (const u64 18446744073709551615))
+                        (do
+                          (if (gt pos run_start)
+                            (do
+                              (let wf_b (bytes.append_range out s run_start pos))
+                              (const unit))
+                            (do))
+                          (set run_start (const u64 18446744073709551615)))
+                        (do))
+                      (call stream_append_fffd out)
+                      (set replacements (add replacements (const u64 1)))
+                      (set invalid_bytes (add invalid_bytes (const u64 1)))
+                      (set pos (add pos (const u64 1))))))
+                (do
+                  (set plen (const u64 1))
+                  (set ppack (cast wrap u64 b))
+                  (set pend_chunk_start pos)
+                  (set seq_abs (add old_in pos))
+                  (set from_prior (const bool false))
+                  (set pos (add pos (const u64 1))))))))
+        (do
+          (set p0 (cast wrap u8 (band ppack (const u64 255))))
+          (set reason (call stream_cont_reason p0 plen b))
+          (if (eq reason (const u32 0))
+            (do
+              (set ppack (bor ppack
+                (shl (cast wrap u64 b) (mul plen (const u64 8)))))
+              (set newplen (add plen (const u64 1)))
+              (set width (call stream_lead_width p0))
+              (if (eq newplen width)
+                (do
+                  (if from_prior
+                    (do
+                      (call stream_append_pending out ppack newplen)
+                      (set run_start (const u64 18446744073709551615)))
+                    (do
+                      (if (eq run_start (const u64 18446744073709551615))
+                        (do (set run_start pend_chunk_start)) (do))))
+                  (set codepoints (add codepoints (const u64 1)))
+                  (set plen (const u64 0))
+                  (set ppack (const u64 0))
+                  (set from_prior (const bool false))
+                  (set pos (add pos (const u64 1))))
+                (do
+                  (set plen newplen)
+                  (set pos (add pos (const u64 1))))))
+            (do
+              (if (eq error_reason (const u64 0))
+                (do
+                  (set error_reason (cast wrap u64 reason))
+                  (set error_offset seq_abs)
+                  (set error_length plen))
+                (do))
+              (if strict
+                (do
+                  (set failed (const bool true))
+                  (set invalid_bytes (add invalid_bytes plen))
+                  (if (not from_prior)
+                    (do
+                      (if (ne run_start (const u64 18446744073709551615))
+                        (do
+                          (if (gt pend_chunk_start run_start)
+                            (do
+                              (let wf2 (bytes.append_range out s
+                                run_start pend_chunk_start))
+                              (const unit))
+                            (do))
+                          (set run_start (const u64 18446744073709551615)))
+                        (do)))
+                    (do))
+                  (set plen (const u64 0))
+                  (set ppack (const u64 0))
+                  (set stop (const bool true)))
+                (do
+                  (if (not from_prior)
+                    (do
+                      (if (ne run_start (const u64 18446744073709551615))
+                        (do
+                          (if (gt pend_chunk_start run_start)
+                            (do
+                              (let wf3 (bytes.append_range out s
+                                run_start pend_chunk_start))
+                              (const unit))
+                            (do))
+                          (set run_start (const u64 18446744073709551615)))
+                        (do)))
+                    (do))
+                  (if (eq strategy (const u64 1))
+                    (do
+                      (call stream_append_fffd out)
+                      (set replacements (add replacements (const u64 1)))
+                      (set invalid_bytes (add invalid_bytes plen)))
+                    (do
+                      (let k (const u64 0))
+                      (while (lt k plen) (do
+                        (call stream_append_fffd out)
+                        (set k (add k (const u64 1)))))
+                      (set replacements (add replacements plen))
+                      (set invalid_bytes (add invalid_bytes plen))))
+                  (set plen (const u64 0))
+                  (set ppack (const u64 0))
+                  (set from_prior (const bool false))))))))))
+    (if (eq plen (const u64 0))
+      (do
+        (if (ne run_start (const u64 18446744073709551615))
+          (do
+            (if (gt pos run_start)
+              (do
+                (let wf4 (bytes.append_range out s run_start pos))
+                (const unit))
+              (do))
+            (set run_start (const u64 18446744073709551615)))
+          (do)))
+      (do
+        (if (and (not from_prior)
+                 (ne run_start (const u64 18446744073709551615)))
+          (do
+            (if (gt pend_chunk_start run_start)
+              (do
+                (let wf5 (bytes.append_range out s
+                  run_start pend_chunk_start))
+                (const unit))
+              (do))
+            (set run_start (const u64 18446744073709551615)))
+          (do))))
+    (let out_len (bytes.len out))
+    (let w_out (bytes.store_u64_le h (const u64 56) (add bytes_out out_len)))
+    (let w_cp (bytes.store_u64_le h (const u64 64) codepoints))
+    (let w_ib (bytes.store_u64_le h (const u64 72) invalid_bytes))
+    (let w_rep (bytes.store_u64_le h (const u64 80) replacements))
+    (let w_eo (bytes.store_u64_le h (const u64 88) error_offset))
+    (let w_er (bytes.store_u64_le h (const u64 96) error_reason))
+    (let w_el (bytes.store_u64_le h (const u64 104) error_length))
+    (let w_pl (bytes.store_u64_le h (const u64 112) plen))
+    (let w_pp (bytes.store_u64_le h (const u64 120) ppack))
+    (let w_fl (bytes.store_u64_le h (const u64 40)
+      (select failed (const u64 1) (const u64 0))))
+    (let outstr (bytes.to_string out))
+    (bytes.free out)
+    (return outstr))
+
+  (fn stream_decoder_finish
+    (doc "finalize the decoder after the last chunk; incomplete trailing bytes become one U+FFFD (strategy 1), one U+FFFD per byte (strategy 0), or a strict error with reason 6; returns the final emitted string (empty in strict mode or when no pending bytes); idempotent and safe for invalid handles (returns empty string)")
+    (params (h i64)) (ret string) (effects alloc)
+    (if (not (call stream_dec_valid h)) (do (return "")) (do))
+    (if (ne (bytes.load_u64_le h (const u64 32) (const u64 0)) (const u64 0))
+      (do (return "")) (do))
+    (let strict (ne (bytes.load_u64_le h (const u64 16) (const u64 0))
+                    (const u64 0)))
+    (let strategy (bytes.load_u64_le h (const u64 24) (const u64 0)))
+    (let failed (ne (bytes.load_u64_le h (const u64 40) (const u64 0))
+                    (const u64 0)))
+    (let bytes_in (bytes.load_u64_le h (const u64 48) (const u64 0)))
+    (let bytes_out (bytes.load_u64_le h (const u64 56) (const u64 0)))
+    (let invalid_bytes (bytes.load_u64_le h (const u64 72) (const u64 0)))
+    (let replacements (bytes.load_u64_le h (const u64 80) (const u64 0)))
+    (let error_offset (bytes.load_u64_le h (const u64 88) (const u64 0)))
+    (let error_reason (bytes.load_u64_le h (const u64 96) (const u64 0)))
+    (let error_length (bytes.load_u64_le h (const u64 104) (const u64 0)))
+    (let plen (bytes.load_u64_le h (const u64 112) (const u64 0)))
+    (let out (bytes.new (const u64 16)))
+    (if failed (do) (do
+      (if (gt plen (const u64 0)) (do
+        (if (eq error_reason (const u64 0))
+          (do
+            (set error_reason (const u64 6))
+            (set error_offset (sub bytes_in plen))
+            (set error_length plen))
+          (do))
+        (if strict
+          (do
+            (set failed (const bool true))
+            (set invalid_bytes (add invalid_bytes plen)))
+          (do
+            (if (eq strategy (const u64 1))
+              (do
+                (call stream_append_fffd out)
+                (set replacements (add replacements (const u64 1))))
+              (do
+                (let k (const u64 0))
+                (while (lt k plen) (do
+                  (call stream_append_fffd out)
+                  (set k (add k (const u64 1)))))
+                (set replacements (add replacements plen))))
+            (set invalid_bytes (add invalid_bytes plen))))
+        (set plen (const u64 0))) (do))))
+    (let out_len (bytes.len out))
+    (let w0 (bytes.store_u64_le h (const u64 32) (const u64 1)))
+    (let w1 (bytes.store_u64_le h (const u64 40)
+      (select failed (const u64 1) (const u64 0))))
+    (let w2 (bytes.store_u64_le h (const u64 56) (add bytes_out out_len)))
+    (let w3 (bytes.store_u64_le h (const u64 72) invalid_bytes))
+    (let w4 (bytes.store_u64_le h (const u64 80) replacements))
+    (let w5 (bytes.store_u64_le h (const u64 88) error_offset))
+    (let w6 (bytes.store_u64_le h (const u64 96) error_reason))
+    (let w7 (bytes.store_u64_le h (const u64 104) error_length))
+    (let w8 (bytes.store_u64_le h (const u64 112) plen))
+    (let outstr (bytes.to_string out))
+    (bytes.free out)
+    (return outstr))
+
+  ; ---------------------------------------------------------------------
+  ; Streaming UTF-8 encoder over Unicode scalar inputs.
+  ; ---------------------------------------------------------------------
+
+  (fn stream_enc_magic
+    (private)
+    (doc "magic header word identifying a streaming encoder handle")
+    (params) (ret u64) (effects)
+    (return (const u64 4705782590017652046)))
+
+  (fn stream_enc_version
+    (private)
+    (doc "streaming encoder state layout version")
+    (params) (ret u64) (effects)
+    (return (const u64 1)))
+
+  (fn stream_enc_header_len
+    (private)
+    (doc "byte length of the streaming encoder state header")
+    (params) (ret u64) (effects)
+    (return (const u64 96)))
+
+  (fn stream_enc_valid
+    (private)
+    (doc "true if h is a live bytes handle carrying a valid streaming encoder header")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (not (bytes.is_live h)) (do (return (const bool false))) (do))
+    (if (ne (bytes.len h) (call stream_enc_header_len))
+      (do (return (const bool false))) (do))
+    (if (ne (bytes.load_u64_le h (const u64 0) (const u64 0))
+            (call stream_enc_magic))
+      (do (return (const bool false))) (do))
+    (if (ne (bytes.load_u64_le h (const u64 8) (const u64 0))
+            (call stream_enc_version))
+      (do (return (const bool false))) (do))
+    (return (const bool true)))
+
+  (fn stream_encoder_new
+    (doc "create an incremental UTF-8 encoder handle over Unicode scalar inputs; strict=false encodes invalid scalar values as U+FFFD, strict=true records the first invalid scalar and stops; returns 0 on allocation failure; release with stream_encoder_free")
+    (params (strict bool)) (ret i64) (effects alloc)
+    (let h (bytes.new (call stream_enc_header_len)))
+    (if (le h (const i64 0)) (do (return (const i64 0))) (do))
+    (if (not (bytes.set_len h (call stream_enc_header_len)))
+      (do (bytes.free h) (return (const i64 0))) (do))
+    (let w0 (bytes.store_u64_le h (const u64 0) (call stream_enc_magic)))
+    (let w1 (bytes.store_u64_le h (const u64 8) (call stream_enc_version)))
+    (let w2 (bytes.store_u64_le h (const u64 16)
+      (select strict (const u64 1) (const u64 0))))
+    (return h))
+
+  (fn stream_encoder_valid
+    (doc "true if h is a live streaming encoder handle with a matching header (safe on freed or foreign handles)")
+    (params (h i64)) (ret bool) (effects alloc)
+    (return (call stream_enc_valid h)))
+
+  (fn stream_encoder_free
+    (doc "release a streaming encoder handle; safe no-op for invalid, freed or foreign handles")
+    (params (h i64)) (ret unit) (effects alloc)
+    (if (call stream_enc_valid h) (do (bytes.free h)) (do))
+    (return (const unit)))
+
+  (fn stream_encoder_reset
+    (doc "reset encoder counters, error state and finished/failed flags while keeping strict; false for invalid handle")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (not (call stream_enc_valid h)) (do (return (const bool false))) (do))
+    (let w0 (bytes.store_u64_le h (const u64 24) (const u64 0)))
+    (let w1 (bytes.store_u64_le h (const u64 32) (const u64 0)))
+    (let w2 (bytes.store_u64_le h (const u64 40) (const u64 0)))
+    (let w3 (bytes.store_u64_le h (const u64 48) (const u64 0)))
+    (let w4 (bytes.store_u64_le h (const u64 56) (const u64 0)))
+    (let w5 (bytes.store_u64_le h (const u64 64) (const u64 0)))
+    (let w6 (bytes.store_u64_le h (const u64 72) (const u64 0)))
+    (let w7 (bytes.store_u64_le h (const u64 80) (const u64 0)))
+    (let w8 (bytes.store_u64_le h (const u64 88) (const u64 0)))
+    (return (const bool true)))
+
+  (fn stream_encoder_strict
+    (doc "true when the encoder was created in strict mode; false for invalid handles")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (not (call stream_enc_valid h)) (do (return (const bool false))) (do))
+    (return (ne (bytes.load_u64_le h (const u64 16) (const u64 0))
+                (const u64 0))))
+
+  (fn stream_encoder_finished
+    (doc "true after stream_encoder_finish has finalized the encoder; false for invalid handles")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (not (call stream_enc_valid h)) (do (return (const bool false))) (do))
+    (return (ne (bytes.load_u64_le h (const u64 24) (const u64 0))
+                (const u64 0))))
+
+  (fn stream_encoder_failed
+    (doc "true after a strict-mode push of an invalid scalar value; false otherwise or for invalid handles")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (not (call stream_enc_valid h)) (do (return (const bool false))) (do))
+    (return (ne (bytes.load_u64_le h (const u64 32) (const u64 0))
+                (const u64 0))))
+
+  (fn stream_encoder_has_error
+    (doc "true if any invalid scalar value has been pushed (recorded in both strict and replacement modes)")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (not (call stream_enc_valid h)) (do (return (const bool false))) (do))
+    (return (ne (bytes.load_u64_le h (const u64 88) (const u64 0))
+                (const u64 0))))
+
+  (fn stream_encoder_error_offset
+    (doc "0-based codepoint index of the first invalid scalar value, or U64_MAX when no error/invalid handle")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call stream_enc_valid h))
+      (do (return (const u64 18446744073709551615))) (do))
+    (if (eq (bytes.load_u64_le h (const u64 88) (const u64 0)) (const u64 0))
+      (do (return (const u64 18446744073709551615))) (do))
+    (return (bytes.load_u64_le h (const u64 80) (const u64 0))))
+
+  (fn stream_encoder_error_reason
+    (doc "reason code for the first invalid scalar value: 0 none, 1 surrogate code point (U+D800..U+DFFF), 2 code point above U+10FFFF; 0 for invalid handle")
+    (params (h i64)) (ret u32) (effects alloc)
+    (if (not (call stream_enc_valid h)) (do (return (const u32 0))) (do))
+    (return (cast wrap u32 (bytes.load_u64_le h (const u64 88) (const u64 0)))))
+
+  (fn stream_encoder_codepoints_in
+    (doc "number of scalar values accepted by push calls (including invalid ones while active); 0 for invalid handle")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call stream_enc_valid h)) (do (return (const u64 0))) (do))
+    (return (bytes.load_u64_le h (const u64 40) (const u64 0))))
+
+  (fn stream_encoder_codepoints_out
+    (doc "number of UTF-8 scalar values emitted (valid inputs plus U+FFFD replacements); 0 for invalid handle")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call stream_enc_valid h)) (do (return (const u64 0))) (do))
+    (return (bytes.load_u64_le h (const u64 48) (const u64 0))))
+
+  (fn stream_encoder_invalid_codepoints
+    (doc "number of invalid scalar values pushed; 0 for invalid handle")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call stream_enc_valid h)) (do (return (const u64 0))) (do))
+    (return (bytes.load_u64_le h (const u64 56) (const u64 0))))
+
+  (fn stream_encoder_replacements
+    (doc "number of U+FFFD replacement characters emitted for invalid scalar values; 0 in strict mode or for invalid handles")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call stream_enc_valid h)) (do (return (const u64 0))) (do))
+    (return (bytes.load_u64_le h (const u64 64) (const u64 0))))
+
+  (fn stream_encoder_bytes_out
+    (doc "total UTF-8 bytes returned by push calls so far; 0 for invalid handle")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call stream_enc_valid h)) (do (return (const u64 0))) (do))
+    (return (bytes.load_u64_le h (const u64 72) (const u64 0))))
+
+  (fn stream_encoder_push
+    (doc "push one Unicode scalar value and return its UTF-8 encoding (empty for invalid scalar in strict mode, finished/failed or invalid handle); strict mode records surrogate/out-of-range errors and stops, non-strict emits U+FFFD")
+    (params (h i64) (cp u32)) (ret string) (effects alloc)
+    (if (not (call stream_enc_valid h)) (do (return "")) (do))
+    (if (ne (bytes.load_u64_le h (const u64 24) (const u64 0)) (const u64 0))
+      (do (return "")) (do))
+    (if (ne (bytes.load_u64_le h (const u64 32) (const u64 0)) (const u64 0))
+      (do (return "")) (do))
+    (let strict (ne (bytes.load_u64_le h (const u64 16) (const u64 0))
+                    (const u64 0)))
+    (let old_in (bytes.load_u64_le h (const u64 40) (const u64 0)))
+    (let w_in (bytes.store_u64_le h (const u64 40) (add old_in (const u64 1))))
+    (if (call is_valid_codepoint cp)
+      (do
+        (let out (call encode_codepoint cp))
+        (let out_len (str.len out))
+        (let cp_out_v (bytes.load_u64_le h (const u64 48) (const u64 0)))
+        (let bytes_out_v (bytes.load_u64_le h (const u64 72) (const u64 0)))
+        (let w1 (bytes.store_u64_le h (const u64 48)
+          (add cp_out_v (const u64 1))))
+        (let w2 (bytes.store_u64_le h (const u64 72) (add bytes_out_v out_len)))
+        (return out))
+      (do))
+    (let reason (const u64 2))
+    (if (and (ge cp (const u32 55296)) (le cp (const u32 57343)))
+      (do (set reason (const u64 1))) (do))
+    (let error_reason (bytes.load_u64_le h (const u64 88) (const u64 0)))
+    (if (eq error_reason (const u64 0))
+      (do
+        (let w_eo (bytes.store_u64_le h (const u64 80) old_in))
+        (let w_er (bytes.store_u64_le h (const u64 88) reason)))
+      (do))
+    (let inv (bytes.load_u64_le h (const u64 56) (const u64 0)))
+    (let w_iv (bytes.store_u64_le h (const u64 56) (add inv (const u64 1))))
+    (if strict
+      (do
+        (let w_f (bytes.store_u64_le h (const u64 32) (const u64 1)))
+        (return ""))
+      (do))
+    (let cp_out_w (bytes.load_u64_le h (const u64 48) (const u64 0)))
+    (let rep (bytes.load_u64_le h (const u64 64) (const u64 0)))
+    (let bytes_out_w (bytes.load_u64_le h (const u64 72) (const u64 0)))
+    (let w_cp (bytes.store_u64_le h (const u64 48) (add cp_out_w (const u64 1))))
+    (let w_rep (bytes.store_u64_le h (const u64 64)
+      (add rep (const u64 1))))
+    (let w_b (bytes.store_u64_le h (const u64 72)
+      (add bytes_out_w (const u64 3))))
+    (return (call encode_codepoint (const u32 65533))))
+
+  (fn stream_encoder_finish
+    (doc "finalize the streaming encoder (no buffered bytes to flush; returns empty string) and mark it finished; safe and idempotent for invalid or already finished handles")
+    (params (h i64)) (ret string) (effects alloc)
+    (if (not (call stream_enc_valid h)) (do (return "")) (do))
+    (if (ne (bytes.load_u64_le h (const u64 24) (const u64 0)) (const u64 0))
+      (do (return "")) (do))
+    (let w_f (bytes.store_u64_le h (const u64 24) (const u64 1)))
+    (return ""))
+
+  ; ---------------------------------------------------------------------
+  ; Fullwidth / halfwidth ASCII compatibility mapping.
+  ; ---------------------------------------------------------------------
+
+  (fn fullwidth_ascii_cp
+    (doc "map one code point from ASCII compatibility to fullwidth forms: U+0020 -> U+3000, U+0021..U+007E -> U+FF01..U+FF5E (digits, letters and punctuation); all other values are returned unchanged")
+    (params (cp u32)) (ret u32) (effects)
+    (if (eq cp (const u32 32)) (do (return (const u32 12288))) (do))
+    (if (and (ge cp (const u32 33)) (le cp (const u32 126)))
+      (do (return (add cp (const u32 65248)))) (do))
+    (return cp))
+
+  (fn halfwidth_ascii_cp
+    (doc "map one code point from fullwidth forms back to ASCII compatibility: U+3000 -> U+0020, U+FF01..U+FF5E -> U+0021..U+007E (digits, letters and punctuation); all other values (including halfwidth Katakana) are returned unchanged")
+    (params (cp u32)) (ret u32) (effects)
+    (if (eq cp (const u32 12288)) (do (return (const u32 32))) (do))
+    (if (and (ge cp (const u32 65281)) (le cp (const u32 65374)))
+      (do (return (sub cp (const u32 65248)))) (do))
+    (return cp))
+
+  (fn to_fullwidth_ascii
+    (doc "convert printable ASCII code points and ASCII space to fullwidth forms (U+0020 -> U+3000, U+0021..U+007E -> U+FF01..U+FF5E, covering fullwidth digits, letters and punctuation); other code points and malformed UTF-8 bytes are preserved")
+    (params (s string)) (ret string) (effects alloc)
+    (let n (str.len s))
+    (let out (bytes.new (add n (const u64 8))))
+    (let pos (const u64 0))
+    (let packed (const u64 0))
+    (let width (const u64 1))
+    (let cp (const u32 0))
+    (let mapped (const u32 0))
+    (while (lt pos n) (do
+      (set packed (call decode_seq_packed s pos))
+      (if (eq packed (const u64 0))
+        (do
+          (let wb (bytes.append_u8 out
+            (cast wrap u32 (str.byte_at s pos))))
+          (set pos (add pos (const u64 1))))
+        (do
+          (set width (shr packed (const u64 32)))
+          (set cp (cast wrap u32 (band packed (const u64 4294967295))))
+          (set mapped (call fullwidth_ascii_cp cp))
+          (let wc (call append_cp out mapped))
+          (set pos (add pos width))))))
+    (let result (bytes.to_string out))
+    (bytes.free out)
+    (return result))
+
+  (fn to_halfwidth_ascii
+    (doc "convert fullwidth ASCII compatibility code points back to ASCII (U+3000 -> U+0020, U+0021..U+007E fullwidth digits/letters/punctuation -> ASCII); other code points and malformed UTF-8 bytes are preserved")
+    (params (s string)) (ret string) (effects alloc)
+    (let n (str.len s))
+    (let out (bytes.new (add n (const u64 8))))
+    (let pos (const u64 0))
+    (let packed (const u64 0))
+    (let width (const u64 1))
+    (let cp (const u32 0))
+    (let mapped (const u32 0))
+    (while (lt pos n) (do
+      (set packed (call decode_seq_packed s pos))
+      (if (eq packed (const u64 0))
+        (do
+          (let wb (bytes.append_u8 out
+            (cast wrap u32 (str.byte_at s pos))))
+          (set pos (add pos (const u64 1))))
+        (do
+          (set width (shr packed (const u64 32)))
+          (set cp (cast wrap u32 (band packed (const u64 4294967295))))
+          (set mapped (call halfwidth_ascii_cp cp))
+          (let wc (call append_cp out mapped))
+          (set pos (add pos width))))))
+    (let result (bytes.to_string out))
+    (bytes.free out)
+    (return result))
+
 )
