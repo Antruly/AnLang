@@ -30,8 +30,18 @@
   ; heap by sift-up with parent index (i - 1) >> 1 and saturates the header
   ; insertion sequence at u64::MAX. Stage A provides new/len_h/capacity_h/
   ; len/capacity/push/free plus the layout, validation, element, ordering
-  ; and growth helpers; pop/peek_or/clear, GPQPop<T>/GPQPeek<T>,
-  ; iterators, callbacks and borrow APIs are left for later stages.
+  ; and growth helpers; stage B adds linear structs GPQPop<T> (queue/value)
+  ; and GPQPeek<T> (queue/value) plus pop/peek_or/clear. pop sift-down
+  ; replaces the root with the last record, moves the smaller child
+  ; (before on left/right records) upward while it precedes the carried
+  ; record, and preserves stable FIFO tie-break through before; the
+  ; single-element pop writes only header len = 0 and touches no slots;
+  ; clear resets header seq = 0 and len = 0 keeping cap/stride/flags and
+  ; all slot bytes; invalid/mismatched headers return the input queue
+  ; unchanged with value = fallback (pop/peek_or) or the input queue
+  ; (clear), never call cmp and never write header or slots. peek_or reads
+  ; only the root value and never calls cmp or writes anything.
+  ; Iterators, callbacks and borrow APIs are left for later stages.
   ; Every function that touches bytes declares (effects alloc).
 
   (type struct GPQ
@@ -41,6 +51,16 @@
     (field cap u64)
     (field stride u32)
     (field flags u32))
+
+  (type struct GPQPop
+    (type-params (T))
+    (field queue (GPQ T))
+    (field value T))
+
+  (type struct GPQPeek
+    (type-params (T))
+    (field queue (GPQ T))
+    (field value T))
 
   (fn max_cap
     (doc "maximum slot capacity")
@@ -358,6 +378,296 @@
       (make (GPQ T)
         (field buf h)
         (field len nlen)
+        (field cap vcap)
+        (field stride vstride)
+        (field flags vflags))))
+
+  (fn pop
+    (doc "remove the first element, returning GPQPop<T> with the updated queue and popped value; invalid/mismatched/empty queues return the input unchanged with value = fallback without calling cmp or touching slots")
+    (type-params (T))
+    (params
+      (v (GPQ T))
+      (fallback T)
+      (cmp (fn (params T T) (ret bool) (effects))))
+    (ret (GPQPop T))
+    (effects alloc)
+    (let h (get v buf))
+    (let vlen (get v len))
+    (let vcap (get v cap))
+    (let vstride (get v stride))
+    (let vflags (get v flags))
+    (if (not (call (inst valid T) h))
+      (do
+        (return
+          (make (GPQPop T)
+            (field queue v)
+            (field value fallback))))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 0) (const u64 0)) vcap)
+      (do
+        (return
+          (make (GPQPop T)
+            (field queue v)
+            (field value fallback))))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 8) (const u64 0)) vlen)
+      (do
+        (return
+          (make (GPQPop T)
+            (field queue v)
+            (field value fallback))))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 24) (const u64 0))
+            (cast wrap u64 vstride))
+      (do
+        (return
+          (make (GPQPop T)
+            (field queue v)
+            (field value fallback))))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 28) (const u64 0))
+            (cast wrap u64 vflags))
+      (do
+        (return
+          (make (GPQPop T)
+            (field queue v)
+            (field value fallback))))
+      (do))
+    (if (eq vlen (const u64 0))
+      (do
+        (return
+          (make (GPQPop T)
+            (field queue v)
+            (field value fallback))))
+      (do))
+    (let rootoff (call slot_off (const u64 0)))
+    (let rv (call (inst load_elem T) h rootoff))
+    (let old_n vlen)
+    (let m (sub old_n (const u64 1)))
+    (if (eq m (const u64 0))
+      (do
+        (if (not (bytes.store_u64_le h (const u64 8) (const u64 0)))
+          (do
+            (drop rv)
+            (return
+              (make (GPQPop T)
+                (field queue v)
+                (field value fallback))))
+          (do))
+        (drop fallback)
+        (drop v)
+        (return
+          (make (GPQPop T)
+            (field queue
+              (make (GPQ T)
+                (field buf h)
+                (field len (const u64 0))
+                (field cap vcap)
+                (field stride vstride)
+                (field flags vflags)))
+            (field value rv))))
+      (do))
+    (let lastoff (call slot_off m))
+    (let lv (call (inst load_elem T) h lastoff))
+    (let ls (bytes.load_u64_le h (add lastoff (const u64 8))
+      (const u64 0)))
+    (let i (const u64 0))
+    (let going (const bool true))
+    (let failed (const bool false))
+    (while going
+      (do
+        (let left (add (mul i (const u64 2)) (const u64 1)))
+        (if (lt left m)
+          (do
+            (let loff (call slot_off left))
+            (let lv2 (call (inst load_elem T) h loff))
+            (let ls2 (bytes.load_u64_le h (add loff (const u64 8))
+              (const u64 0)))
+            (let best left)
+            (let bv lv2)
+            (let bs ls2)
+            (let right (add left (const u64 1)))
+            (if (lt right m)
+              (do
+                (let roff (call slot_off right))
+                (let rv2 (call (inst load_elem T) h roff))
+                (let rs2 (bytes.load_u64_le h (add roff (const u64 8))
+                  (const u64 0)))
+                (if (call (inst before T) rv2 rs2 lv2 ls2 cmp)
+                  (do
+                    (set best right)
+                    (set bv rv2)
+                    (set bs rs2))
+                  (do))
+                (drop rv2))
+              (do))
+            (if (call (inst before T) bv bs lv ls cmp)
+              (do
+                (let ioff (call slot_off i))
+                (let okv (call (inst store_elem T) h ioff bv))
+                (let oks (bytes.store_u64_le h (add ioff (const u64 8)) bs))
+                (if (not (and okv oks))
+                  (do
+                    (set failed (const bool true))
+                    (set going (const bool false)))
+                  (do))
+                (set i best))
+              (do (set going (const bool false))))
+            (drop bv)
+            (drop lv2))
+          (do (set going (const bool false))))))
+    (if failed
+      (do
+        (drop rv)
+        (drop lv)
+        (return
+          (make (GPQPop T)
+            (field queue v)
+            (field value fallback))))
+      (do))
+    (let foff (call slot_off i))
+    (if (not (call (inst store_elem T) h foff lv))
+      (do
+        (drop rv)
+        (return
+          (make (GPQPop T)
+            (field queue v)
+            (field value fallback))))
+      (do))
+    (if (not (bytes.store_u64_le h (add foff (const u64 8)) ls))
+      (do
+        (drop rv)
+        (return
+          (make (GPQPop T)
+            (field queue v)
+            (field value fallback))))
+      (do))
+    (if (not (bytes.store_u64_le h (const u64 8) m))
+      (do
+        (drop rv)
+        (return
+          (make (GPQPop T)
+            (field queue v)
+            (field value fallback))))
+      (do))
+    (drop fallback)
+    (drop v)
+    (return
+      (make (GPQPop T)
+        (field queue
+          (make (GPQ T)
+            (field buf h)
+            (field len m)
+            (field cap vcap)
+            (field stride vstride)
+            (field flags vflags)))
+        (field value rv))))
+
+  (fn peek_or
+    (doc "return GPQPeek<T> with the input queue unchanged and the root value, or the input queue unchanged with value = fallback when empty, invalid or mismatched; never calls cmp and never writes header or slots")
+    (type-params (T))
+    (params
+      (v (GPQ T))
+      (fallback T)
+      (cmp (fn (params T T) (ret bool) (effects))))
+    (ret (GPQPeek T))
+    (effects alloc)
+    (let h (get v buf))
+    (let vlen (get v len))
+    (let vcap (get v cap))
+    (let vstride (get v stride))
+    (let vflags (get v flags))
+    (if (not (call (inst valid T) h))
+      (do
+        (return
+          (make (GPQPeek T)
+            (field queue v)
+            (field value fallback))))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 0) (const u64 0)) vcap)
+      (do
+        (return
+          (make (GPQPeek T)
+            (field queue v)
+            (field value fallback))))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 8) (const u64 0)) vlen)
+      (do
+        (return
+          (make (GPQPeek T)
+            (field queue v)
+            (field value fallback))))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 24) (const u64 0))
+            (cast wrap u64 vstride))
+      (do
+        (return
+          (make (GPQPeek T)
+            (field queue v)
+            (field value fallback))))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 28) (const u64 0))
+            (cast wrap u64 vflags))
+      (do
+        (return
+          (make (GPQPeek T)
+            (field queue v)
+            (field value fallback))))
+      (do))
+    (if (eq vlen (const u64 0))
+      (do
+        (return
+          (make (GPQPeek T)
+            (field queue v)
+            (field value fallback))))
+      (do))
+    (let rootoff (call slot_off (const u64 0)))
+    (let rv (call (inst load_elem T) h rootoff))
+    (drop fallback)
+    (return
+      (make (GPQPeek T)
+        (field queue v)
+        (field value rv))))
+
+  (fn clear
+    (doc "remove all elements, resetting header seq = 0 and len = 0 while keeping cap/stride/flags and slot bytes; invalid/mismatched headers return the input unchanged without writes")
+    (type-params (T))
+    (params (v (GPQ T))) (ret (GPQ T)) (effects alloc)
+    (let h (get v buf))
+    (let vlen (get v len))
+    (let vcap (get v cap))
+    (let vstride (get v stride))
+    (let vflags (get v flags))
+    (if (not (call (inst valid T) h)) (do (return v)) (do))
+    (if (ne (bytes.load_u64_le h (const u64 0) (const u64 0)) vcap)
+      (do (return v))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 8) (const u64 0)) vlen)
+      (do (return v))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 24) (const u64 0))
+            (cast wrap u64 vstride))
+      (do (return v))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 28) (const u64 0))
+            (cast wrap u64 vflags))
+      (do (return v))
+      (do))
+    (let oldseq (bytes.load_u64_le h (const u64 16) (const u64 0)))
+    (if (not (bytes.store_u64_le h (const u64 16) (const u64 0)))
+      (do (return v))
+      (do))
+    (if (not (bytes.store_u64_le h (const u64 8) (const u64 0)))
+      (do
+        (let rb (bytes.store_u64_le h (const u64 16) oldseq))
+        (drop rb)
+        (return v))
+      (do))
+    (drop v)
+    (return
+      (make (GPQ T)
+        (field buf h)
+        (field len (const u64 0))
         (field cap vcap)
         (field stride vstride)
         (field flags vflags))))
