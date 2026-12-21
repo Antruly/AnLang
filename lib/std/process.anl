@@ -1,8 +1,17 @@
 (anl 1
   (module std.process)
 
+  (type enum exec_result
+    (variant ok
+      (field stdout string)
+      (field stderr string)
+      (field exit_code i64)
+      (field signal i64))
+    (variant err
+      (field code i64)))
+
   (fn run_command
-    (doc "run a shell command and return its exit code, or -1 on failure")
+    (doc "run a shell command and return its exit code, or -1 on failure (prefer argv APIs for untrusted input)")
     (params (cmd string)) (ret i64) (effects io)
     (return (process.run cmd)))
 
@@ -19,4 +28,80 @@
   (fn cwd
     (doc "current working directory")
     (params) (ret string) (effects io)
-    (return (process.cwd))))
+    (return (process.cwd)))
+
+  (fn chdir
+    (doc "change the current working directory; returns true on success")
+    (params (path string)) (ret bool) (effects io)
+    (return (process.chdir path)))
+
+  (fn argv_new
+    (doc "create an empty NUL-separated argv builder handle (no shell quoting)")
+    (params) (ret i64) (effects alloc)
+    (return (bytes.new (const u64 64))))
+
+  (fn argv_add
+    (doc "append one argument to an argv builder handle (NUL-terminated)")
+    (params (h i64) (arg string)) (ret bool) (effects alloc)
+    (let ok (bytes.append_str h arg))
+    (if (not ok) (do (return (const bool false))) (do))
+    (return (bytes.append_u8 h (const u32 0))))
+
+  (fn argv_finish
+    (doc "return the NUL-separated argv blob from a builder handle")
+    (params (h i64)) (ret string) (effects alloc)
+    (return (bytes.to_string h)))
+
+  (fn argv_free
+    (doc "free an argv builder handle")
+    (params (h i64)) (ret unit) (effects alloc)
+    (bytes.free h)
+    (return (const unit)))
+
+  (fn exec
+    (doc "execute the NUL-separated argv blob (argv[0] + args, no shell) with optional stdin bytes, capturing stdout/stderr; max_output limits each stream in bytes, timeout_ms <= 0 disables timeout; returns exec_result")
+    (params (argv_blob string) (input string) (max_output u64) (timeout_ms i64)) (ret exec_result) (effects io alloc)
+    (let h (process.spawn_argv argv_blob input max_output timeout_ms))
+    (if (le h (const i64 0))
+      (do (return (make exec_result err (field code (const i64 24)))))
+      (do))
+    (let code (process.result_error h))
+    (if (ne code (const i64 0))
+      (do
+        (let freed1 (process.result_free h))
+        (drop freed1)
+        (return (make exec_result err (field code code))))
+      (do))
+    (let out (process.result_stdout h))
+    (let errout (process.result_stderr h))
+    (let ec (process.result_exit_code h))
+    (let sig (process.result_signal h))
+    (let freed2 (process.result_free h))
+    (drop freed2)
+    (return (make exec_result ok
+      (field stdout out)
+      (field stderr errout)
+      (field exit_code ec)
+      (field signal sig))))
+
+  (fn exec_simple
+    (doc "execute an argv blob with empty stdin, 16 MiB per-stream output limit and no timeout")
+    (params (argv_blob string)) (ret exec_result) (effects io alloc)
+    (return (call exec argv_blob "" (const u64 16777216) (const i64 0))))
+
+  (fn error_name
+    (doc "human-readable POSIX error name for common exec/spawn error codes")
+    (params (code i64)) (ret string) (effects)
+    (if (eq code (const i64 0)) (do (return "ok")) (do))
+    (if (eq code (const i64 1)) (do (return "EPERM")) (do))
+    (if (eq code (const i64 2)) (do (return "ENOENT")) (do))
+    (if (eq code (const i64 5)) (do (return "EIO")) (do))
+    (if (eq code (const i64 11)) (do (return "EAGAIN")) (do))
+    (if (eq code (const i64 12)) (do (return "ENOMEM")) (do))
+    (if (eq code (const i64 13)) (do (return "EACCES")) (do))
+    (if (eq code (const i64 22)) (do (return "EINVAL")) (do))
+    (if (eq code (const i64 24)) (do (return "EMFILE")) (do))
+    (if (eq code (const i64 27)) (do (return "EFBIG")) (do))
+    (if (eq code (const i64 110)) (do (return "ETIMEDOUT")) (do))
+    (return "EUNKNOWN"))
+)

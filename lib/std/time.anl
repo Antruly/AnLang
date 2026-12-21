@@ -950,4 +950,187 @@
     (params (s string)) (ret i64) (effects)
     (return (call parse_time_of_day_or s (const i64 0))))
 
+  (fn udiv_u64
+    (private)
+    (params (a u64) (b u64)) (ret u64) (effects)
+    (return (match (div a b) (ok v) v (err) (const u64 0))))
+
+  (fn urem_u64
+    (private)
+    (params (a u64) (b u64)) (ret u64) (effects)
+    (return (match (rem a b) (ok v) v (err) (const u64 0))))
+
+  (fn max_u64
+    (private)
+    (params) (ret u64) (effects)
+    (return (const u64 18446744073709551615)))
+
+  (fn ns_to_us
+    (doc "floor-convert nanoseconds to microseconds")
+    (params (ns u64)) (ret u64) (effects)
+    (return (call udiv_u64 ns (const u64 1000))))
+
+  (fn ns_to_ms
+    (doc "floor-convert nanoseconds to milliseconds")
+    (params (ns u64)) (ret u64) (effects)
+    (return (call udiv_u64 ns (const u64 1000000))))
+
+  (fn ns_to_s
+    (doc "floor-convert nanoseconds to seconds")
+    (params (ns u64)) (ret u64) (effects)
+    (return (call udiv_u64 ns (const u64 1000000000))))
+
+  (fn ms_to_ns_or
+    (doc "convert milliseconds to nanoseconds; return fallback on u64 overflow")
+    (params (ms u64) (fallback u64)) (ret u64) (effects)
+    (if (gt ms (call udiv_u64 (call max_u64) (const u64 1000000)))
+      (do (return fallback)) (do))
+    (return (mul ms (const u64 1000000))))
+
+  (fn ms_to_ns
+    (doc "convert milliseconds to nanoseconds, saturating at u64 max")
+    (params (ms u64)) (ret u64) (effects)
+    (if (gt ms (call udiv_u64 (call max_u64) (const u64 1000000)))
+      (do (return (call max_u64))) (do))
+    (return (mul ms (const u64 1000000))))
+
+  (fn us_to_ns_or
+    (doc "convert microseconds to nanoseconds; return fallback on u64 overflow")
+    (params (us u64) (fallback u64)) (ret u64) (effects)
+    (if (gt us (call udiv_u64 (call max_u64) (const u64 1000)))
+      (do (return fallback)) (do))
+    (return (mul us (const u64 1000))))
+
+  (fn us_to_ns
+    (doc "convert microseconds to nanoseconds, saturating at u64 max")
+    (params (us u64)) (ret u64) (effects)
+    (if (gt us (call udiv_u64 (call max_u64) (const u64 1000)))
+      (do (return (call max_u64))) (do))
+    (return (mul us (const u64 1000))))
+
+  (fn s_to_ns_or
+    (doc "convert seconds to nanoseconds; return fallback on u64 overflow")
+    (params (s u64) (fallback u64)) (ret u64) (effects)
+    (if (gt s (call udiv_u64 (call max_u64) (const u64 1000000000)))
+      (do (return fallback)) (do))
+    (return (mul s (const u64 1000000000))))
+
+  (fn s_to_ns
+    (doc "convert seconds to nanoseconds, saturating at u64 max")
+    (params (s u64)) (ret u64) (effects)
+    (if (gt s (call udiv_u64 (call max_u64) (const u64 1000000000)))
+      (do (return (call max_u64))) (do))
+    (return (mul s (const u64 1000000000))))
+
+  (fn duration_add_ns_or
+    (doc "add two non-negative nanosecond durations; return fallback on u64 overflow")
+    (params (a u64) (b u64) (fallback u64)) (ret u64) (effects)
+    (if (gt a (sub (call max_u64) b))
+      (do (return fallback)) (do))
+    (return (add a b)))
+
+  (fn duration_add_ns
+    (doc "add two non-negative nanosecond durations, saturating at u64 max")
+    (params (a u64) (b u64)) (ret u64) (effects)
+    (if (gt a (sub (call max_u64) b))
+      (do (return (call max_u64))) (do))
+    (return (add a b)))
+
+  (fn duration_sub_ns_or
+    (doc "subtract nanosecond duration b from a; return fallback when b > a")
+    (params (a u64) (b u64) (fallback u64)) (ret u64) (effects)
+    (if (lt a b) (do (return fallback)) (do))
+    (return (sub a b)))
+
+  (fn duration_sub_ns
+    (doc "subtract nanosecond duration b from a, saturating at 0 when b > a")
+    (params (a u64) (b u64)) (ret u64) (effects)
+    (if (lt a b) (do (return (const u64 0))) (do))
+    (return (sub a b)))
+
+  (fn duration_ns_from_parts_or
+    (doc "compose seconds + milliseconds + nanoseconds into a u64 nanosecond duration; return fallback on overflow")
+    (params (seconds u64) (millis u64) (nanos u64) (fallback u64)) (ret u64) (effects)
+    (let max (call max_u64))
+    (if (gt seconds (call udiv_u64 max (const u64 1000000000)))
+      (do (return fallback)) (do))
+    (let acc (mul seconds (const u64 1000000000)))
+    (let room (sub max acc))
+    (if (gt millis (call udiv_u64 room (const u64 1000000)))
+      (do (return fallback)) (do))
+    (set acc (add acc (mul millis (const u64 1000000))))
+    (if (gt nanos (sub max acc))
+      (do (return fallback)) (do))
+    (return (add acc nanos)))
+
+  (fn duration_ns_from_parts
+    (doc "compose seconds + milliseconds + nanoseconds into a u64 nanosecond duration, saturating at u64 max")
+    (params (seconds u64) (millis u64) (nanos u64)) (ret u64) (effects)
+    (let max (call max_u64))
+    (if (gt seconds (call udiv_u64 max (const u64 1000000000)))
+      (do (return max)) (do))
+    (let acc (mul seconds (const u64 1000000000)))
+    (let room (sub max acc))
+    (if (gt millis (call udiv_u64 room (const u64 1000000)))
+      (do (return max)) (do))
+    (set acc (add acc (mul millis (const u64 1000000))))
+    (if (gt nanos (sub max acc))
+      (do (return max)) (do))
+    (return (add acc nanos)))
+
+  (fn sleep_ns
+    (doc "sleep for at least ns nanoseconds (blocking; rounds up to whole milliseconds)")
+    (params (ns u64)) (ret unit) (effects io)
+    (let ms (call udiv_u64 ns (const u64 1000000)))
+    (let rem (call urem_u64 ns (const u64 1000000)))
+    (call sleep_ms (add ms (select (gt rem (const u64 0)) (const u64 1) (const u64 0))))
+    (return (const unit)))
+
+  (fn monotonic_elapsed_ns
+    (doc "nanoseconds elapsed on the monotonic clock since since_ns (0 if clock moved backwards)")
+    (params (since_ns u64)) (ret u64) (effects io)
+    (let now (time.monotonic_ns))
+    (return (select (ge now since_ns) (sub now since_ns) (const u64 0))))
+
+  (fn monotonic_elapsed_ms
+    (doc "milliseconds elapsed on the monotonic clock since since_ns (0 if clock moved backwards)")
+    (params (since_ns u64)) (ret u64) (effects io)
+    (return (call ns_to_ms (call monotonic_elapsed_ns since_ns))))
+
+  (fn local_offset_minutes_or
+    (doc "OS local UTC offset in minutes (east-positive) at Unix seconds; fallback on conversion failure")
+    (params (unix_s i64) (fallback i64)) (ret i64) (effects io)
+    (return (time.local_offset_minutes unix_s fallback)))
+
+  (fn local_offset_minutes
+    (doc "OS local UTC offset in minutes (east-positive) at Unix seconds; 0 on conversion failure")
+    (params (unix_s i64)) (ret i64) (effects io)
+    (return (time.local_offset_minutes unix_s (const i64 0))))
+
+  (fn format_iso8601_local_or
+    (doc "format Unix seconds as ISO-8601 YYYY-MM-DDTHH:MM:SS±HH:MM using the OS local UTC offset at that instant; fallback on failure or out-of-range local time")
+    (params (t i64) (fallback string)) (ret string) (effects io alloc)
+    (let off (time.local_offset_minutes t (const i64 -1440)))
+    (if (or (lt off (const i64 -1439)) (gt off (const i64 1439)))
+      (do (return fallback)) (do))
+    (return (call format_iso8601_offset_or t off fallback)))
+
+  (fn format_iso8601_local
+    (doc "format Unix seconds as local ISO-8601 YYYY-MM-DDTHH:MM:SS±HH:MM; empty string on failure")
+    (params (t i64)) (ret string) (effects io alloc)
+    (return (call format_iso8601_local_or t "")))
+
+  (fn format_rfc2822_local_or
+    (doc "format Unix seconds as RFC 2822 date Wdy, DD Mon YYYY HH:MM:SS ±HHMM using the OS local UTC offset at that instant; fallback on failure or out-of-range local time")
+    (params (t i64) (fallback string)) (ret string) (effects io alloc)
+    (let off (time.local_offset_minutes t (const i64 -1440)))
+    (if (or (lt off (const i64 -1439)) (gt off (const i64 1439)))
+      (do (return fallback)) (do))
+    (return (call format_rfc2822_or t off fallback)))
+
+  (fn format_rfc2822_local
+    (doc "format Unix seconds as local RFC 2822 date Wdy, DD Mon YYYY HH:MM:SS ±HHMM; empty string on failure")
+    (params (t i64)) (ret string) (effects io alloc)
+    (return (call format_rfc2822_local_or t "")))
+
 )
