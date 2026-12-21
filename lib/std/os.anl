@@ -171,6 +171,11 @@
     (params (fd i64)) (ret bool) (effects io)
     (return (os.set_reuseaddr fd)))
 
+  (fn setsockopt
+    (doc "set a socket option (level/optname/optval as u32); returns 0 on success or -1 with errno preserved (EBADF for fd < 0 or closed fd, EINVAL for unsupported level/optname or optval outside 0..1, ENOSYS on non-Linux)")
+    (params (fd i64) (level u32) (optname u32) (optval u32)) (ret i64) (effects io)
+    (return (os.setsockopt fd level optname optval)))
+
   (fn socket_error
     (doc "consume pending SO_ERROR from socket fd; returns error number (0 if connected) or -1")
     (params (fd i64)) (ret i64) (effects io)
@@ -631,6 +636,26 @@
     (doc "SHUT_RDWR shutdown mode")
     (params) (ret u32) (effects)
     (return (const u32 2)))
+
+  (fn sol_socket
+    (doc "SOL_SOCKET socket option level")
+    (params) (ret u32) (effects)
+    (return (os.sol_socket)))
+
+  (fn so_reuseaddr
+    (doc "SO_REUSEADDR socket option name")
+    (params) (ret u32) (effects)
+    (return (os.so_reuseaddr)))
+
+  (fn so_reuseport
+    (doc "SO_REUSEPORT socket option name")
+    (params) (ret u32) (effects)
+    (return (os.so_reuseport)))
+
+  (fn so_keepalive
+    (doc "SO_KEEPALIVE socket option name")
+    (params) (ret u32) (effects)
+    (return (os.so_keepalive)))
 
   (fn f_getfd
     (doc "F_GETFD fcntl command")
