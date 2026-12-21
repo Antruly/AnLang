@@ -2,6 +2,20 @@
   (module std.fs)
 
   (import "strbuf.anl" (only (new sb_new) (append sb_append) (finish sb_finish) (free sb_free)))
+  (import "path.anl"
+    (only
+      (normalize_or path_normalize_or)
+      (is_subpath path_is_subpath)
+      (join path_join)
+      (glob_match_path path_glob_match_path)))
+  (import "os.anl"
+    (only
+      (mkdir os_mkdir)
+      (rmdir os_rmdir)
+      (unlink os_unlink)
+      (rename os_rename)
+      (symlink os_symlink)
+      (stat_size os_stat_size)))
 
   (type enum i64_result
     (variant ok (field value i64))
@@ -126,8 +140,15 @@
     (if (eq code (const i64 9)) (do (return "EBADF")) (do))
     (if (eq code (const i64 13)) (do (return "EACCES")) (do))
     (if (eq code (const i64 17)) (do (return "EEXIST")) (do))
+    (if (eq code (const i64 20)) (do (return "ENOTDIR")) (do))
+    (if (eq code (const i64 21)) (do (return "EISDIR")) (do))
     (if (eq code (const i64 22)) (do (return "EINVAL")) (do))
     (if (eq code (const i64 28)) (do (return "ENOSPC")) (do))
+    (if (eq code (const i64 36)) (do (return "ENAMETOOLONG")) (do))
+    (if (eq code (const i64 38)) (do (return "ENOSYS")) (do))
+    (if (eq code (const i64 39)) (do (return "ENOTEMPTY")) (do))
+    (if (eq code (const i64 40)) (do (return "ELOOP")) (do))
+    (if (eq code (const i64 75)) (do (return "EOVERFLOW")) (do))
     (return "EUNKNOWN"))
 
   (fn open_result
@@ -246,5 +267,1049 @@
     (doc "create symbolic link at link_path pointing to target; returns true on success")
     (params (target string) (link_path string)) (ret bool) (effects io alloc)
     (return (file.symlink target link_path)))
+
+  ; ---------------------------------------------------------------------------
+  ; Path validation and result-style helpers (Issue #13)
+  ; ---------------------------------------------------------------------------
+
+  (fn path_error
+    (private)
+    (params (p string)) (ret i64) (effects)
+    (let n (str.len p))
+    (if (eq n (const u64 0)) (do (return (const i64 22))) (do))
+    (if (gt n (const u64 4096)) (do (return (const i64 36))) (do))
+    (let i (const u64 0))
+    (let bad (const bool false))
+    (while (and (not bad) (lt i n)) (do
+      (if (eq (str.byte_at p i) (const u8 0))
+        (do (set bad (const bool true)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (if bad (do (return (const i64 22))) (do))
+    (return (const i64 0)))
+
+  (fn errno_or
+    (private)
+    (params (fallback i64)) (ret i64) (effects io)
+    (let e (file.last_error))
+    (if (gt e (const i64 0)) (do (return e)) (do))
+    (return fallback))
+
+  (fn entry_append
+    (private)
+    (params (out i64) (first bool) (kind i64) (name string)) (ret bool) (effects alloc)
+    (if (not first)
+      (do
+        (if (not (call sb_append out "\n"))
+          (do (return (const bool false)))
+          (do)))
+      (do))
+    (if (not (call sb_append out (str.from_i64 kind)))
+      (do (return (const bool false)))
+      (do))
+    (if (not (call sb_append out "\t"))
+      (do (return (const bool false)))
+      (do))
+    (return (call sb_append out name)))
+
+  (fn list_append
+    (private)
+    (params (out i64) (first bool) (item string)) (ret bool) (effects alloc)
+    (if (not first)
+      (do
+        (if (not (call sb_append out "\n"))
+          (do (return (const bool false)))
+          (do)))
+      (do))
+    (return (call sb_append out item)))
+
+  (fn list_dir_result
+    (doc "list directory entries sorted bytewise, newline-separated; err(errno) for invalid path (EINVAL/ENAMETOOLONG) or filesystem error")
+    (params (path string)) (ret string_result) (effects io alloc)
+    (let pe (call path_error path))
+    (if (ne pe (const i64 0))
+      (do (return (make string_result err (field code pe))))
+      (do))
+    (let names (file.list_dir_or path "/"))
+    (if (str.eq names "/")
+      (do
+        (return
+          (make string_result err
+            (field code (call errno_or (const i64 5))))))
+      (do))
+    (return (make string_result ok (field value names))))
+
+  (fn readdir_result
+    (doc "sorted directory entry names (newline-separated) with errno result; alias of list_dir_result")
+    (params (path string)) (ret string_result) (effects io alloc)
+    (return (match (call list_dir_result path)
+      (ok v) (make string_result ok (field value v))
+      (err e) (make string_result err (field code e)))))
+
+  (fn readdir_or
+    (doc "sorted directory entry names (newline-separated) or fallback on error")
+    (params (path string) (fallback string)) (ret string) (effects io alloc)
+    (return (match (call readdir_result path)
+      (ok v) v
+      (err e) fallback)))
+
+  (fn readdir
+    (doc "sorted directory entry names (newline-separated); empty string on error")
+    (params (path string)) (ret string) (effects io alloc)
+    (return (call readdir_or path "")))
+
+  (fn readdir_entries_result
+    (doc "sorted directory entries with lstat kinds, one kind<TAB>name line per entry; err(errno) on invalid path, read error or entry race")
+    (params (path string)) (ret string_result) (effects io alloc)
+    (let pe (call path_error path))
+    (if (ne pe (const i64 0))
+      (do (return (make string_result err (field code pe))))
+      (do))
+    (let names (file.list_dir_or path "/"))
+    (if (str.eq names "/")
+      (do
+        (return
+          (make string_result err
+            (field code (call errno_or (const i64 5))))))
+      (do))
+    (let n (str.len names))
+    (if (eq n (const u64 0))
+      (do (return (make string_result ok (field value ""))))
+      (do))
+    (let out (call sb_new (const u64 256)))
+    (if (le out (const i64 0))
+      (do
+        (return
+          (make string_result err (field code (const i64 12)))))
+      (do))
+    (let pos (const u64 0))
+    (let first (const bool true))
+    (let cont (const bool true))
+    (let idx (const u64 0))
+    (let end (const u64 0))
+    (let name "")
+    (let child "")
+    (let k (const i64 0))
+    (let failed (const i64 0))
+    (while (and cont (and (eq failed (const i64 0)) (lt pos n))) (do
+      (set idx (str.find names "\n" pos))
+      (if (eq idx (const u64 18446744073709551615))
+        (do
+          (set end n)
+          (set cont (const bool false)))
+        (do
+          (set end idx)))
+      (set name (str.slice names pos (sub end pos)))
+      (if (ne (str.len name) (const u64 0))
+        (do
+          (set child (call path_join path name))
+          (set k (file.kind child))
+          (if (eq k (const i64 0))
+            (do
+              (set failed (call errno_or (const i64 5))))
+            (do
+              (if (not (call entry_append out first k name))
+                (do (set failed (const i64 12)))
+                (do))
+              (set first (const bool false)))))
+        (do))
+      (if (and cont (eq failed (const i64 0)))
+        (do (set pos (add end (const u64 1))))
+        (do))))
+    (if (ne failed (const i64 0))
+      (do
+        (call sb_free out)
+        (return (make string_result err (field code failed))))
+      (do))
+    (let data (call sb_finish out))
+    (call sb_free out)
+    (return (make string_result ok (field value data))))
+
+  (fn readdir_entries_or
+    (doc "sorted kind<TAB>name directory entry lines or fallback on error")
+    (params (path string) (fallback string)) (ret string) (effects io alloc)
+    (return (match (call readdir_entries_result path)
+      (ok v) v
+      (err e) fallback)))
+
+  (fn readdir_entries
+    (doc "sorted kind<TAB>name directory entry lines; empty string on error")
+    (params (path string)) (ret string) (effects io alloc)
+    (return (call readdir_entries_or path "")))
+
+  (fn kind_result
+    (doc "lstat path kind (1 file, 2 dir, 3 symlink, 4 other) with errno result for missing/error")
+    (params (path string)) (ret i64_result) (effects io alloc)
+    (let pe (call path_error path))
+    (if (ne pe (const i64 0))
+      (do (return (make i64_result err (field code pe))))
+      (do))
+    (let k (file.kind path))
+    (if (eq k (const i64 0))
+      (do
+        (return
+          (make i64_result err
+            (field code (call errno_or (const i64 2))))))
+      (do))
+    (return (make i64_result ok (field value k))))
+
+  (fn kind_name
+    (doc "map kind number to missing/file/dir/symlink/other/unknown")
+    (params (k i64)) (ret string) (effects)
+    (if (eq k (const i64 0)) (do (return "missing")) (do))
+    (if (eq k (const i64 1)) (do (return "file")) (do))
+    (if (eq k (const i64 2)) (do (return "dir")) (do))
+    (if (eq k (const i64 3)) (do (return "symlink")) (do))
+    (if (eq k (const i64 4)) (do (return "other")) (do))
+    (return "unknown"))
+
+  (fn lexists
+    (doc "return true when path exists as any entry (including directories, dangling symlinks and other special files)")
+    (params (path string)) (ret bool) (effects io alloc)
+    (if (ne (call path_error path) (const i64 0))
+      (do (return (const bool false)))
+      (do))
+    (return (ne (file.kind path) (const i64 0))))
+
+  (fn target_kind
+    (doc "path kind following symlinks; 0 for missing, dangling symlink or loop")
+    (params (path string)) (ret i64) (effects io alloc)
+    (if (ne (call path_error path) (const i64 0))
+      (do (return (const i64 0)))
+      (do))
+    (let k (file.kind path))
+    (if (ne k (const i64 3))
+      (do (return k))
+      (do))
+    (let rp (file.realpath_or path ""))
+    (if (eq (str.len rp) (const u64 0))
+      (do (return (const i64 0)))
+      (do))
+    (return (file.kind rp)))
+
+  (fn realpath_result
+    (doc "canonical absolute path with errno result; rejects invalid paths and reports dangling symlink/loop errors")
+    (params (path string)) (ret string_result) (effects io alloc)
+    (let pe (call path_error path))
+    (if (ne pe (const i64 0))
+      (do (return (make string_result err (field code pe))))
+      (do))
+    (let rp (file.realpath_or path ""))
+    (if (eq (str.len rp) (const u64 0))
+      (do
+        (return
+          (make string_result err
+            (field code (call errno_or (const i64 2))))))
+      (do))
+    (return (make string_result ok (field value rp))))
+
+  (fn canonical_result
+    (doc "canonical absolute path with errno result; alias of realpath_result")
+    (params (path string)) (ret string_result) (effects io alloc)
+    (return (match (call realpath_result path)
+      (ok v) (make string_result ok (field value v))
+      (err e) (make string_result err (field code e)))))
+
+  (fn size_result
+    (doc "file size in bytes via stat (follows symlinks) with errno result")
+    (params (path string)) (ret i64_result) (effects io alloc)
+    (let pe (call path_error path))
+    (if (ne pe (const i64 0))
+      (do (return (make i64_result err (field code pe))))
+      (do))
+    (let sz (call os_stat_size path))
+    (if (lt sz (const i64 0))
+      (do
+        (return
+          (make i64_result err
+            (field code (call errno_or (const i64 5))))))
+      (do))
+    (return (make i64_result ok (field value sz))))
+
+  (fn size_or
+    (doc "file size in bytes via stat, or fallback on error")
+    (params (path string) (fallback i64)) (ret i64) (effects io alloc)
+    (return (match (call size_result path)
+      (ok v) v
+      (err e) fallback)))
+
+  (fn mtime_result
+    (doc "modification time seconds via stat with errno result")
+    (params (path string)) (ret i64_result) (effects io alloc)
+    (let pe (call path_error path))
+    (if (ne pe (const i64 0))
+      (do (return (make i64_result err (field code pe))))
+      (do))
+    (let t (file.mtime path))
+    (if (lt t (const i64 0))
+      (do
+        (return
+          (make i64_result err
+            (field code (call errno_or (const i64 5))))))
+      (do))
+    (return (make i64_result ok (field value t))))
+
+  (fn mtime_or
+    (doc "modification time seconds via stat, or fallback on error")
+    (params (path string) (fallback i64)) (ret i64) (effects io alloc)
+    (return (match (call mtime_result path)
+      (ok v) v
+      (err e) fallback)))
+
+  (fn mode_result
+    (doc "permission bits via stat with errno result")
+    (params (path string)) (ret i64_result) (effects io alloc)
+    (let pe (call path_error path))
+    (if (ne pe (const i64 0))
+      (do (return (make i64_result err (field code pe))))
+      (do))
+    (let m (file.mode path))
+    (if (lt m (const i64 0))
+      (do
+        (return
+          (make i64_result err
+            (field code (call errno_or (const i64 5))))))
+      (do))
+    (return (make i64_result ok (field value m))))
+
+  (fn mode_or
+    (doc "permission bits via stat, or fallback on error")
+    (params (path string) (fallback i64)) (ret i64) (effects io alloc)
+    (return (match (call mode_result path)
+      (ok v) v
+      (err e) fallback)))
+
+  (fn chmod_result
+    (doc "change permission bits (low 12 bits) with errno result")
+    (params (path string) (mode u32)) (ret bool_result) (effects io alloc)
+    (let pe (call path_error path))
+    (if (ne pe (const i64 0))
+      (do (return (make bool_result err (field code pe))))
+      (do))
+    (if (file.chmod path mode)
+      (do (return (make bool_result ok (field value (const bool true)))))
+      (do))
+    (return (make bool_result err (field code (call errno_or (const i64 5))))))
+
+  (fn mkdir_mode_result
+    (doc "create directory with explicit mode (masked by umask) with errno result")
+    (params (path string) (mode u32)) (ret bool_result) (effects io alloc)
+    (let pe (call path_error path))
+    (if (ne pe (const i64 0))
+      (do (return (make bool_result err (field code pe))))
+      (do))
+    (if (call os_mkdir path mode)
+      (do (return (make bool_result ok (field value (const bool true)))))
+      (do))
+    (return (make bool_result err (field code (call errno_or (const i64 5))))))
+
+  (fn rmdir_result
+    (doc "remove empty directory with errno result")
+    (params (path string)) (ret bool_result) (effects io alloc)
+    (let pe (call path_error path))
+    (if (ne pe (const i64 0))
+      (do (return (make bool_result err (field code pe))))
+      (do))
+    (if (call os_rmdir path)
+      (do (return (make bool_result ok (field value (const bool true)))))
+      (do))
+    (return (make bool_result err (field code (call errno_or (const i64 5))))))
+
+  (fn rename_result
+    (doc "rename old path to new path with errno result")
+    (params (old_path string) (new_path string)) (ret bool_result) (effects io alloc)
+    (let pe1 (call path_error old_path))
+    (if (ne pe1 (const i64 0))
+      (do (return (make bool_result err (field code pe1))))
+      (do))
+    (let pe2 (call path_error new_path))
+    (if (ne pe2 (const i64 0))
+      (do (return (make bool_result err (field code pe2))))
+      (do))
+    (if (call os_rename old_path new_path)
+      (do (return (make bool_result ok (field value (const bool true)))))
+      (do))
+    (return (make bool_result err (field code (call errno_or (const i64 5))))))
+
+  (fn symlink_result
+    (doc "create symbolic link at link_path pointing to target with errno result")
+    (params (target string) (link_path string)) (ret bool_result) (effects io alloc)
+    (let pe1 (call path_error target))
+    (if (ne pe1 (const i64 0))
+      (do (return (make bool_result err (field code pe1))))
+      (do))
+    (let pe2 (call path_error link_path))
+    (if (ne pe2 (const i64 0))
+      (do (return (make bool_result err (field code pe2))))
+      (do))
+    (if (call os_symlink target link_path)
+      (do (return (make bool_result ok (field value (const bool true)))))
+      (do))
+    (return (make bool_result err (field code (call errno_or (const i64 5))))))
+
+  ; ---------------------------------------------------------------------------
+  ; Bounded deterministic traversal with error policy
+  ; ---------------------------------------------------------------------------
+
+  (fn walk_error_abort
+    (doc "walk error policy: abort on the first child lstat/readdir error")
+    (params) (ret u32) (effects)
+    (return (const u32 0)))
+
+  (fn walk_error_skip
+    (doc "walk error policy: skip unreadable child entries/subtrees and continue")
+    (params) (ret u32) (effects)
+    (return (const u32 1)))
+
+  (fn walk_step
+    (private)
+    (params (root string) (rel string) (name string) (depth u32)
+            (max_depth u32) (max_entries u32) (on_error u32)
+            (out i64) (count_h i64))
+    (ret i64) (effects io alloc)
+    (let child_rel (call path_join rel name))
+    (let child_abs (call path_join root child_rel))
+    (let cpe (call path_error child_abs))
+    (if (ne cpe (const i64 0))
+      (do
+        (if (eq on_error (const u32 0)) (do (return cpe)) (do))
+        (return (const i64 0)))
+      (do))
+    (let k (file.kind child_abs))
+    (if (eq k (const i64 0))
+      (do
+        (if (eq on_error (const u32 0))
+          (do (return (call errno_or (const i64 5))))
+          (do))
+        (return (const i64 0)))
+      (do))
+    (let old_count (bytes.load_u64_le count_h (const u64 0) (const u64 0)))
+    (if (ge old_count (cast wrap u64 max_entries))
+      (do (return (const i64 75)))
+      (do))
+    (if (not (bytes.store_u64_le count_h (const u64 0)
+                 (add old_count (const u64 1))))
+      (do (return (const i64 12)))
+      (do))
+    (if (not (call entry_append out (eq old_count (const u64 0)) k child_rel))
+      (do (return (const i64 12)))
+      (do))
+    (if (and (eq k (const i64 2)) (lt depth max_depth))
+      (do (return (const i64 -1)))
+      (do))
+    (return (const i64 0)))
+
+  (fn walk_impl
+    (private)
+    (params (root string) (rel string) (depth u32) (max_depth u32)
+            (max_entries u32) (on_error u32) (out i64) (count_h i64))
+    (ret i64) (effects io alloc)
+    (let dir_path root)
+    (if (ne (str.len rel) (const u64 0))
+      (do (set dir_path (call path_join root rel)))
+      (do))
+    (let pe (call path_error dir_path))
+    (if (ne pe (const i64 0))
+      (do
+        (if (and (ne (str.len rel) (const u64 0))
+                 (eq on_error (const u32 1)))
+          (do (return (const i64 0)))
+          (do))
+        (return pe))
+      (do))
+    (let names (file.list_dir_or dir_path "/"))
+    (if (str.eq names "/")
+      (do
+        (let le (call errno_or (const i64 5)))
+        (if (and (ne (str.len rel) (const u64 0))
+                 (eq on_error (const u32 1)))
+          (do (return (const i64 0)))
+          (do))
+        (return le))
+      (do))
+    (let n (str.len names))
+    (let pos (const u64 0))
+    (let cont (const bool true))
+    (let idx (const u64 0))
+    (let end (const u64 0))
+    (let name "")
+    (let child_rel "")
+    (let st (const i64 0))
+    (let failed (const i64 0))
+    (while (and cont (and (eq failed (const i64 0)) (lt pos n))) (do
+      (set idx (str.find names "\n" pos))
+      (if (eq idx (const u64 18446744073709551615))
+        (do
+          (set end n)
+          (set cont (const bool false)))
+        (do
+          (set end idx)))
+      (set name (str.slice names pos (sub end pos)))
+      (if (ne (str.len name) (const u64 0))
+        (do
+          (set st (call walk_step root rel name depth max_depth
+                     max_entries on_error out count_h))
+          (if (gt st (const i64 0))
+            (do (set failed st))
+            (do
+              (if (eq st (const i64 -1))
+                (do
+                  (set child_rel (call path_join rel name))
+                  (let sub (call walk_impl root child_rel
+                              (add depth (const u32 1))
+                              max_depth max_entries on_error out count_h))
+                  (if (ne sub (const i64 0))
+                    (do (set failed sub))
+                    (do)))
+                (do)))))
+        (do))
+      (if (and cont (eq failed (const i64 0)))
+        (do (set pos (add end (const u64 1))))
+        (do))))
+    (return failed))
+
+  (fn walk_entries_policy_result
+    (doc "bounded recursive walk returning kind<TAB>relative-path lines in deterministic DFS pre-order (entries sorted per directory, symlinks never followed); on_error 0=abort 1=skip child errors; err(EINVAL/ENAMETOOLONG/EOVERFLOW/errno)")
+    (params (root string) (max_depth u32) (max_entries u32) (on_error u32))
+    (ret string_result) (effects io alloc)
+    (let pe (call path_error root))
+    (if (ne pe (const i64 0))
+      (do (return (make string_result err (field code pe))))
+      (do))
+    (if (gt max_depth (const u32 64))
+      (do (return (make string_result err (field code (const i64 22)))))
+      (do))
+    (if (or (eq max_entries (const u32 0))
+            (gt max_entries (const u32 100000)))
+      (do (return (make string_result err (field code (const i64 22)))))
+      (do))
+    (if (gt on_error (const u32 1))
+      (do (return (make string_result err (field code (const i64 22)))))
+      (do))
+    (let out (call sb_new (const u64 1024)))
+    (if (le out (const i64 0))
+      (do
+        (return
+          (make string_result err (field code (const i64 12)))))
+      (do))
+    (let count_h (bytes.new (const u64 8)))
+    (if (le count_h (const i64 0))
+      (do
+        (call sb_free out)
+        (return
+          (make string_result err (field code (const i64 12)))))
+      (do))
+    (if (not (bytes.set_len count_h (const u64 8)))
+      (do
+        (call sb_free out)
+        (bytes.free count_h)
+        (return
+          (make string_result err (field code (const i64 12)))))
+      (do))
+    (if (not (bytes.store_u64_le count_h (const u64 0) (const u64 0)))
+      (do
+        (call sb_free out)
+        (bytes.free count_h)
+        (return
+          (make string_result err (field code (const i64 12)))))
+      (do))
+    (let st (call walk_impl root "" (const u32 0) max_depth
+               max_entries on_error out count_h))
+    (if (ne st (const i64 0))
+      (do
+        (call sb_free out)
+        (bytes.free count_h)
+        (return (make string_result err (field code st))))
+      (do))
+    (let data (call sb_finish out))
+    (call sb_free out)
+    (bytes.free count_h)
+    (return (make string_result ok (field value data))))
+
+  (fn walk_entries_result
+    (doc "bounded recursive walk with abort-on-error policy; kind<TAB>relative-path lines")
+    (params (root string) (max_depth u32) (max_entries u32))
+    (ret string_result) (effects io alloc)
+    (return (call walk_entries_policy_result root max_depth max_entries
+              (call walk_error_abort))))
+
+  (fn walk_entries_skip_result
+    (doc "bounded recursive walk skipping unreadable child entries/subtrees; kind<TAB>relative-path lines")
+    (params (root string) (max_depth u32) (max_entries u32))
+    (ret string_result) (effects io alloc)
+    (return (call walk_entries_policy_result root max_depth max_entries
+              (call walk_error_skip))))
+
+  (fn walk_entries_policy_or
+    (doc "bounded recursive walk with explicit error policy; fallback on error")
+    (params (root string) (max_depth u32) (max_entries u32) (on_error u32)
+            (fallback string))
+    (ret string) (effects io alloc)
+    (return (match (call walk_entries_policy_result root max_depth
+                       max_entries on_error)
+      (ok v) v
+      (err e) fallback)))
+
+  (fn walk_entries_or
+    (doc "bounded recursive walk (abort policy) kind<TAB>path lines, or fallback on error")
+    (params (root string) (max_depth u32) (max_entries u32) (fallback string))
+    (ret string) (effects io alloc)
+    (return (call walk_entries_policy_or root max_depth max_entries
+              (call walk_error_abort) fallback)))
+
+  (fn walk_entries
+    (doc "bounded recursive walk (abort policy) kind<TAB>path lines; empty string on error")
+    (params (root string) (max_depth u32) (max_entries u32))
+    (ret string) (effects io alloc)
+    (return (call walk_entries_or root max_depth max_entries "")))
+
+  (fn walk_entries_skip_or
+    (doc "bounded recursive walk (skip child errors) kind<TAB>path lines, or fallback on error")
+    (params (root string) (max_depth u32) (max_entries u32) (fallback string))
+    (ret string) (effects io alloc)
+    (return (match (call walk_entries_skip_result root max_depth max_entries)
+      (ok v) v
+      (err e) fallback)))
+
+  ; ---------------------------------------------------------------------------
+  ; Glob filtering over a bounded walk
+  ; ---------------------------------------------------------------------------
+
+  (fn line_after_tab
+    (private)
+    (params (line string)) (ret string) (effects)
+    (let tab (str.find line "\t" (const u64 0)))
+    (if (eq tab (const u64 18446744073709551615))
+      (do (return line))
+      (do))
+    (let start (add tab (const u64 1)))
+    (return (str.slice line start (sub (str.len line) start))))
+
+  (fn glob_filter_result
+    (private)
+    (params (lines string) (pattern string)) (ret string_result) (effects alloc)
+    (let n (str.len lines))
+    (if (eq n (const u64 0))
+      (do (return (make string_result ok (field value ""))))
+      (do))
+    (let out (call sb_new (const u64 256)))
+    (if (le out (const i64 0))
+      (do
+        (return
+          (make string_result err (field code (const i64 12)))))
+      (do))
+    (let pos (const u64 0))
+    (let cont (const bool true))
+    (let idx (const u64 0))
+    (let end (const u64 0))
+    (let line "")
+    (let rel "")
+    (let first (const bool true))
+    (let failed (const i64 0))
+    (while (and cont (and (eq failed (const i64 0)) (lt pos n))) (do
+      (set idx (str.find lines "\n" pos))
+      (if (eq idx (const u64 18446744073709551615))
+        (do
+          (set end n)
+          (set cont (const bool false)))
+        (do
+          (set end idx)))
+      (set line (str.slice lines pos (sub end pos)))
+      (set rel (call line_after_tab line))
+      (if (and (ne (str.len line) (const u64 0))
+               (call path_glob_match_path pattern rel))
+        (do
+          (if (not (call list_append out first rel))
+            (do (set failed (const i64 12)))
+            (do))
+          (set first (const bool false)))
+        (do))
+      (if (and cont (eq failed (const i64 0)))
+        (do (set pos (add end (const u64 1))))
+        (do))))
+    (if (ne failed (const i64 0))
+      (do
+        (call sb_free out)
+        (return (make string_result err (field code failed))))
+      (do))
+    (let data (call sb_finish out))
+    (call sb_free out)
+    (return (make string_result ok (field value data))))
+
+  (fn glob_result
+    (doc "bounded walk filtered by a path glob (path.glob_match_path, ** segments supported) returning matched relative paths in deterministic DFS pre-order")
+    (params (root string) (pattern string) (max_depth u32) (max_entries u32))
+    (ret string_result) (effects io alloc)
+    (let pe (call path_error pattern))
+    (if (ne pe (const i64 0))
+      (do (return (make string_result err (field code pe))))
+      (do))
+    (let wr (call walk_entries_result root max_depth max_entries))
+    (return (match wr
+      (ok lines) (call glob_filter_result lines pattern)
+      (err e) (make string_result err (field code e)))))
+
+  (fn glob_or
+    (doc "glob-filtered bounded walk relative paths, or fallback on error")
+    (params (root string) (pattern string) (max_depth u32) (max_entries u32)
+            (fallback string))
+    (ret string) (effects io alloc)
+    (return (match (call glob_result root pattern max_depth max_entries)
+      (ok v) v
+      (err e) fallback)))
+
+  (fn glob
+    (doc "glob-filtered bounded walk relative paths; empty string on error")
+    (params (root string) (pattern string) (max_depth u32) (max_entries u32))
+    (ret string) (effects io alloc)
+    (return (call glob_or root pattern max_depth max_entries "")))
+
+  ; ---------------------------------------------------------------------------
+  ; Secure temporary files and directories
+  ; ---------------------------------------------------------------------------
+
+  (fn prefix_error
+    (private)
+    (params (prefix string)) (ret i64) (effects)
+    (let n (str.len prefix))
+    (if (gt n (const u64 64)) (do (return (const i64 22))) (do))
+    (let i (const u64 0))
+    (let bad (const bool false))
+    (while (and (not bad) (lt i n)) (do
+      (let c (str.byte_at prefix i))
+      (if (or (eq c (const u8 0)) (eq c (const u8 47)))
+        (do (set bad (const bool true)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (if bad (do (return (const i64 22))) (do))
+    (return (const i64 0)))
+
+  (fn mix64_priv
+    (private)
+    (params (x u64)) (ret u64) (effects)
+    (let z (add x (const u64 11400714819323198485)))
+    (set z (mul (bxor z (shr z (const u64 30)))
+                (const u64 13787848793156543929)))
+    (set z (mul (bxor z (shr z (const u64 27)))
+                (const u64 10723151780598845931)))
+    (return (bxor z (shr z (const u64 31)))))
+
+  (fn hex_byte
+    (private)
+    (params (b u8)) (ret string) (effects alloc)
+    (let hex "0123456789abcdef")
+    (let hi (shr (cast wrap u64 b) (const u64 4)))
+    (let lo (band (cast wrap u64 b) (const u64 15)))
+    (let a (str.slice hex hi (const u64 1)))
+    (let c (str.slice hex lo (const u64 1)))
+    (return (str.concat a c)))
+
+  (fn random_token
+    (private)
+    (params (attempt u64)) (ret string) (effects io alloc)
+    (let raw (crypto.random_bytes_or (const u64 8) ""))
+    (if (eq (str.len raw) (const u64 8))
+      (do
+        (let out "")
+        (let i (const u64 0))
+        (while (lt i (const u64 8)) (do
+          (set out (str.concat out
+                      (call hex_byte (str.byte_at raw i))))
+          (set i (add i (const u64 1)))))
+        (return out))
+      (do))
+    (let t (time.monotonic_ns))
+    (let p (cast wrap u64 (process.pid)))
+    (let seed (bxor t (mul p (const u64 1099511628211))))
+    (set seed (add seed (mul (add attempt (const u64 1))
+                             (const u64 11400714819323198485))))
+    (let x (call mix64_priv seed))
+    (let out2 "")
+    (let j (const u64 0))
+    (while (lt j (const u64 8)) (do
+      (let shift (mul (sub (const u64 7) j) (const u64 8)))
+      (set out2 (str.concat out2
+                   (call hex_byte
+                     (cast wrap u8 (band (shr x shift) (const u64 255))))))
+      (set j (add j (const u64 1)))))
+    (return out2))
+
+  (fn temp_dir_result
+    (doc "create a unique directory under base_dir named prefix+16 hex chars with mode 0700 (mkdir + chmod 0700, up to 128 retries); returns absolute or joined path in string_result")
+    (params (base_dir string) (prefix string)) (ret string_result) (effects io alloc)
+    (let be (call path_error base_dir))
+    (if (ne be (const i64 0))
+      (do (return (make string_result err (field code be))))
+      (do))
+    (let pre (call prefix_error prefix))
+    (if (ne pre (const i64 0))
+      (do (return (make string_result err (field code pre))))
+      (do))
+    (let attempt (const u64 0))
+    (let cont (const bool true))
+    (let done (const bool false))
+    (let last_err (const i64 5))
+    (let result_path "")
+    (while (and cont (lt attempt (const u64 128))) (do
+      (let token (call random_token attempt))
+      (let name (str.concat prefix token))
+      (let cand (call path_join base_dir name))
+      (let cpe (call path_error cand))
+      (if (ne cpe (const i64 0))
+        (do
+          (set last_err cpe)
+          (set cont (const bool false)))
+        (do
+          (if (call os_mkdir cand (const u32 448))
+            (do
+              (if (file.chmod cand (const u32 448))
+                (do
+                  (set result_path cand)
+                  (set done (const bool true))
+                  (set cont (const bool false)))
+                (do
+                  (let ce (call errno_or (const i64 5)))
+                  (let ru (call os_rmdir cand))
+                  (drop ru)
+                  (set last_err ce)
+                  (set cont (const bool false)))))
+            (do
+              (let oe (file.last_error))
+              (if (eq oe (const i64 17))
+                (do
+                  (set last_err (const i64 17))
+                  (set attempt (add attempt (const u64 1))))
+                (do
+                  (set last_err
+                    (select (gt oe (const i64 0)) oe (const i64 5)))
+                  (set cont (const bool false))))))))))
+    (if done
+      (do
+        (return
+          (make string_result ok (field value result_path))))
+      (do))
+    (return (make string_result err (field code last_err))))
+
+  (fn temp_dir_or
+    (doc "create a secure temporary directory under base_dir, or fallback on error")
+    (params (base_dir string) (prefix string) (fallback string))
+    (ret string) (effects io alloc)
+    (return (match (call temp_dir_result base_dir prefix)
+      (ok v) v
+      (err e) fallback)))
+
+  (fn temp_file_impl
+    (private)
+    (params (dir string) (prefix string) (content string) (do_write bool))
+    (ret string_result) (effects io alloc)
+    (let de (call path_error dir))
+    (if (ne de (const i64 0))
+      (do (return (make string_result err (field code de))))
+      (do))
+    (let pre (call prefix_error prefix))
+    (if (ne pre (const i64 0))
+      (do (return (make string_result err (field code pre))))
+      (do))
+    (let attempt (const u64 0))
+    (let cont (const bool true))
+    (let done (const bool false))
+    (let last_err (const i64 5))
+    (let result_path "")
+    (while (and cont (lt attempt (const u64 128))) (do
+      (let token (call random_token attempt))
+      (let name (str.concat prefix token))
+      (let cand (call path_join dir name))
+      (let cpe (call path_error cand))
+      (if (ne cpe (const i64 0))
+        (do
+          (set last_err cpe)
+          (set cont (const bool false)))
+        (do
+          (let fd (file.open cand "wx"))
+          (if (lt fd (const i64 0))
+            (do
+              (let oe (file.last_error))
+              (if (eq oe (const i64 17))
+                (do
+                  (set last_err (const i64 17))
+                  (set attempt (add attempt (const u64 1))))
+                (do
+                  (set last_err
+                    (select (gt oe (const i64 0)) oe (const i64 5)))
+                  (set cont (const bool false)))))
+            (do
+              (if (not (file.chmod cand (const u32 384)))
+                (do
+                  (let ce (call errno_or (const i64 5)))
+                  (let cl0 (file.close fd))
+                  (drop cl0)
+                  (let ul0 (call os_unlink cand))
+                  (drop ul0)
+                  (set last_err ce)
+                  (set cont (const bool false)))
+                (do
+                  (let werr (const i64 0))
+                  (if do_write
+                    (do
+                      (let total (str.len content))
+                      (let off (const u64 0))
+                      (while (and (eq werr (const i64 0)) (lt off total)) (do
+                        (let chunk
+                          (select (eq off (const u64 0))
+                            content
+                            (str.slice content off (sub total off))))
+                        (let w (file.write fd chunk))
+                        (if (le w (const i64 0))
+                          (do (set werr (call errno_or (const i64 5))))
+                          (do
+                            (set off (add off (cast wrap u64 w))))))))
+                    (do))
+                  (if (eq werr (const i64 0))
+                    (do
+                      (if do_write
+                        (do
+                          (let fr (file.flush fd))
+                          (if (ne fr (const i64 0))
+                            (do (set werr (call errno_or (const i64 5))))
+                            (do)))
+                        (do)))
+                    (do))
+                  (let cr (file.close fd))
+                  (if (and (eq werr (const i64 0))
+                           (ne cr (const i64 0)))
+                    (do (set werr (call errno_or (const i64 5))))
+                    (do))
+                  (if (ne werr (const i64 0))
+                    (do
+                      (let ul1 (call os_unlink cand))
+                      (drop ul1)
+                      (set last_err werr)
+                      (set cont (const bool false)))
+                    (do
+                      (set result_path cand)
+                      (set done (const bool true))
+                      (set cont (const bool false))))))))))))
+    (if done
+      (do
+        (return
+          (make string_result ok (field value result_path))))
+      (do))
+    (return (make string_result err (field code last_err))))
+
+  (fn temp_file_result
+    (doc "create an empty unique file (fopen mode wx exclusive, chmod 0600) under dir; returns path in string_result")
+    (params (dir string) (prefix string)) (ret string_result) (effects io alloc)
+    (return (call temp_file_impl dir prefix "" (const bool false))))
+
+  (fn temp_file_or
+    (doc "create an empty secure temporary file under dir, or fallback on error")
+    (params (dir string) (prefix string) (fallback string)) (ret string) (effects io alloc)
+    (return (match (call temp_file_result dir prefix)
+      (ok v) v
+      (err e) fallback)))
+
+  (fn temp_file_write_result
+    (doc "create a unique file (fopen mode wx exclusive, chmod 0600), write content, flush and close; removes the file on failure; returns path in string_result")
+    (params (dir string) (prefix string) (content string)) (ret string_result) (effects io alloc)
+    (return (call temp_file_impl dir prefix content (const bool true))))
+
+  (fn temp_file_write_or
+    (doc "create and write a secure temporary file under dir, or fallback on error")
+    (params (dir string) (prefix string) (content string) (fallback string))
+    (ret string) (effects io alloc)
+    (return (match (call temp_file_write_result dir prefix content)
+      (ok v) v
+      (err e) fallback)))
+
+  ; ---------------------------------------------------------------------------
+  ; Recursive removal without following symlinks
+  ; ---------------------------------------------------------------------------
+
+  (fn remove_tree_impl
+    (private)
+    (params (path string)) (ret i64) (effects io alloc)
+    (let k (file.kind path))
+    (if (eq k (const i64 0))
+      (do (return (call errno_or (const i64 2))))
+      (do))
+    (if (ne k (const i64 2))
+      (do
+        (if (not (call os_unlink path))
+          (do (return (call errno_or (const i64 5))))
+          (do))
+        (return (const i64 0)))
+      (do))
+    (let names (file.list_dir_or path "/"))
+    (if (str.eq names "/")
+      (do (return (call errno_or (const i64 5))))
+      (do))
+    (let n (str.len names))
+    (let pos (const u64 0))
+    (let cont (const bool true))
+    (let idx (const u64 0))
+    (let end (const u64 0))
+    (let name "")
+    (let child "")
+    (let failed (const i64 0))
+    (while (and cont (and (eq failed (const i64 0)) (lt pos n))) (do
+      (set idx (str.find names "\n" pos))
+      (if (eq idx (const u64 18446744073709551615))
+        (do
+          (set end n)
+          (set cont (const bool false)))
+        (do
+          (set end idx)))
+      (set name (str.slice names pos (sub end pos)))
+      (if (ne (str.len name) (const u64 0))
+        (do
+          (set child (call path_join path name))
+          (let cpe (call path_error child))
+          (if (ne cpe (const i64 0))
+            (do (set failed cpe))
+            (do
+              (let sub (call remove_tree_impl child))
+              (if (ne sub (const i64 0))
+                (do (set failed sub))
+                (do)))))
+        (do))
+      (if (and cont (eq failed (const i64 0)))
+        (do (set pos (add end (const u64 1))))
+        (do))))
+    (if (ne failed (const i64 0))
+      (do (return failed))
+      (do))
+    (if (not (call os_rmdir path))
+      (do (return (call errno_or (const i64 5))))
+      (do))
+    (return (const i64 0)))
+
+  (fn remove_tree_result
+    (doc "recursively remove a file, symlink or directory tree (symlinks are unlinked, never followed); refuses root / and current/parent-relative escape targets; bool_result true or errno")
+    (params (path string)) (ret bool_result) (effects io alloc)
+    (let pe (call path_error path))
+    (if (ne pe (const i64 0))
+      (do (return (make bool_result err (field code pe))))
+      (do))
+    (let np (call path_normalize_or path ""))
+    (let bad (or (or (eq (str.len np) (const u64 0))
+                     (or (str.eq np "/") (str.eq np ".")))
+                 (or (str.eq np "..")
+                     (and (ge (str.len np) (const u64 3))
+                          (str.eq (str.slice np (const u64 0) (const u64 3)) "../")))))
+    (if bad
+      (do (return (make bool_result err (field code (const i64 22)))))
+      (do))
+    (let st (call remove_tree_impl path))
+    (if (ne st (const i64 0))
+      (do (return (make bool_result err (field code st))))
+      (do))
+    (return (make bool_result ok (field value (const bool true)))))
+
+  (fn remove_tree
+    (doc "recursively remove a file, symlink or directory tree without following symlinks; false on error")
+    (params (path string)) (ret bool) (effects io alloc)
+    (return (match (call remove_tree_result path)
+      (ok v) v
+      (err e) (const bool false))))
 
 )

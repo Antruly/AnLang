@@ -538,4 +538,312 @@
       (set i (add i (const u64 1)))))
     (if abs (do (return (str.concat "/" out))) (do))
     (return out))
+
+  ; ---------------------------------------------------------------------------
+  ; Safe lexical joins and path-glob matching
+  ; ---------------------------------------------------------------------------
+
+  (fn path_has_nul
+    (private)
+    (params (s string)) (ret bool) (effects)
+    (let n (str.len s))
+    (let i (const u64 0))
+    (let bad (const bool false))
+    (while (and (not bad) (lt i n)) (do
+      (if (eq (str.byte_at s i) (const u8 0))
+        (do (set bad (const bool true)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (return bad))
+
+  (fn join_normalized_or
+    (doc "lexically join base and relative component then normalize; return fallback for empty/NUL inputs or an absolute component")
+    (params (a string) (b string) (fallback string)) (ret string) (effects alloc)
+    (if (eq (str.len a) (const u64 0)) (do (return fallback)) (do))
+    (if (eq (str.len b) (const u64 0)) (do (return fallback)) (do))
+    (if (or (call path_has_nul a) (call path_has_nul b))
+      (do (return fallback))
+      (do))
+    (if (eq (str.byte_at b (const u64 0)) (const u8 47))
+      (do (return fallback))
+      (do))
+    (return (call normalize_or (call join a b) fallback)))
+
+  (fn is_confined_relative
+    (doc "return true when path is non-empty, NUL-free, relative and lexically stays at or below its base (no leading .. escape)")
+    (params (p string)) (ret bool) (effects alloc)
+    (if (eq (str.len p) (const u64 0)) (do (return (const bool false))) (do))
+    (if (call path_has_nul p) (do (return (const bool false))) (do))
+    (if (eq (str.byte_at p (const u64 0)) (const u8 47))
+      (do (return (const bool false)))
+      (do))
+    (let np (call normalize_or p ""))
+    (if (eq (str.len np) (const u64 0)) (do (return (const bool false))) (do))
+    (if (str.eq np "..") (do (return (const bool false))) (do))
+    (if (and (ge (str.len np) (const u64 3))
+             (str.eq (str.slice np (const u64 0) (const u64 3)) "../"))
+      (do (return (const bool false)))
+      (do))
+    (return (const bool true)))
+
+  (fn join_confined_or
+    (doc "lexically join base and a confined relative path, normalize, and verify the result stays inside base; return fallback on escape, absolute rel, NUL or invalid input")
+    (params (base string) (rel string) (fallback string)) (ret string) (effects alloc)
+    (if (eq (str.len base) (const u64 0)) (do (return fallback)) (do))
+    (if (call path_has_nul base) (do (return fallback)) (do))
+    (if (not (call is_confined_relative rel)) (do (return fallback)) (do))
+    (let nb (call normalize_or base ""))
+    (if (eq (str.len nb) (const u64 0)) (do (return fallback)) (do))
+    (let nj (call normalize_or (call join base rel) ""))
+    (if (eq (str.len nj) (const u64 0)) (do (return fallback)) (do))
+    (if (not (call is_subpath nb nj)) (do (return fallback)) (do))
+    (return nj))
+
+  (fn glob_cls_end
+    (private)
+    (params (pat string) (start u64)) (ret u64) (effects)
+    (let n (str.len pat))
+    (let j (add start (const u64 1)))
+    (if (and (lt j n)
+             (or (eq (str.byte_at pat j) (const u8 33))
+                 (eq (str.byte_at pat j) (const u8 94))))
+      (do (set j (add j (const u64 1))))
+      (do))
+    (if (and (lt j n) (eq (str.byte_at pat j) (const u8 93)))
+      (do (set j (add j (const u64 1))))
+      (do))
+    (let k j)
+    (let done (const bool false))
+    (while (and (not done) (lt k n)) (do
+      (if (eq (str.byte_at pat k) (const u8 93))
+        (do (set done (const bool true)))
+        (do (set k (add k (const u64 1)))))))
+    (if done (do (return (add k (const u64 1)))) (do))
+    (return (const u64 18446744073709551615)))
+
+  (fn glob_cls_match
+    (private)
+    (params (pat string) (start u64) (end u64) (c u8)) (ret bool) (effects)
+    (let close (sub end (const u64 1)))
+    (let j (add start (const u64 1)))
+    (let neg (const bool false))
+    (if (lt j close)
+      (do
+        (if (or (eq (str.byte_at pat j) (const u8 33))
+                (eq (str.byte_at pat j) (const u8 94)))
+          (do
+            (set neg (const bool true))
+            (set j (add j (const u64 1))))
+          (do)))
+      (do))
+    (let hit (const bool false))
+    (if (and (lt j close) (eq (str.byte_at pat j) (const u8 93)))
+      (do
+        (if (eq c (const u8 93)) (do (set hit (const bool true))) (do))
+        (set j (add j (const u64 1))))
+      (do))
+    (while (lt j close) (do
+      (if (and (eq (str.byte_at pat j) (const u8 92))
+               (lt (add j (const u64 1)) close))
+        (do
+          (if (eq c (str.byte_at pat (add j (const u64 1))))
+            (do (set hit (const bool true)))
+            (do))
+          (set j (add j (const u64 2))))
+        (do
+          (if (and (lt (add j (const u64 2)) close)
+                   (eq (str.byte_at pat (add j (const u64 1))) (const u8 45)))
+            (do
+              (let lo (str.byte_at pat j))
+              (let hi (str.byte_at pat (add j (const u64 2))))
+              (if (and (le lo hi) (and (ge c lo) (le c hi)))
+                (do (set hit (const bool true)))
+                (do))
+              (set j (add j (const u64 3))))
+            (do
+              (if (eq c (str.byte_at pat j))
+                (do (set hit (const bool true)))
+                (do))
+              (set j (add j (const u64 1)))))))))
+    (if neg (do (return (not hit))) (do))
+    (return hit))
+
+  (fn glob_seg_count
+    (private)
+    (params (s string)) (ret u64) (effects)
+    (let n (str.len s))
+    (if (eq n (const u64 0)) (do (return (const u64 1))) (do))
+    (let i (const u64 0))
+    (let count (const u64 1))
+    (while (lt i n) (do
+      (if (eq (str.byte_at s i) (const u8 47))
+        (do (set count (add count (const u64 1))))
+        (do))
+      (set i (add i (const u64 1)))))
+    (return count))
+
+  (fn glob_seg_at
+    (private)
+    (params (s string) (index u64)) (ret string) (effects)
+    (let n (str.len s))
+    (if (eq n (const u64 0))
+      (do
+        (if (eq index (const u64 0)) (do (return "")) (do))
+        (return ""))
+      (do))
+    (let pos (const u64 0))
+    (let part (const u64 0))
+    (let idx (const u64 0))
+    (let end (const u64 0))
+    (let done (const bool false))
+    (let res "")
+    (while (not done) (do
+      (set idx (str.find s "/" pos))
+      (if (eq idx (const u64 18446744073709551615))
+        (do (set end n) (set done (const bool true)))
+        (do (set end idx)))
+      (if (eq part index)
+        (do
+          (set res (str.slice s pos (sub end pos)))
+          (set done (const bool true)))
+        (do
+          (if (eq idx (const u64 18446744073709551615))
+            (do (set done (const bool true)))
+            (do
+              (set pos (add idx (const u64 1)))
+              (set part (add part (const u64 1)))))))))
+    (return res))
+
+  (fn glob_seg_match
+    (private)
+    (params (pat string) (name string)) (ret bool) (effects)
+    (let pn (str.len pat))
+    (let nn (str.len name))
+    (let pi (const u64 0))
+    (let ni (const u64 0))
+    (let star (const u64 18446744073709551615))
+    (let star_ni (const u64 0))
+    (let cont (const bool true))
+    (let pc (const u8 0))
+    (let nc (const u8 0))
+    (let npi (const u64 0))
+    (let ok (const bool false))
+    (while (and cont (lt ni nn)) (do
+      (if (lt pi pn)
+        (do
+          (set pc (str.byte_at pat pi))
+          (if (eq pc (const u8 42))
+            (do
+              (set star pi)
+              (set star_ni ni)
+              (set pi (add pi (const u64 1))))
+            (do
+              (set nc (str.byte_at name ni))
+              (set ok (const bool false))
+              (set npi (add pi (const u64 1)))
+              (if (eq pc (const u8 63))
+                (do (set ok (const bool true)))
+                (do
+                  (if (eq pc (const u8 91))
+                    (do
+                      (let ce (call glob_cls_end pat pi))
+                      (if (eq ce (const u64 18446744073709551615))
+                        (do
+                          (if (eq nc (const u8 91))
+                            (do (set ok (const bool true)))
+                            (do)))
+                        (do
+                          (if (call glob_cls_match pat pi ce nc)
+                            (do
+                              (set ok (const bool true))
+                              (set npi ce))
+                            (do)))))
+                    (do
+                      (if (eq pc (const u8 92))
+                        (do
+                          (if (lt (add pi (const u64 1)) pn)
+                            (do
+                              (set npi (add pi (const u64 2)))
+                              (if (eq nc (str.byte_at pat (add pi (const u64 1))))
+                                (do (set ok (const bool true)))
+                                (do)))
+                            (do
+                              (if (eq nc (const u8 92))
+                                (do (set ok (const bool true)))
+                                (do)))))
+                        (do
+                          (if (eq nc pc)
+                            (do (set ok (const bool true)))
+                            (do))))))))
+              (if ok
+                (do
+                  (set pi npi)
+                  (set ni (add ni (const u64 1))))
+                (do
+                  (if (eq star (const u64 18446744073709551615))
+                    (do (set cont (const bool false)))
+                    (do
+                      (set star_ni (add star_ni (const u64 1)))
+                      (set ni star_ni)
+                      (set pi (add star (const u64 1))))))))))
+        (do
+          (if (eq star (const u64 18446744073709551615))
+            (do (set cont (const bool false)))
+            (do
+              (set star_ni (add star_ni (const u64 1)))
+              (set ni star_ni)
+              (set pi (add star (const u64 1)))))))))
+    (if (not cont) (do (return (const bool false))) (do))
+    (while (and (lt pi pn) (eq (str.byte_at pat pi) (const u8 42))) (do
+      (set pi (add pi (const u64 1)))))
+    (return (eq pi pn)))
+
+  (fn glob_match_path
+    (doc "match a byte path against a slash-separated glob pattern; segments support *, ?, [abc]/[a-z]/[!...] classes and \\ escapes, and a whole segment ** matches zero or more path segments; NUL bytes never match")
+    (params (pattern string) (path string)) (ret bool) (effects alloc)
+    (if (or (call path_has_nul pattern) (call path_has_nul path))
+      (do (return (const bool false)))
+      (do))
+    (let pcount (call glob_seg_count pattern))
+    (let scount (call glob_seg_count path))
+    (let pi (const u64 0))
+    (let si (const u64 0))
+    (let star_pi (const u64 18446744073709551615))
+    (let star_si (const u64 0))
+    (let cont (const bool true))
+    (let pseg "")
+    (let sseg "")
+    (while (and cont (lt si scount)) (do
+      (if (lt pi pcount)
+        (do
+          (set pseg (call glob_seg_at pattern pi))
+          (if (str.eq pseg "**")
+            (do
+              (set star_pi pi)
+              (set star_si si)
+              (set pi (add pi (const u64 1))))
+            (do
+              (set sseg (call glob_seg_at path si))
+              (if (call glob_seg_match pseg sseg)
+                (do
+                  (set pi (add pi (const u64 1)))
+                  (set si (add si (const u64 1))))
+                (do
+                  (if (eq star_pi (const u64 18446744073709551615))
+                    (do (set cont (const bool false)))
+                    (do
+                      (set star_si (add star_si (const u64 1)))
+                      (set si star_si)
+                      (set pi (add star_pi (const u64 1))))))))))
+        (do
+          (if (eq star_pi (const u64 18446744073709551615))
+            (do (set cont (const bool false)))
+            (do
+              (set star_si (add star_si (const u64 1)))
+              (set si star_si)
+              (set pi (add star_pi (const u64 1)))))))))
+    (if (not cont) (do (return (const bool false))) (do))
+    (while (and (lt pi pcount) (str.eq (call glob_seg_at pattern pi) "**")) (do
+      (set pi (add pi (const u64 1)))))
+    (return (eq pi pcount)))
 )
