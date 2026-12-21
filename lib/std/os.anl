@@ -76,6 +76,16 @@
     (params (fd i64) (data string)) (ret i64) (effects io)
     (return (os.write fd data)))
 
+  (fn read_into
+    (doc "single read(2) into caller bytes handle h[off..off+len), retrying EINTR, len capped at 16 MiB; validates handle then range (EINVAL), returns 0 without syscall for len 0, then -1/EBADF for fd < 0; returns bytes read, 0 at EOF, or -1 on error with errno preserved; logical bytes length is unchanged")
+    (params (fd i64) (h i64) (off u64) (len u64)) (ret i64) (effects io)
+    (return (os.read_into fd h off len)))
+
+  (fn write_from
+    (doc "write h[off..off+len) using write(2), retrying EINTR; validates handle then range (EINVAL), returns 0 without syscall for len 0, then -1/EBADF for fd < 0; returns bytes written (possibly partial on EAGAIN) or -1 on hard error with errno preserved")
+    (params (fd i64) (h i64) (off u64) (len u64)) (ret i64) (effects io)
+    (return (os.write_from fd h off len)))
+
   (fn file_open_read
     (doc "open path read-only with O_CLOEXEC; returns fd or -1")
     (params (path string)) (ret i64) (effects io)
@@ -135,6 +145,16 @@
     (doc "single recv(2) up to min(max_len, 16 MiB), retrying EINTR; returns empty string on EOF, EAGAIN, or error (errno preserved)")
     (params (fd i64) (max_len u64)) (ret string) (effects io)
     (return (os.recv fd max_len)))
+
+  (fn recv_into
+    (doc "single recv(2) into caller bytes handle h[off..off+len), retrying EINTR, len capped at 16 MiB; validates handle then range (EINVAL), returns 0 without syscall for len 0, then -1/EBADF for fd < 0; returns bytes received, 0 at EOF, or -1 on error (EAGAIN sets errno) with errno preserved; logical bytes length is unchanged")
+    (params (fd i64) (h i64) (off u64) (len u64)) (ret i64) (effects io)
+    (return (os.recv_into fd h off len)))
+
+  (fn send_from
+    (doc "send h[off..off+len) using send(2) with MSG_NOSIGNAL, retrying EINTR; validates handle then range (EINVAL), returns 0 without syscall for len 0, then -1/EBADF for fd < 0; returns bytes sent (possibly partial on EAGAIN) or -1 on hard error with errno preserved")
+    (params (fd i64) (h i64) (off u64) (len u64)) (ret i64) (effects io)
+    (return (os.send_from fd h off len)))
 
   (fn local_port
     (doc "local IPv4 port in host byte order from getsockname; returns -1 on error")
