@@ -202,10 +202,16 @@
     (return (call codepoint_at s off)))
 
   (fn char_slice
-    (doc "slice by codepoint start and count, returning valid UTF-8 bytes")
+    (doc "slice by codepoint start and count, returning valid UTF-8 bytes; out-of-range or overflowing indices are clamped")
     (params (s string) (start u64) (count u64)) (ret string) (effects alloc)
+    (let n (str.len s))
     (let a (call char_offset s start))
-    (let b (call char_offset s (add start count)))
+    (if (ge a n) (do (return "")) (do))
+    (let b a)
+    (let k (const u64 0))
+    (while (and (lt b n) (lt k count)) (do
+      (set b (call next_index s b))
+      (set k (add k (const u64 1)))))
     (return (str.slice s a (sub b a))))
 
   (fn utf16le_encode
