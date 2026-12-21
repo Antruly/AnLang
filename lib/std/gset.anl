@@ -2,11 +2,13 @@
   (module std.gset)
 
   ; std.gset: pure-AnLang generic open-addressing hash set GSet<K>
-  ; (gap plan 12(f2b2) remaining containers; implementation stage A; spec
+  ; (gap plan 12(f2b2) remaining containers; implementation stage A+B; spec
   ; frozen in docs/GENERIC_SET.md sections 3 through 6, 8, 9 and 10).
   ; GSet<K> is a linear struct holding the bytes handle buf i64 plus
   ; len u64, cap u64, stride u32 and flags u32. GSetInsert<K> is a linear
-  ; struct carrying the updated set plus ok bool and inserted bool.
+  ; struct carrying the updated set plus ok bool and inserted bool, and
+  ; GSetRemove<K> is a linear struct carrying the updated set plus
+  ; ok bool and removed bool.
   ; The bytes buffer has a 48-byte header: magic u64@0
   ; (7454413357118914561, 0x6773657400000001), cap u64@8, len u64@16,
   ; tombs u64@24, stride u32@32, flags u32@36 and reserved u64@40
@@ -31,13 +33,20 @@
   ; Stage A provides the fixed-capacity core API: new/len_h/capacity_h/
   ; len/capacity/contains/contains_h/insert/free plus the layout,
   ; validation, stride read/write, mixing and probing helpers.
-  ; insert validates the header and struct snapshot, probes for an
-  ; existing key (returning ok=true, inserted=false without writes), and
-  ; for a new key fails with ok=false, inserted=false leaving the buffer
-  ; byte-identical when (len + tombs) * 10 >= cap * 7 or probing finds no
-  ; usable slot; otherwise it stores the key then state 1 (state last)
-  ; and updates tombs (on tombstone reuse) and len. No growth, rehash or
-  ; remove/clear exist in stage A.
+  ; Stage B adds GSetRemove<K> plus remove/clear/rehash, the internal
+  ; rehash_buf helper, 70% load growth with cap doubling and
+  ; same-capacity tombstone compression. insert validates the header and
+  ; struct snapshot, performs the load check first: when
+  ; (len + tombs) * 10 >= cap * 7 it doubles capacity if len * 10 >=
+  ; cap * 7 (failing at cap == max_cap) or compacts tombstones at the
+  ; same capacity otherwise, then probes for an existing key or insertion
+  ; slot, returns ok=true, inserted=false without writes when the key
+  ; already exists, or stores the key then state 1 (state last) and
+  ; updates tombs (on tombstone reuse) and len. remove marks a hit slot
+  ; as a tombstone and never shrinks; clear zeroes all slots while
+  ; preserving cap/stride/flags/magic; rehash builds a new buffer at a
+  ; requested power-of-two capacity, releases the old buffer only on
+  ; success and leaves the old buffer byte-identical on failure.
   ; Value APIs consume GSet<K> and key exactly once on every path and
   ; never drop/cast/const hash or eq.
   ; Every function that touches bytes declares (effects alloc).
@@ -55,6 +64,12 @@
     (field set (GSet K))
     (field ok bool)
     (field inserted bool))
+
+  (type struct GSetRemove
+    (type-params (K))
+    (field set (GSet K))
+    (field ok bool)
+    (field removed bool))
 
   (fn max_cap
     (doc "maximum slot capacity")
@@ -308,6 +323,104 @@
       (do))
     (return (bytes.store_u32_le h off (const u32 1))))
 
+  (fn rehash_buf
+    (private)
+    (doc "build a new buffer at new_cap copying only live state 1 entries, freeing the old buffer only after full success; returns 0 on invalid arguments or failure leaving the old buffer byte-identical")
+    (type-params (K))
+    (params
+      (h i64)
+      (new_cap u64)
+      (hash (fn (params K) (ret u64) (effects)))
+      (eq (fn (params K K) (ret bool) (effects))))
+    (ret i64) (effects alloc)
+    (if (not (call (inst valid K) h))
+      (do (return (const i64 0)))
+      (do))
+    (if (lt new_cap (const u64 8))
+      (do (return (const i64 0)))
+      (do))
+    (if (gt new_cap (call max_cap))
+      (do (return (const i64 0)))
+      (do))
+    (if (ne (band new_cap (sub new_cap (const u64 1))) (const u64 0))
+      (do (return (const i64 0)))
+      (do))
+    (let total (add (call header_len) (mul new_cap (call slot_size))))
+    (let nh (bytes.new total))
+    (if (le nh (const i64 0))
+      (do (return (const i64 0)))
+      (do))
+    (if (not (bytes.set_len nh total))
+      (do (bytes.free nh) (return (const i64 0)))
+      (do))
+    (let oldst (bytes.load_u32_le h (const u64 32) (const u64 0)))
+    (let s1 (bytes.store_u64_le nh (const u64 0) (call magic)))
+    (let s2 (bytes.store_u64_le nh (const u64 8) new_cap))
+    (let s3 (bytes.store_u64_le nh (const u64 16) (const u64 0)))
+    (let s4 (bytes.store_u64_le nh (const u64 24) (const u64 0)))
+    (let s5 (bytes.store_u32_le nh (const u64 32) (cast wrap u32 oldst)))
+    (let s6 (bytes.store_u32_le nh (const u64 36) (const u32 0)))
+    (let s7 (bytes.store_u64_le nh (const u64 40) (const u64 0)))
+    (if (not (and (and (and s1 s2) (and s3 s4))
+                  (and s5 (and s6 s7))))
+      (do (bytes.free nh) (return (const i64 0)))
+      (do))
+    (let old_cap (bytes.load_u64_le h (const u64 8) (const u64 0)))
+    (let i (const u64 0))
+    (let count (const u64 0))
+    (let ok (const bool true))
+    (let slot (const u64 0))
+    (let nslot (const u64 0))
+    (let j (const u64 0))
+    (let found (const bool false))
+    (while (and ok (lt i old_cap)) (do
+      (let old_off (call slot_off i))
+      (let st (bytes.load_u32_le h old_off (const u64 0)))
+      (if (eq st (const u64 1))
+        (do
+          (let k (call (inst load_key K) h (add old_off (const u64 8))))
+          (let hv (call.fn hash k))
+          (drop k)
+          (set nslot (call probe_start hv new_cap))
+          (set j (const u64 0))
+          (set found (const bool false))
+          (while (and (not found) (lt j new_cap)) (do
+            (let noff (call slot_off nslot))
+            (let nst (bytes.load_u32_le nh noff (const u64 0)))
+            (if (eq nst (const u64 0))
+              (do
+                (set slot nslot)
+                (set found (const bool true)))
+              (do
+                (set nslot
+                  (band (add nslot (const u64 1))
+                    (sub new_cap (const u64 1))))
+                (set j (add j (const u64 1)))))))
+          (if (not found)
+            (do (set ok (const bool false)))
+            (do
+              (let noff2 (call slot_off slot))
+              (let kv
+                (bytes.load_u64_le h (add old_off (const u64 8))
+                  (const u64 0)))
+              (let c1 (bytes.store_u64_le nh (add noff2 (const u64 8)) kv))
+              (let c2 (bytes.store_u32_le nh noff2 (const u32 1)))
+              (if (not (and c1 c2))
+                (do (set ok (const bool false)))
+                (do (set count (add count (const u64 1))))))))
+        (do))
+      (set i (add i (const u64 1)))))
+    (if (not ok)
+      (do (bytes.free nh) (return (const i64 0)))
+      (do))
+    (let h1 (bytes.store_u64_le nh (const u64 16) count))
+    (let h2 (bytes.store_u64_le nh (const u64 24) (const u64 0)))
+    (if (not (and h1 h2))
+      (do (bytes.free nh) (return (const i64 0)))
+      (do))
+    (bytes.free h)
+    (return nh))
+
   (fn new
     (doc "create an empty GSet<K> with initial capacity 8 and a zeroed 176-byte buffer; all-zero sentinel on unsupported stride or failure")
     (type-params (K))
@@ -434,7 +547,7 @@
     (return (ne slot vcap)))
 
   (fn insert
-    (doc "insert key into a fixed-capacity set returning GSetInsert<K>; validates the header and struct snapshot, returns ok=true, inserted=false without writes when the key already exists, and fails with ok=false, inserted=false leaving the buffer byte-identical when the set is at 70% occupancy or has no usable slot")
+    (doc "insert key returning GSetInsert<K>; validates the header and struct snapshot, performs the 70% load check first (doubling capacity when live keys reach 70%, compacting tombstones at the same capacity otherwise, failing at max_cap with the buffer byte-identical), then probes for an existing key or insertion slot; returns ok=true, inserted=false without writes when the key already exists, or updates the set on a new key")
     (type-params (K))
     (params
       (v (GSet K))
@@ -499,14 +612,33 @@
     (let cap (bytes.load_u64_le h (const u64 8) (const u64 0)))
     (let cnt (bytes.load_u64_le h (const u64 16) (const u64 0)))
     (let tombs (bytes.load_u64_le h (const u64 24) (const u64 0)))
-    (let hv (call.fn hash key))
-    (let slot
-      (call (inst find_insert_slot K) h cap hv key eq))
-    (if (lt slot cap)
+    (if (ge (mul (add cnt tombs) (const u64 10))
+            (mul cap (const u64 7)))
       (do
-        (let off (call slot_off slot))
-        (let st (bytes.load_u32_le h off (const u64 0)))
-        (if (eq st (const u64 1))
+        (let nh (const i64 0))
+        (if (ge (mul cnt (const u64 10)) (mul cap (const u64 7)))
+          (do
+            (if (ge cap (call max_cap))
+              (do
+                (drop key)
+                (return
+                  (make (GSetInsert K)
+                    (field set
+                      (make (GSet K)
+                        (field buf h)
+                        (field len cnt)
+                        (field cap cap)
+                        (field stride vstride)
+                        (field flags vflags)))
+                    (field ok (const bool false))
+                    (field inserted (const bool false)))))
+              (do))
+            (set nh
+              (call (inst rehash_buf K) h (mul cap (const u64 2))
+                hash eq)))
+          (do
+            (set nh (call (inst rehash_buf K) h cap hash eq))))
+        (if (le nh (const i64 0))
           (do
             (drop key)
             (return
@@ -518,26 +650,17 @@
                     (field cap cap)
                     (field stride vstride)
                     (field flags vflags)))
-                (field ok (const bool true))
+                (field ok (const bool false))
                 (field inserted (const bool false)))))
-          (do)))
+          (do))
+        (set h nh)
+        (set cap (bytes.load_u64_le h (const u64 8) (const u64 0)))
+        (set cnt (bytes.load_u64_le h (const u64 16) (const u64 0)))
+        (set tombs (bytes.load_u64_le h (const u64 24) (const u64 0))))
       (do))
-    (if (ge (mul (add cnt tombs) (const u64 10))
-            (mul cap (const u64 7)))
-      (do
-        (drop key)
-        (return
-          (make (GSetInsert K)
-            (field set
-              (make (GSet K)
-                (field buf h)
-                (field len cnt)
-                (field cap cap)
-                (field stride vstride)
-                (field flags vflags)))
-            (field ok (const bool false))
-            (field inserted (const bool false)))))
-      (do))
+    (let hv (call.fn hash key))
+    (let slot
+      (call (inst find_insert_slot K) h cap hv key eq))
     (if (eq slot cap)
       (do
         (drop key)
@@ -553,8 +676,23 @@
             (field ok (const bool false))
             (field inserted (const bool false)))))
       (do))
-    (let off2 (call slot_off slot))
-    (let st2 (bytes.load_u32_le h off2 (const u64 0)))
+    (let off (call slot_off slot))
+    (let st (bytes.load_u32_le h off (const u64 0)))
+    (if (eq st (const u64 1))
+      (do
+        (drop key)
+        (return
+          (make (GSetInsert K)
+            (field set
+              (make (GSet K)
+                (field buf h)
+                (field len cnt)
+                (field cap cap)
+                (field stride vstride)
+                (field flags vflags)))
+            (field ok (const bool true))
+            (field inserted (const bool false)))))
+      (do))
     (if (not (call (inst store_slot K) h slot key))
       (do
         (return
@@ -571,7 +709,7 @@
       (do))
     (let nlen (add cnt (const u64 1)))
     (let ntomb
-      (if (and (eq st2 (const u64 2)) (gt tombs (const u64 0)))
+      (if (and (eq st (const u64 2)) (gt tombs (const u64 0)))
         (sub tombs (const u64 1))
         tombs))
     (if (ne ntomb tombs)
@@ -616,6 +754,238 @@
             (field flags vflags)))
         (field ok (const bool true))
         (field inserted (const bool true)))))
+
+  (fn remove
+    (doc "remove key by marking its live slot as a tombstone, decrementing len with saturation and incrementing tombs; returns GSetRemove<K> with the updated set on hit, the input set unchanged on miss, and ok=false with the input set unchanged for invalid or mismatched headers; never shrinks capacity")
+    (type-params (K))
+    (params
+      (v (GSet K))
+      (key K)
+      (hash (fn (params K) (ret u64) (effects)))
+      (eq (fn (params K K) (ret bool) (effects))))
+    (ret (GSetRemove K))
+    (effects alloc)
+    (let h (get v buf))
+    (let vlen (get v len))
+    (let vcap (get v cap))
+    (let vstride (get v stride))
+    (let vflags (get v flags))
+    (if (not (call (inst valid K) h))
+      (do
+        (drop key)
+        (return
+          (make (GSetRemove K)
+            (field set v)
+            (field ok (const bool false))
+            (field removed (const bool false)))))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 16) (const u64 0)) vlen)
+      (do
+        (drop key)
+        (return
+          (make (GSetRemove K)
+            (field set v)
+            (field ok (const bool false))
+            (field removed (const bool false)))))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 8) (const u64 0)) vcap)
+      (do
+        (drop key)
+        (return
+          (make (GSetRemove K)
+            (field set v)
+            (field ok (const bool false))
+            (field removed (const bool false)))))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 32) (const u64 0))
+            (cast wrap u64 vstride))
+      (do
+        (drop key)
+        (return
+          (make (GSetRemove K)
+            (field set v)
+            (field ok (const bool false))
+            (field removed (const bool false)))))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 36) (const u64 0))
+            (cast wrap u64 vflags))
+      (do
+        (drop key)
+        (return
+          (make (GSetRemove K)
+            (field set v)
+            (field ok (const bool false))
+            (field removed (const bool false)))))
+      (do))
+    (let cnt (bytes.load_u64_le h (const u64 16) (const u64 0)))
+    (let tombs (bytes.load_u64_le h (const u64 24) (const u64 0)))
+    (let hv (call.fn hash key))
+    (let slot (call (inst find_slot K) h vcap hv key eq))
+    (if (eq slot vcap)
+      (do
+        (drop key)
+        (return
+          (make (GSetRemove K)
+            (field set v)
+            (field ok (const bool true))
+            (field removed (const bool false)))))
+      (do))
+    (let off (call slot_off slot))
+    (if (not (bytes.store_u32_le h off (const u32 2)))
+      (do
+        (drop key)
+        (return
+          (make (GSetRemove K)
+            (field set v)
+            (field ok (const bool false))
+            (field removed (const bool false)))))
+      (do))
+    (let nlen
+      (if (gt cnt (const u64 0))
+        (sub cnt (const u64 1))
+        (const u64 0)))
+    (let ntomb
+      (if (lt tombs vcap)
+        (add tombs (const u64 1))
+        vcap))
+    (let s1 (bytes.store_u64_le h (const u64 24) ntomb))
+    (let s2 (bytes.store_u64_le h (const u64 16) nlen))
+    (if (not (and s1 s2))
+      (do
+        (drop key)
+        (return
+          (make (GSetRemove K)
+            (field set v)
+            (field ok (const bool false))
+            (field removed (const bool false)))))
+      (do))
+    (drop key)
+    (drop v)
+    (return
+      (make (GSetRemove K)
+        (field set
+          (make (GSet K)
+            (field buf h)
+            (field len nlen)
+            (field cap vcap)
+            (field stride vstride)
+            (field flags vflags)))
+        (field ok (const bool true))
+        (field removed (const bool true)))))
+
+  (fn clear
+    (doc "zero all slots and reset len and tombs to 0 while preserving magic, cap, stride and flags; returns the input set unchanged for invalid or mismatched headers")
+    (type-params (K))
+    (params (v (GSet K))) (ret (GSet K)) (effects alloc)
+    (let h (get v buf))
+    (let vlen (get v len))
+    (let vcap (get v cap))
+    (let vstride (get v stride))
+    (let vflags (get v flags))
+    (if (not (call (inst valid K) h))
+      (do (return v))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 16) (const u64 0)) vlen)
+      (do (return v))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 8) (const u64 0)) vcap)
+      (do (return v))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 32) (const u64 0))
+            (cast wrap u64 vstride))
+      (do (return v))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 36) (const u64 0))
+            (cast wrap u64 vflags))
+      (do (return v))
+      (do))
+    (let w0 (bytes.load_u64_le h (const u64 0) (const u64 0)))
+    (let w1 (bytes.load_u64_le h (const u64 8) (const u64 0)))
+    (let w4 (bytes.load_u64_le h (const u64 32) (const u64 0)))
+    (let w5 (bytes.load_u64_le h (const u64 40) (const u64 0)))
+    (if (not (bytes.set_len h (const u64 0)))
+      (do (return v))
+      (do))
+    (let total (add (call header_len) (mul vcap (call slot_size))))
+    (if (not (bytes.set_len h total))
+      (do (return v))
+      (do))
+    (let s1 (bytes.store_u64_le h (const u64 0) w0))
+    (let s2 (bytes.store_u64_le h (const u64 8) w1))
+    (let s3 (bytes.store_u64_le h (const u64 16) (const u64 0)))
+    (let s4 (bytes.store_u64_le h (const u64 24) (const u64 0)))
+    (let s5 (bytes.store_u64_le h (const u64 32) w4))
+    (let s6 (bytes.store_u64_le h (const u64 40) w5))
+    (if (not (and (and (and s1 s2) (and s3 s4)) (and s5 s6)))
+      (do (return v))
+      (do))
+    (drop v)
+    (return
+      (make (GSet K)
+        (field buf h)
+        (field len (const u64 0))
+        (field cap vcap)
+        (field stride vstride)
+        (field flags vflags))))
+
+  (fn rehash
+    (doc "rebuild the set into a new buffer at the requested power-of-two capacity in [8, max_cap] when new_cap >= len, releasing the old buffer only on success and returning the input set byte-identically unchanged on invalid arguments or rehash failure; does not call eq")
+    (type-params (K))
+    (params
+      (v (GSet K))
+      (new_cap u64)
+      (hash (fn (params K) (ret u64) (effects)))
+      (eq (fn (params K K) (ret bool) (effects))))
+    (ret (GSet K))
+    (effects alloc)
+    (let h (get v buf))
+    (let vlen (get v len))
+    (let vcap (get v cap))
+    (let vstride (get v stride))
+    (let vflags (get v flags))
+    (if (not (call (inst valid K) h))
+      (do (return v))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 16) (const u64 0)) vlen)
+      (do (return v))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 8) (const u64 0)) vcap)
+      (do (return v))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 32) (const u64 0))
+            (cast wrap u64 vstride))
+      (do (return v))
+      (do))
+    (if (ne (bytes.load_u32_le h (const u64 36) (const u64 0))
+            (cast wrap u64 vflags))
+      (do (return v))
+      (do))
+    (if (lt new_cap (const u64 8))
+      (do (return v))
+      (do))
+    (if (gt new_cap (call max_cap))
+      (do (return v))
+      (do))
+    (if (ne (band new_cap (sub new_cap (const u64 1)))
+            (const u64 0))
+      (do (return v))
+      (do))
+    (if (lt new_cap vlen)
+      (do (return v))
+      (do))
+    (let nh (call (inst rehash_buf K) h new_cap hash eq))
+    (if (le nh (const i64 0))
+      (do (return v))
+      (do))
+    (drop v)
+    (let nlen (bytes.load_u64_le nh (const u64 16) (const u64 0)))
+    (return
+      (make (GSet K)
+        (field buf nh)
+        (field len nlen)
+        (field cap new_cap)
+        (field stride vstride)
+        (field flags vflags))))
 
   (fn free
     (doc "release the set backing buffer once when valid; invalid handles are a safe no-op")
