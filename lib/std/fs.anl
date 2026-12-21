@@ -7,7 +7,8 @@
       (normalize_or path_normalize_or)
       (is_subpath path_is_subpath)
       (join path_join)
-      (glob_match_path path_glob_match_path)))
+      (glob_match_path path_glob_match_path)
+      (dirname path_dirname)))
   (import "os.anl"
     (only
       (mkdir os_mkdir)
@@ -16,7 +17,38 @@
       (rename os_rename)
       (symlink os_symlink)
       (stat_size os_stat_size)
-      (set_errno os_set_errno)))
+      (file_open_read os_file_open_read)
+      (file_open_append os_file_open_append)
+      (file_open_rw os_file_open_rw)
+      (file_open_exclusive os_file_open_exclusive)
+      (file_open_dir os_file_open_dir)
+      (pread os_pread)
+      (pwrite os_pwrite)
+      (truncate os_truncate)
+      (ftruncate os_ftruncate)
+      (fsync os_fsync)
+      (fdatasync os_fdatasync)
+      (chmod os_chmod)
+      (fchmod os_fchmod)
+      (chown os_chown)
+      (fchown os_fchown)
+      (flock os_flock)
+      (fcntl_lock os_fcntl_lock)
+      (fd_close os_fd_close)
+      (read os_read)
+      (write os_write)
+      (set_errno os_set_errno)
+      (errno os_errno)
+      (flock_sh os_flock_sh)
+      (flock_ex os_flock_ex)
+      (flock_nb os_flock_nb)
+      (flock_un os_flock_un)
+      (f_getlk os_f_getlk)
+      (f_setlk os_f_setlk)
+      (f_setlkw os_f_setlkw)
+      (f_rdlck os_f_rdlck)
+      (f_wrclk os_f_wrclk)
+      (f_unlck os_f_unlck)))
   (import "sync.anl"
     (only
       (order_acquire sync_order_acquire)
@@ -2783,5 +2815,418 @@
     (if (gt result (const i64 0))
       (do (bytes.free result)) (do))
     (return (const bool true)))
+
+  ; ---------------------------------------------------------------------------
+  ; Random access, durability, permissions, locking and atomic replace (Issue #13)
+  ; ---------------------------------------------------------------------------
+
+  (fn open_rw
+    (doc "open a raw OS fd for reading and writing, creating with mode 0644 when missing and never truncating; returns fd or -1")
+    (params (path string)) (ret i64) (effects io)
+    (return (call os_file_open_rw path)))
+
+  (fn open_exclusive
+    (doc "create a new file exclusively (mode & 07777) and return a raw write-only OS fd, or -1 with errno preserved (EEXIST if present)")
+    (params (path string) (mode u32)) (ret i64) (effects io)
+    (return (call os_file_open_exclusive path mode)))
+
+  (fn open_dir
+    (doc "open a directory as a raw OS fd suitable for sync_dir/fsync; returns fd or -1 (ENOTDIR for non-directories)")
+    (params (path string)) (ret i64) (effects io)
+    (return (call os_file_open_dir path)))
+
+  (fn open_append_raw
+    (doc "open a raw OS fd for write-only create/append (O_APPEND, mode 0644); returns fd or -1")
+    (params (path string)) (ret i64) (effects io)
+    (return (call os_file_open_append path)))
+
+  (fn close_fd
+    (doc "close a raw OS fd; false on invalid fd or close error (errno preserved)")
+    (params (fd i64)) (ret bool) (effects io)
+    (return (call os_fd_close fd)))
+
+  (fn read_fd
+    (doc "single non-positional read from a raw OS fd up to max_len bytes; empty on EOF/error (errno preserved)")
+    (params (fd i64) (max_len u64)) (ret string) (effects io)
+    (return (call os_read fd max_len)))
+
+  (fn write_fd
+    (doc "write all data to a raw OS fd via write(2); returns bytes written or -1 (errno preserved)")
+    (params (fd i64) (data string)) (ret i64) (effects io)
+    (return (call os_write fd data)))
+
+  (fn append_fd
+    (doc "write data to a raw OS fd opened with open_append_raw; O_APPEND makes each write append atomically; returns bytes written or -1")
+    (params (fd i64) (data string)) (ret i64) (effects io)
+    (return (call os_write fd data)))
+
+  (fn pread
+    (doc "positional read from raw fd at offset up to min(max_len, 16 MiB) without moving the file offset; empty on EOF or error (errno preserved)")
+    (params (fd i64) (offset i64) (max_len u64)) (ret string) (effects io)
+    (return (call os_pread fd offset max_len)))
+
+  (fn pwrite
+    (doc "positional write of all data to raw fd at offset without moving the file offset; returns bytes written or -1 (errno preserved)")
+    (params (fd i64) (offset i64) (data string)) (ret i64) (effects io)
+    (return (call os_pwrite fd offset data)))
+
+  (fn open_rw_result
+    (doc "open raw read-write fd with errno result and path validation")
+    (params (path string)) (ret i64_result) (effects io alloc)
+    (let pe (call path_error path))
+    (if (ne pe (const i64 0))
+      (do (return (make i64_result err (field code pe)))) (do))
+    (let fd (call os_file_open_rw path))
+    (if (lt fd (const i64 0))
+      (do (return (make i64_result err (field code (call errno_or (const i64 5)))))) (do))
+    (return (make i64_result ok (field value fd))))
+
+  (fn open_dir_result
+    (doc "open raw directory fd with errno result and path validation")
+    (params (path string)) (ret i64_result) (effects io alloc)
+    (let pe (call path_error path))
+    (if (ne pe (const i64 0))
+      (do (return (make i64_result err (field code pe)))) (do))
+    (let fd (call os_file_open_dir path))
+    (if (lt fd (const i64 0))
+      (do (return (make i64_result err (field code (call errno_or (const i64 5)))))) (do))
+    (return (make i64_result ok (field value fd))))
+
+  (fn open_exclusive_result
+    (doc "create new file exclusively with errno result and path validation")
+    (params (path string) (mode u32)) (ret i64_result) (effects io alloc)
+    (let pe (call path_error path))
+    (if (ne pe (const i64 0))
+      (do (return (make i64_result err (field code pe)))) (do))
+    (let fd (call os_file_open_exclusive path mode))
+    (if (lt fd (const i64 0))
+      (do (return (make i64_result err (field code (call errno_or (const i64 5)))))) (do))
+    (return (make i64_result ok (field value fd))))
+
+  (fn pread_result
+    (doc "positional read with string_result; distinguishes EOF (ok empty) from errors using errno")
+    (params (fd i64) (offset i64) (max_len u64)) (ret string_result) (effects io alloc)
+    (if (lt offset (const i64 0))
+      (do (return (make string_result err (field code (const i64 22))))) (do))
+    (let old (call os_set_errno (const i64 0)))
+    (drop old)
+    (let data (call os_pread fd offset max_len))
+    (if (eq (str.len data) (const u64 0))
+      (do
+        (let e (call os_errno))
+        (if (gt e (const i64 0))
+          (do (return (make string_result err (field code e))))
+          (do)))
+      (do))
+    (return (make string_result ok (field value data))))
+
+  (fn pwrite_result
+    (doc "positional write with i64_result (bytes written or errno)")
+    (params (fd i64) (offset i64) (data string)) (ret i64_result) (effects io alloc)
+    (if (lt offset (const i64 0))
+      (do (return (make i64_result err (field code (const i64 22))))) (do))
+    (let n (call os_pwrite fd offset data))
+    (if (lt n (const i64 0))
+      (do (return (make i64_result err (field code (call errno_or (const i64 5)))))) (do))
+    (return (make i64_result ok (field value n))))
+
+  (fn truncate
+    (doc "truncate or extend path to length bytes; true on success, false with errno preserved")
+    (params (path string) (length i64)) (ret bool) (effects io)
+    (return (call os_truncate path length)))
+
+  (fn truncate_result
+    (doc "truncate path with errno result and path validation")
+    (params (path string) (length i64)) (ret bool_result) (effects io alloc)
+    (let pe (call path_error path))
+    (if (ne pe (const i64 0))
+      (do (return (make bool_result err (field code pe)))) (do))
+    (if (lt length (const i64 0))
+      (do (return (make bool_result err (field code (const i64 22))))) (do))
+    (if (call os_truncate path length)
+      (do (return (make bool_result ok (field value (const bool true))))) (do))
+    (return (make bool_result err (field code (call errno_or (const i64 5))))))
+
+  (fn ftruncate
+    (doc "truncate or extend open raw fd to length bytes; true on success, false with errno preserved")
+    (params (fd i64) (length i64)) (ret bool) (effects io)
+    (return (call os_ftruncate fd length)))
+
+  (fn ftruncate_result
+    (doc "ftruncate with errno result")
+    (params (fd i64) (length i64)) (ret bool_result) (effects io alloc)
+    (if (lt length (const i64 0))
+      (do (return (make bool_result err (field code (const i64 22))))) (do))
+    (if (call os_ftruncate fd length)
+      (do (return (make bool_result ok (field value (const bool true))))) (do))
+    (return (make bool_result err (field code (call errno_or (const i64 5))))))
+
+  (fn fsync
+    (doc "flush file and metadata for raw fd to stable storage; true on success, false with errno preserved")
+    (params (fd i64)) (ret bool) (effects io)
+    (return (call os_fsync fd)))
+
+  (fn fsync_result
+    (doc "fsync with errno result")
+    (params (fd i64)) (ret bool_result) (effects io alloc)
+    (if (call os_fsync fd)
+      (do (return (make bool_result ok (field value (const bool true))))) (do))
+    (return (make bool_result err (field code (call errno_or (const i64 5))))))
+
+  (fn fdatasync
+    (doc "flush data required for readback for raw fd; true on success, false with errno preserved")
+    (params (fd i64)) (ret bool) (effects io)
+    (return (call os_fdatasync fd)))
+
+  (fn fdatasync_result
+    (doc "fdatasync with errno result")
+    (params (fd i64)) (ret bool_result) (effects io alloc)
+    (if (call os_fdatasync fd)
+      (do (return (make bool_result ok (field value (const bool true))))) (do))
+    (return (make bool_result err (field code (call errno_or (const i64 5))))))
+
+  (fn sync_dir_result
+    (doc "open directory, fsync it to persist directory entries, and close; errno result with path validation")
+    (params (path string)) (ret bool_result) (effects io alloc)
+    (let pe (call path_error path))
+    (if (ne pe (const i64 0))
+      (do (return (make bool_result err (field code pe)))) (do))
+    (let fd (call os_file_open_dir path))
+    (if (lt fd (const i64 0))
+      (do (return (make bool_result err (field code (call errno_or (const i64 5)))))) (do))
+    (let dok (call os_fsync fd))
+    (let dee (const i64 0))
+    (if (not dok)
+      (do (set dee (call errno_or (const i64 5)))) (do))
+    (let closed (call os_fd_close fd))
+    (let ce (const i64 0))
+    (if (not closed)
+      (do (set ce (call errno_or (const i64 5)))) (do))
+    (if (ne dee (const i64 0))
+      (do (return (make bool_result err (field code dee)))) (do))
+    (if (ne ce (const i64 0))
+      (do (return (make bool_result err (field code ce)))) (do))
+    (return (make bool_result ok (field value (const bool true)))))
+
+  (fn sync_dir
+    (doc "fsync a directory to persist create/rename/unlink entries; true on success")
+    (params (path string)) (ret bool) (effects io alloc)
+    (return (match (call sync_dir_result path)
+      (ok v) v
+      (err e) (const bool false))))
+
+  (fn fchmod
+    (doc "change permission bits on raw fd via fchmod(2); true on success, false with errno preserved")
+    (params (fd i64) (mode u32)) (ret bool) (effects io)
+    (return (call os_fchmod fd mode)))
+
+  (fn fchmod_result
+    (doc "fchmod with errno result")
+    (params (fd i64) (mode u32)) (ret bool_result) (effects io alloc)
+    (if (call os_fchmod fd mode)
+      (do (return (make bool_result ok (field value (const bool true))))) (do))
+    (return (make bool_result err (field code (call errno_or (const i64 5))))))
+
+  (fn chown
+    (doc "change owner/group at path via chown(2); -1 leaves field unchanged; true on success")
+    (params (path string) (uid i64) (gid i64)) (ret bool) (effects io)
+    (return (call os_chown path uid gid)))
+
+  (fn chown_result
+    (doc "chown with errno result and path validation")
+    (params (path string) (uid i64) (gid i64)) (ret bool_result) (effects io alloc)
+    (let pe (call path_error path))
+    (if (ne pe (const i64 0))
+      (do (return (make bool_result err (field code pe)))) (do))
+    (if (call os_chown path uid gid)
+      (do (return (make bool_result ok (field value (const bool true))))) (do))
+    (return (make bool_result err (field code (call errno_or (const i64 5))))))
+
+  (fn fchown
+    (doc "change owner/group on raw fd via fchown(2); -1 leaves field unchanged; true on success")
+    (params (fd i64) (uid i64) (gid i64)) (ret bool) (effects io)
+    (return (call os_fchown fd uid gid)))
+
+  (fn fchown_result
+    (doc "fchown with errno result")
+    (params (fd i64) (uid i64) (gid i64)) (ret bool_result) (effects io alloc)
+    (if (call os_fchown fd uid gid)
+      (do (return (make bool_result ok (field value (const bool true))))) (do))
+    (return (make bool_result err (field code (call errno_or (const i64 5))))))
+
+  (fn flock
+    (doc "BSD flock(2) on raw fd with op bits (flock_sh/flock_ex/flock_nb/flock_un); true on success, false with errno preserved")
+    (params (fd i64) (op u32)) (ret bool) (effects io)
+    (return (eq (call os_flock fd op) (const i64 0))))
+
+  (fn flock_result
+    (doc "BSD flock(2) with errno result")
+    (params (fd i64) (op u32)) (ret bool_result) (effects io alloc)
+    (if (eq (call os_flock fd op) (const i64 0))
+      (do (return (make bool_result ok (field value (const bool true))))) (do))
+    (return (make bool_result err (field code (call errno_or (const i64 5))))))
+
+  (fn flock_shared
+    (doc "acquire a shared BSD advisory lock on fd, optionally nonblocking")
+    (params (fd i64) (nonblock bool)) (ret bool) (effects io)
+    (let op (call os_flock_sh))
+    (if nonblock (do (set op (bor op (call os_flock_nb)))) (do))
+    (return (eq (call os_flock fd op) (const i64 0))))
+
+  (fn flock_exclusive
+    (doc "acquire an exclusive BSD advisory lock on fd, optionally nonblocking")
+    (params (fd i64) (nonblock bool)) (ret bool) (effects io)
+    (let op (call os_flock_ex))
+    (if nonblock (do (set op (bor op (call os_flock_nb)))) (do))
+    (return (eq (call os_flock fd op) (const i64 0))))
+
+  (fn flock_unlock
+    (doc "release BSD advisory lock on fd")
+    (params (fd i64)) (ret bool) (effects io)
+    (return (eq (call os_flock fd (call os_flock_un)) (const i64 0))))
+
+  (fn fcntl_lock
+    (doc "POSIX record lock via fcntl(F_SETLK/F_SETLKW/F_GETLK) with whence 0=SET; returns 0 on success, -1 with errno on failure, or for F_GETLK 0=no conflict/1=read conflict/2=write conflict")
+    (params (fd i64) (cmd u32) (kind u32) (start i64) (length i64)) (ret i64) (effects io)
+    (return (call os_fcntl_lock fd cmd kind (const u32 0) start length)))
+
+  (fn fcntl_lock_result
+    (doc "POSIX record lock with i64_result (raw fcntl_lock value or errno)")
+    (params (fd i64) (cmd u32) (kind u32) (start i64) (length i64)) (ret i64_result) (effects io alloc)
+    (let r (call os_fcntl_lock fd cmd kind (const u32 0) start length))
+    (if (lt r (const i64 0))
+      (do (return (make i64_result err (field code (call errno_or (const i64 5)))))) (do))
+    (return (make i64_result ok (field value r))))
+
+  (fn lock_shared
+    (doc "acquire a POSIX read record lock on [start, start+length) (length 0 = to EOF), blocking unless nonblock is true; false with errno on conflict")
+    (params (fd i64) (start i64) (length i64) (nonblock bool)) (ret bool) (effects io)
+    (let cmd (call os_f_setlkw))
+    (if nonblock (do (set cmd (call os_f_setlk))) (do))
+    (return (eq (call os_fcntl_lock fd cmd (call os_f_rdlck) (const u32 0) start length) (const i64 0))))
+
+  (fn lock_exclusive
+    (doc "acquire a POSIX write record lock on [start, start+length) (length 0 = to EOF), blocking unless nonblock is true; false with errno on conflict")
+    (params (fd i64) (start i64) (length i64) (nonblock bool)) (ret bool) (effects io)
+    (let cmd (call os_f_setlkw))
+    (if nonblock (do (set cmd (call os_f_setlk))) (do))
+    (return (eq (call os_fcntl_lock fd cmd (call os_f_wrclk) (const u32 0) start length) (const i64 0))))
+
+  (fn lock_unlock
+    (doc "release POSIX record locks on [start, start+length) (length 0 = to EOF)")
+    (params (fd i64) (start i64) (length i64)) (ret bool) (effects io)
+    (return (eq (call os_fcntl_lock fd (call os_f_setlk) (call os_f_unlck) (const u32 0) start length) (const i64 0))))
+
+  (fn lock_query
+    (doc "query POSIX record lock conflict for kind/range without acquiring; returns 0 none, 1 read conflict, 2 write conflict, or -1 with errno")
+    (params (fd i64) (kind u32) (start i64) (length i64)) (ret i64) (effects io)
+    (return (call os_fcntl_lock fd (call os_f_getlk) kind (const u32 0) start length)))
+
+  (fn atomic_write_try_priv
+    (private)
+    (params (path string) (dir string) (content string) (want i64) (mode u32) (cand string))
+    (ret i64) (effects io alloc)
+    (let cpe (call path_error cand))
+    (if (ne cpe (const i64 0)) (do (return cpe)) (do))
+    (let fd (call os_file_open_exclusive cand mode))
+    (if (lt fd (const i64 0))
+      (do
+        (let e (call errno_or (const i64 5)))
+        (if (eq e (const i64 17))
+          (do (return (const i64 -2)))
+          (do))
+        (return e))
+      (do))
+    (let w (call os_write fd content))
+    (if (ne w want)
+      (do
+        (let we (call errno_or (const i64 5)))
+        (let cl0 (call os_fd_close fd))
+        (drop cl0)
+        (let ul0 (call os_unlink cand))
+        (drop ul0)
+        (if (eq we (const i64 0))
+          (do (return (const i64 5)))
+          (do))
+        (return we))
+      (do))
+    (if (not (call os_fsync fd))
+      (do
+        (let fe (call errno_or (const i64 5)))
+        (let cl1 (call os_fd_close fd))
+        (drop cl1)
+        (let ul1 (call os_unlink cand))
+        (drop ul1)
+        (return fe))
+      (do))
+    (if (not (call os_fd_close fd))
+      (do
+        (let ce (call errno_or (const i64 5)))
+        (let ul2 (call os_unlink cand))
+        (drop ul2)
+        (return ce))
+      (do))
+    (if (not (call os_rename cand path))
+      (do
+        (let re (call errno_or (const i64 5)))
+        (let ul3 (call os_unlink cand))
+        (drop ul3)
+        (return re))
+      (do))
+    (let dfd (call os_file_open_dir dir))
+    (if (lt dfd (const i64 0))
+      (do (return (call errno_or (const i64 5)))) (do))
+    (let dok (call os_fsync dfd))
+    (let dee (const i64 0))
+    (if (not dok)
+      (do (set dee (call errno_or (const i64 5)))) (do))
+    (let dcl (call os_fd_close dfd))
+    (let dce (const i64 0))
+    (if (not dcl)
+      (do (set dce (call errno_or (const i64 5)))) (do))
+    (if (ne dee (const i64 0)) (do (return dee)) (do))
+    (if (ne dce (const i64 0)) (do (return dce)) (do))
+    (return (const i64 0)))
+
+  (fn atomic_write_impl_priv
+    (private)
+    (params (path string) (content string)) (ret i64) (effects io alloc)
+    (let pe (call path_error path))
+    (if (ne pe (const i64 0)) (do (return pe)) (do))
+    (let dir (call path_dirname path))
+    (let de (call path_error dir))
+    (if (ne de (const i64 0)) (do (return de)) (do))
+    (let mode (const u32 420))
+    (let om (file.mode path))
+    (if (ge om (const i64 0))
+      (do (set mode (cast wrap u32 (band om (const i64 4095))))) (do))
+    (let want (cast wrap i64 (str.len content)))
+    (let attempt (const u64 0))
+    (let cont (const bool true))
+    (let result (const i64 17))
+    (while (and cont (lt attempt (const u64 128))) (do
+      (let token (call random_token attempt))
+      (let name (str.concat ".anl-tmp-" token))
+      (let cand (call path_join dir name))
+      (let rc (call atomic_write_try_priv path dir content want mode cand))
+      (if (eq rc (const i64 -2))
+        (do (set attempt (add attempt (const u64 1))))
+        (do
+          (set result rc)
+          (set cont (const bool false))))))
+    (return result))
+
+  (fn atomic_write_result
+    (doc "atomically replace path with content: create unique temp in the same directory (exclusive create), write, fsync file, rename over path, fsync directory; returns bool_result (errno on failure, old path remains untouched until rename)")
+    (params (path string) (content string)) (ret bool_result) (effects io alloc)
+    (let rc (call atomic_write_impl_priv path content))
+    (if (eq rc (const i64 0))
+      (do (return (make bool_result ok (field value (const bool true))))) (do))
+    (return (make bool_result err (field code rc))))
+
+  (fn atomic_write
+    (doc "atomically replace path with content using temp file + fsync + rename + directory fsync; true on success")
+    (params (path string) (content string)) (ret bool) (effects io alloc)
+    (return (eq (call atomic_write_impl_priv path content) (const i64 0))))
 
 )

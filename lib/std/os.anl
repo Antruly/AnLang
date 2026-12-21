@@ -282,6 +282,81 @@
     (params (target string) (path string)) (ret bool) (effects io)
     (return (os.symlink target path)))
 
+  (fn file_open_rw
+    (doc "open path for read+write, creating with mode 0644 if missing and never truncating, with O_CLOEXEC; returns fd or -1 (errno preserved)")
+    (params (path string)) (ret i64) (effects io)
+    (return (os.file_open_rw path)))
+
+  (fn file_open_exclusive
+    (doc "open path exclusively for writing (create-new semantics, mode & 07777, O_CLOEXEC); returns fd or -1 with errno preserved (EEXIST when present)")
+    (params (path string) (mode u32)) (ret i64) (effects io)
+    (return (os.file_open_exclusive path mode)))
+
+  (fn file_open_dir
+    (doc "open directory path read-only with O_DIRECTORY and O_CLOEXEC for fsync/listing; returns fd or -1 (errno preserved; ENOTDIR for non-directories)")
+    (params (path string)) (ret i64) (effects io)
+    (return (os.file_open_dir path)))
+
+  (fn pread
+    (doc "positional read(2) from fd at offset up to min(max_len, 16 MiB), retrying EINTR without changing the file offset; returns bytes read, empty on EOF or error (errno preserved)")
+    (params (fd i64) (offset i64) (max_len u64)) (ret string) (effects io)
+    (return (os.pread fd offset max_len)))
+
+  (fn pwrite
+    (doc "positional write(2) of all data at offset without changing the file offset, retrying EINTR; returns bytes written or -1 with errno preserved (EINVAL for negative offset)")
+    (params (fd i64) (offset i64) (data string)) (ret i64) (effects io)
+    (return (os.pwrite fd offset data)))
+
+  (fn ftruncate
+    (doc "truncate/extend open fd to length bytes; true on success, false with errno preserved (EINVAL for negative length)")
+    (params (fd i64) (length i64)) (ret bool) (effects io)
+    (return (os.ftruncate fd length)))
+
+  (fn truncate
+    (doc "truncate/extend path to length bytes via truncate(2); true on success, false with errno preserved (EINVAL for negative length)")
+    (params (path string) (length i64)) (ret bool) (effects io)
+    (return (os.truncate path length)))
+
+  (fn fsync
+    (doc "flush file/data/metadata for fd to stable storage via fsync(2), retrying EINTR; true on success, false with errno preserved")
+    (params (fd i64)) (ret bool) (effects io)
+    (return (os.fsync fd)))
+
+  (fn fdatasync
+    (doc "flush file data required for readback via fdatasync(2), retrying EINTR; true on success, false with errno preserved")
+    (params (fd i64)) (ret bool) (effects io)
+    (return (os.fdatasync fd)))
+
+  (fn chmod
+    (doc "change permission bits at path (low 12 bits used); true on success, false with errno preserved")
+    (params (path string) (mode u32)) (ret bool) (effects io)
+    (return (os.chmod path mode)))
+
+  (fn fchmod
+    (doc "change permission bits on open fd via fchmod(2); true on success, false with errno preserved (ENOSYS on Windows)")
+    (params (fd i64) (mode u32)) (ret bool) (effects io)
+    (return (os.fchmod fd mode)))
+
+  (fn chown
+    (doc "change owner/group at path via chown(2); uid/gid -1 leaves the field unchanged; true on success, false with errno preserved (ENOSYS on Windows)")
+    (params (path string) (uid i64) (gid i64)) (ret bool) (effects io)
+    (return (os.chown path uid gid)))
+
+  (fn fchown
+    (doc "change owner/group on open fd via fchown(2); uid/gid -1 leaves the field unchanged; true on success, false with errno preserved (ENOSYS on Windows)")
+    (params (fd i64) (uid i64) (gid i64)) (ret bool) (effects io)
+    (return (os.fchown fd uid gid)))
+
+  (fn flock
+    (doc "BSD flock(2) on fd with op bits (flock_sh/flock_ex and flock_nb/flock_un); returns 0 on success or -1 with errno preserved (EWOULDBLOCK/EAGAIN on nonblocking conflict)")
+    (params (fd i64) (op u32)) (ret i64) (effects io)
+    (return (os.flock fd op)))
+
+  (fn fcntl_lock
+    (doc "POSIX record lock via fcntl(fd, cmd, struct flock): cmd f_getlk/f_setlk/f_setlkw, kind f_rdlck/f_wrclk/f_unlck, whence 0=SET/1=CUR/2=END; returns 0 on lock/unlock success, -1 with errno on failure, and for f_getlk returns 0=no conflict, 1=read lock conflict, 2=write lock conflict")
+    (params (fd i64) (cmd u32) (kind u32) (whence u32) (start i64) (len i64)) (ret i64) (effects io)
+    (return (os.fcntl_lock fd cmd kind whence start len)))
+
   (fn io_uring_setup
     (doc "Linux io_uring_setup syscall with params buffer address; returns ring fd or -1 with errno preserved (EINVAL when params_addr is 0, ENOSYS on non-Linux)")
     (params (entries u32) (params_addr u64)) (ret i64) (effects io)
@@ -585,4 +660,54 @@
   (fn f_dupfd_cloexec
     (doc "Linux F_DUPFD_CLOEXEC fcntl command")
     (params) (ret u32) (effects)
-    (return (const u32 1030))))
+    (return (const u32 1030)))
+
+  (fn flock_sh
+    (doc "flock LOCK_SH shared lock operation")
+    (params) (ret u32) (effects)
+    (return (const u32 1)))
+
+  (fn flock_ex
+    (doc "flock LOCK_EX exclusive lock operation")
+    (params) (ret u32) (effects)
+    (return (const u32 2)))
+
+  (fn flock_nb
+    (doc "flock LOCK_NB non-blocking flag (OR with flock_sh/flock_ex)")
+    (params) (ret u32) (effects)
+    (return (const u32 4)))
+
+  (fn flock_un
+    (doc "flock LOCK_UN unlock operation")
+    (params) (ret u32) (effects)
+    (return (const u32 8)))
+
+  (fn f_getlk
+    (doc "Linux F_GETLK fcntl record-lock query command")
+    (params) (ret u32) (effects)
+    (return (const u32 5)))
+
+  (fn f_setlk
+    (doc "Linux F_SETLK fcntl nonblocking record-lock command")
+    (params) (ret u32) (effects)
+    (return (const u32 6)))
+
+  (fn f_setlkw
+    (doc "Linux F_SETLKW fcntl blocking record-lock command")
+    (params) (ret u32) (effects)
+    (return (const u32 7)))
+
+  (fn f_rdlck
+    (doc "Linux F_RDLCK read-lock kind")
+    (params) (ret u32) (effects)
+    (return (const u32 0)))
+
+  (fn f_wrclk
+    (doc "Linux F_WRLCK write-lock kind")
+    (params) (ret u32) (effects)
+    (return (const u32 1)))
+
+  (fn f_unlck
+    (doc "Linux F_UNLCK unlock kind")
+    (params) (ret u32) (effects)
+    (return (const u32 2))))
