@@ -54,9 +54,19 @@
   ; idx <= len and 0 otherwise; iter_free<T> releases a valid iterator's
   ; bytes handle once and returns true, or returns false for an invalid
   ; handle without freeing. Iter and IterStep values are consumed exactly
-  ; once like the other generic structs. each/callbacks, borrow/ref element
-  ; accessors and further containers are intentionally left for later 12(f2b)
-  ; work.
+  ; once like the other generic structs.
+  ; Phase 12(f2b2) part 4d adds pure-AnLang callback APIs: each<T> consumes
+  ; a Vec<T>, a fallback and a pure Copy callback (fn (params T) (ret unit)
+  ; (effects)), invokes it on each element in ascending index order, ignores
+  ; the unit result and frees a valid buffer once; invalid vectors (zero
+  ; sentinel, header/field mismatch, buf <= 0, unsupported stride) do not
+  ; call the callback, read elements or free the buffer. fold<T, U> threads
+  ; an accumulator U through a pure callback (fn (params U T) (ret U)
+  ; (effects)) in ascending order, frees a valid buffer once and returns the
+  ; initial value for empty or invalid vectors. Callbacks must be pure
+  ; because v1 has exact effect matching; loops that need I/O or allocation
+  ; use iter/iter_next/iter_free. Borrow/ref element accessors and further
+  ; containers are intentionally left for later 12(f2b) work.
   ; Every function that touches bytes declares (effects alloc).
 
   (type struct Vec
@@ -547,5 +557,93 @@
         (return (const bool true)))
       (do))
     (return (const bool false)))
+
+  (fn each
+    (doc "consume a vector and invoke a pure callback on each element in ascending order; frees a valid buffer once")
+    (type-params (T))
+    (params
+      (v (Vec T))
+      (fallback T)
+      (f (fn (params T) (ret unit) (effects))))
+    (ret unit)
+    (effects alloc)
+    (let h (get v buf))
+    (let vlen (get v len))
+    (let vcap (get v cap))
+    (if (not (call (inst valid T) h))
+      (do
+        (drop fallback)
+        (drop v)
+        (return (const unit)))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 0) (const u64 0)) vcap)
+      (do
+        (drop fallback)
+        (drop v)
+        (return (const unit)))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 8) (const u64 0)) vlen)
+      (do
+        (drop fallback)
+        (drop v)
+        (return (const unit)))
+      (do))
+    (let i (const u64 0))
+    (while (lt i vlen)
+      (do
+        (let off (add (call header_len) (mul i (sizeof T))))
+        (let x (call (inst load_elem T) h off fallback))
+        (call.fn f x)
+        (drop x)
+        (set i (add i (const u64 1)))))
+    (bytes.free h)
+    (drop fallback)
+    (drop v)
+    (return (const unit)))
+
+  (fn fold
+    (doc "consume a vector and fold its elements in ascending order through a pure accumulator callback; frees a valid buffer once")
+    (type-params (T U))
+    (params
+      (v (Vec T))
+      (init U)
+      (fallback T)
+      (f (fn (params U T) (ret U) (effects))))
+    (ret U)
+    (effects alloc)
+    (let h (get v buf))
+    (let vlen (get v len))
+    (let vcap (get v cap))
+    (if (not (call (inst valid T) h))
+      (do
+        (drop fallback)
+        (drop v)
+        (return init))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 0) (const u64 0)) vcap)
+      (do
+        (drop fallback)
+        (drop v)
+        (return init))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 8) (const u64 0)) vlen)
+      (do
+        (drop fallback)
+        (drop v)
+        (return init))
+      (do))
+    (let acc init)
+    (let i (const u64 0))
+    (while (lt i vlen)
+      (do
+        (let off (add (call header_len) (mul i (sizeof T))))
+        (let x (call (inst load_elem T) h off fallback))
+        (set acc (call.fn f acc x))
+        (drop x)
+        (set i (add i (const u64 1)))))
+    (bytes.free h)
+    (drop fallback)
+    (drop v)
+    (return acc))
 
 )
