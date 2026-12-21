@@ -93,6 +93,72 @@
     (params (h i64) (max_len u64) (timeout_ms i64)) (ret string) (effects io alloc)
     (return (net.udp_recvfrom_or h max_len timeout_ms "")))
 
+  (fn unix_listen
+    (doc "bind/listen on a filesystem Unix-domain stream socket path; returns handle or 0 (errno preserved; path must fit sun_path; existing path fails EADDRINUSE; close unlinks the owned socket path)")
+    (params (path string) (backlog u32)) (ret i64) (effects io alloc)
+    (return (net.unix_listen path backlog)))
+
+  (fn unix_connect
+    (doc "connect a Unix-domain stream socket to a filesystem path with timeout_ms; returns handle or 0 on failure (errno preserved)")
+    (params (path string) (timeout_ms i64)) (ret i64) (effects io alloc)
+    (return (net.unix_connect path timeout_ms)))
+
+  (fn unix_accept
+    (doc "accept a connection from a Unix-domain listener (timeout_ms: <0 blocks, 0 polls, >0 waits ms); returns handle or 0")
+    (params (h i64) (timeout_ms i64)) (ret i64) (effects io alloc)
+    (return (net.unix_accept h timeout_ms)))
+
+  (fn unix_send
+    (doc "send string bytes on a Unix-domain stream or connected dgram handle; returns bytes sent or -1 on error")
+    (params (h i64) (data string) (timeout_ms i64)) (ret i64) (effects io alloc)
+    (return (net.send h data timeout_ms)))
+
+  (fn unix_recv_or
+    (doc "receive up to max_len bytes from a Unix-domain handle (cap 1 MiB); empty on EOF, fallback on error")
+    (params (h i64) (max_len u64) (timeout_ms i64) (fallback string)) (ret string) (effects io alloc)
+    (return (net.recv_or h max_len timeout_ms fallback)))
+
+  (fn unix_recv
+    (doc "receive up to max_len bytes from a Unix-domain handle; empty on EOF/error")
+    (params (h i64) (max_len u64) (timeout_ms i64)) (ret string) (effects io alloc)
+    (return (net.recv_or h max_len timeout_ms "")))
+
+  (fn unix_close
+    (doc "close a Unix-domain socket handle safely; a bound listener/dgram handle unlinks its owned socket path; forged/closed handles are safe no-ops")
+    (params (h i64)) (ret unit) (effects io alloc)
+    (net.close h)
+    (return (const unit)))
+
+  (fn unix_dgram_bind
+    (doc "bind a Unix-domain datagram socket to a filesystem path; returns handle or 0 (errno preserved; close unlinks the owned socket path)")
+    (params (path string)) (ret i64) (effects io alloc)
+    (return (net.unix_dgram_bind path)))
+
+  (fn unix_dgram_connect
+    (doc "create a connected Unix-domain datagram socket to a filesystem path; returns handle or 0 on failure (errno preserved)")
+    (params (path string)) (ret i64) (effects io alloc)
+    (return (net.unix_dgram_connect path)))
+
+  (fn unix_dgram_send_to
+    (doc "send a datagram from a Unix-domain dgram handle to an explicit filesystem path; returns bytes sent or -1 on error")
+    (params (h i64) (path string) (data string) (timeout_ms i64)) (ret i64) (effects io alloc)
+    (return (net.unix_dgram_send_to h path data timeout_ms)))
+
+  (fn unix_dgram_recvfrom_or
+    (doc "receive a Unix-domain datagram and remember the sender path; fallback on error/timeout")
+    (params (h i64) (max_len u64) (timeout_ms i64) (fallback string)) (ret string) (effects io alloc)
+    (return (net.udp_recvfrom_or h max_len timeout_ms fallback)))
+
+  (fn unix_dgram_recvfrom
+    (doc "receive a Unix-domain datagram and remember the sender path; empty on error/timeout")
+    (params (h i64) (max_len u64) (timeout_ms i64)) (ret string) (effects io alloc)
+    (return (net.udp_recvfrom_or h max_len timeout_ms "")))
+
+  (fn unix_dgram_send_last
+    (doc "reply to the last received Unix-domain datagram sender; returns bytes sent or -1")
+    (params (h i64) (data string) (timeout_ms i64)) (ret i64) (effects io alloc)
+    (return (net.udp_send_last h data timeout_ms)))
+
   (private)
   (fn ipv4_parse_range
     (params (s string) (end u64)) (ret i64) (effects alloc)
