@@ -442,6 +442,16 @@
     (params (iocp i64) (handle i64) (key u64)) (ret bool) (effects io)
     (return (os.iocp_associate iocp handle key)))
 
+  (fn iocp_post
+    (doc "iocp_post(iocp i64, key u64, bytes u64) -> bool (effects io): Windows: queue a completion packet via PostQueuedCompletionStatus(port, bytes, key, NULL) with lpOverlapped = NULL (collected by iocp_wait with token 0, event key = key, event bytes = bytes, status 0, event fd 0); bytes must fit in 32 bits (EINVAL otherwise); true on success, false with errno EBADF for invalid/stale iocp or mapped PostQueuedCompletionStatus error; ENOSYS on non-Windows")
+    (params (iocp i64) (key u64) (bytes u64)) (ret bool) (effects io)
+    (return (os.iocp_post iocp key bytes)))
+
+  (fn iocp_cancel
+    (doc "iocp_cancel(handle i64) -> bool (effects io): Windows: cancel all pending overlapped I/O on an AnLang socket/file handle via CancelIoEx(handle, NULL) (resolved through the runtime handle table); completions of canceled requests are queued with status ECANCELED (125); true when at least one request was canceled, false with errno EBADF for invalid/stale handle or mapped CancelIoEx error (ENOENT when no operation was pending); ENOSYS on non-Windows")
+    (params (handle i64)) (ret bool) (effects io)
+    (return (os.iocp_cancel handle)))
+
   (fn iocp_wait
     (doc "iocp_wait(iocp i64, timeout_ms i64) -> i64 (effects io): wait for completions into the per-thread fixed 64-entry buffer via GetQueuedCompletionStatusEx; timeout_ms -1 blocks, 0 polls, >0 waits that many ms (< -1 sets EINVAL); returns completion count (>0), 0 on timeout, or -1 with errno (EBADF invalid/stale iocp, mapped GetLastError/WSA error; ENOSYS on non-Windows); overlapped I/O operations are not yet implemented")
     (params (iocp i64) (timeout_ms i64)) (ret i64) (effects io)
