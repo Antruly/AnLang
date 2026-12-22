@@ -8,6 +8,8 @@ Entries are generated from conventional commit subjects.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-23
+
 ### Changed
 
 - AnLang CI stdlib job now also runs `make sanitize` (ASan + UBSan) after the
