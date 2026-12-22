@@ -10,6 +10,15 @@ Entries are generated from conventional commit subjects.
 
 ### Changed
 
+- Vendored additional official Unicode 16.0.0 reference data
+  (`UnicodeData-16.0.0.txt`, `EastAsianWidth-16.0.0.txt`,
+  `CompositionExclusions-16.0.0.txt`) under `scripts/ucd/` so compiler
+  Unicode normalization/case/line-break tests derive UCD 16.0.0 expectations
+  without depending on the host Python `unicodedata` version. Fixed
+  `docs/STDLIB.md` links to compiler-only documents (`RAW_MEMORY.md`,
+  `CONFORMANCE.md`, `ASYNC_ANIO_MIGRATION.md`, `WINDOWS.md`) to use absolute
+  AnLangCode GitHub URLs so the AnLang docs link check resolves in both
+  repositories.
 - `docs/STDLIB.md` now records that the stage 4 generic/blanket trait impl
   slice is implemented in the compiler (`make traits-generic-test`); standard
   library modules remain explicitly monomorphized and unchanged.
