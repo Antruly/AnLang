@@ -30,7 +30,7 @@
 
   (import "errno.anl"
     (only
-      ebadf einval enomem))
+      ebadf einval enomem enosys))
 
   (fn new
     (doc "create an async platform event loop (Linux epoll default, optional io_uring or anio provider); returns handle or 0")
@@ -204,6 +204,56 @@
       (do (call anio_loop_free loop))
       (do))
     (return (const unit)))
+
+  (fn wake_new
+    (doc "create a cross-thread wake/stop handle bound to loop (eventfd registered with epoll/io_uring); returns handle or 0 (errno=EBADF/EMFILE/ENOSYS)")
+    (params (loop i64)) (ret i64) (effects io alloc task)
+    (if (call backend_is "async" "anio")
+      (do
+        (let old1 (os.set_errno (call enosys)))
+        (return (const i64 0)))
+      (do))
+    (return (async.wake_new loop)))
+
+  (fn wake
+    (doc "signal a cross-thread wake handle from any thread; false for freed/forged handles (errno=EBADF) or anio provider (errno=ENOSYS)")
+    (params (wh i64)) (ret bool) (effects io alloc task)
+    (if (call backend_is "async" "anio")
+      (do
+        (let old1 (os.set_errno (call enosys)))
+        (return (const bool false)))
+      (do))
+    (return (async.wake wh)))
+
+  (fn stop
+    (doc "request idempotent stop on a wake handle and wake a blocked wait; false for freed/forged handles (errno=EBADF) or anio provider (errno=ENOSYS)")
+    (params (wh i64)) (ret bool) (effects io alloc task)
+    (if (call backend_is "async" "anio")
+      (do
+        (let old1 (os.set_errno (call enosys)))
+        (return (const bool false)))
+      (do))
+    (return (async.stop wh)))
+
+  (fn stopped
+    (doc "true when stop was requested on a live wake handle; false for freed/forged handles (errno=EBADF) or anio provider (errno=ENOSYS)")
+    (params (wh i64)) (ret bool) (effects io alloc task)
+    (if (call backend_is "async" "anio")
+      (do
+        (let old1 (os.set_errno (call enosys)))
+        (return (const bool false)))
+      (do))
+    (return (async.stopped wh)))
+
+  (fn wake_close
+    (doc "release a wake handle and detach its eventfd (loop close also releases bound wakes); false for freed/forged handles (errno=EBADF) or anio provider (errno=ENOSYS)")
+    (params (wh i64)) (ret bool) (effects io alloc task)
+    (if (call backend_is "async" "anio")
+      (do
+        (let old1 (os.set_errno (call enosys)))
+        (return (const bool false)))
+      (do))
+    (return (async.wake_close wh)))
 
   (fn read_event
     (params) (ret u32) (effects)
