@@ -10,6 +10,11 @@ Entries are generated from conventional commit subjects.
 
 ### Changed
 
+- AnLang CI stdlib job now also runs `make sanitize` (ASan + UBSan) after the
+  functional and stdlib tests so sanitizer coverage is available once the
+  workflow change is picked up on main; the AnLang sparse docs links in
+  `docs/STDLIB.md` resolve in both the standalone repository and the compiler
+  checkout.
 - Vendored additional official Unicode 16.0.0 reference data
   (`UnicodeData-16.0.0.txt`, `EastAsianWidth-16.0.0.txt`,
   `CompositionExclusions-16.0.0.txt`) under `scripts/ucd/` so compiler

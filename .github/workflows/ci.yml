@@ -89,6 +89,8 @@ jobs:
         run: make -C compiler
       - name: Functional and stdlib tests
         run: make -C compiler test
+      - name: Sanitizer tests (ASan + UBSan)
+        run: (cd compiler && make sanitize)
       - name: Provider conformance, sync and MCP gates
         run: |
           make -C compiler provider-test
