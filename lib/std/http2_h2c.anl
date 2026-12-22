@@ -1,0 +1,2590 @@
+(anl 1
+  (module std.http2_h2c)
+
+  ; std.http2_h2c: pure-AnLang HTTP/2 cleartext (h2c) framing and connection
+  ; layer built on std.http2 (HPACK, frame parse/serialize, HTTP/2 semantic
+  ; validation and the incremental connection state machine) and std.net.
+  ; Adds strict RFC 7540 size/stream/error checks, outbound frame handling
+  ; (HEADERS/CONTINUATION splitting, DATA flow-control windows, SETTINGS ACK,
+  ; PING ACK, WINDOW_UPDATE, RST_STREAM, GOAWAY), a synchronous client/server
+  ; request exchange over loopback TCP, and bounded I/O deadlines.
+
+  (import "http2.anl"
+    (only frame_view ser_result
+          fv_incomplete fv_frame fv_conn_error fv_stream_error
+          ft_data ft_headers ft_priority ft_rst_stream ft_settings
+          ft_push_promise ft_ping ft_goaway ft_window_update ft_continuation
+          flag_end_stream flag_ack flag_end_headers flag_padded flag_priority
+          (err_no_error h2_err_no_error)
+          (err_protocol h2_err_protocol)
+          (err_internal h2_err_internal)
+          (err_flow_control h2_err_flow_control)
+          (err_settings_timeout h2_err_settings_timeout)
+          (err_stream_closed h2_err_stream_closed)
+          (err_frame_size h2_err_frame_size)
+          (err_refused_stream h2_err_refused_stream)
+          (err_cancel h2_err_cancel)
+          (err_compression h2_err_compression)
+          (err_connect h2_err_connect)
+          (err_enhance_your_calm h2_err_enhance_your_calm)
+          (err_inadequate_security h2_err_inadequate_security)
+          (err_http_1_1_required h2_err_http_1_1_required)
+          set_header_table_size set_enable_push set_max_concurrent_streams
+          set_initial_window_size set_max_frame_size set_max_header_list_size
+          max_window_size max_frame_size_min max_frame_size_max
+          conn_preface role_client role_server
+          st_idle st_reserved_local st_reserved_remote st_open
+          st_half_closed_local st_half_closed_remote st_closed
+          feed_ok feed_conn_error
+          ev_data ev_headers ev_priority ev_rst_stream ev_settings
+          ev_push_promise ev_ping ev_goaway ev_window_update ev_unknown
+          ev_stream_error
+          hpack_enc_new hpack_enc_free hpack_enc_encode
+          hpack_enc_set_table_size
+          http_validate_request http_validate_response
+          http_validate_trailer
+          frame_parse_role
+          frame_ser_data frame_ser_headers frame_ser_priority frame_ser_rst
+          frame_ser_settings frame_ser_push_promise frame_ser_ping
+          frame_ser_goaway frame_ser_window_update frame_ser_continuation
+          frame_ser_unknown be24
+          (conn_new_ex h2_conn_new_ex)
+          (conn_free h2_conn_free)
+          (conn_feed h2_conn_feed)
+          (conn_begin_stream h2_conn_begin_stream)
+          (conn_window_update_local h2_conn_window_update_local)
+          (conn_stream_state h2_conn_stream_state)
+          (conn_ev_count h2_conn_ev_count)
+          (conn_ev_type h2_conn_ev_type)
+          (conn_ev_stream h2_conn_ev_stream)
+          (conn_ev_flags h2_conn_ev_flags)
+          (conn_ev_len h2_conn_ev_len)
+          (conn_ev_aux1 h2_conn_ev_aux1)
+          (conn_ev_aux2 h2_conn_ev_aux2)
+          (conn_ev_aux3 h2_conn_ev_aux3)
+          (conn_ev_data h2_conn_ev_data)
+          (conn_ev_hdr_count h2_conn_ev_hdr_count)
+          (conn_ev_hdr_name h2_conn_ev_hdr_name)
+          (conn_ev_hdr_value h2_conn_ev_hdr_value)
+          (conn_ev_setting_count h2_conn_ev_setting_count)
+          (conn_ev_setting_id h2_conn_ev_setting_id)
+          (conn_ev_setting_value h2_conn_ev_setting_value)))
+  (import "net.anl"
+    (only (tcp_connect net_tcp_connect)
+          (tcp_listen net_tcp_listen)
+          (tcp_accept net_tcp_accept)
+          (local_port net_local_port)
+          (send net_send)
+          (recv_or net_recv_or)
+          (close net_close)))
+  (import "os.anl" (only (errno os_errno) (set_errno os_set_errno)))
+  (import "errno.anl"
+    (only (eagain eno_eagain) (ewouldblock eno_ewouldblock)
+          (etimedout eno_etimedout) (epipe eno_epipe)
+          (econnreset eno_econnreset)))
+  (import "time.anl" (only monotonic_ms))
+  (import "fmt.anl" (only decimal_u64))
+
+  ; ------------------------------------------------------------------------
+  ; Error codes and limits
+  ; ------------------------------------------------------------------------
+
+  (fn err_ok
+    (doc "success error code (0)")
+    (params) (ret i64) (effects) (return (const i64 0)))
+
+  (fn err_invalid_arg
+    (doc "invalid argument or configuration (-1)")
+    (params) (ret i64) (effects) (return (const i64 -1)))
+
+  (fn err_connect
+    (doc "TCP connect or accept failed (-2)")
+    (params) (ret i64) (effects) (return (const i64 -2)))
+
+  (fn err_timeout
+    (doc "operation deadline expired waiting for I/O (-3)")
+    (params) (ret i64) (effects) (return (const i64 -3)))
+
+  (fn err_io
+    (doc "socket I/O failure (-4)")
+    (params) (ret i64) (effects) (return (const i64 -4)))
+
+  (fn err_eof
+    (doc "peer closed the connection (-5)")
+    (params) (ret i64) (effects) (return (const i64 -5)))
+
+  (fn err_protocol
+    (doc "peer violated HTTP/2 framing or stream protocol rules (-6)")
+    (params) (ret i64) (effects) (return (const i64 -6)))
+
+  (fn err_stream
+    (doc "stream error or stream reset/closed (-7)")
+    (params) (ret i64) (effects) (return (const i64 -7)))
+
+  (fn err_frame_size
+    (doc "frame or SETTINGS payload size error (-8)")
+    (params) (ret i64) (effects) (return (const i64 -8)))
+
+  (fn err_flow_control
+    (doc "connection flow-control window error (-9)")
+    (params) (ret i64) (effects) (return (const i64 -9)))
+
+  (fn err_hpack
+    (doc "HPACK encoding or compression error (-10)")
+    (params) (ret i64) (effects) (return (const i64 -10)))
+
+  (fn err_invalid_handle
+    (doc "connection handle is invalid, stale or freed (-11)")
+    (params) (ret i64) (effects) (return (const i64 -11)))
+
+  (fn err_limit
+    (doc "peer concurrency/size limit or local capacity reached (-12)")
+    (params) (ret i64) (effects) (return (const i64 -12)))
+
+  (fn err_closed
+    (doc "connection or stream is closed for this operation (-13)")
+    (params) (ret i64) (effects) (return (const i64 -13)))
+
+  (fn err_headers
+    (doc "invalid outbound header list (-14)")
+    (params) (ret i64) (effects) (return (const i64 -14)))
+
+  (fn error_message
+    (doc "short human-readable error name for a std.http2_h2c error code")
+    (params (code i64)) (ret string) (effects)
+    (if (eq code (const i64 0)) (do (return "err_ok")) (do))
+    (if (eq code (const i64 -1)) (do (return "err_invalid_arg")) (do))
+    (if (eq code (const i64 -2)) (do (return "err_connect")) (do))
+    (if (eq code (const i64 -3)) (do (return "err_timeout")) (do))
+    (if (eq code (const i64 -4)) (do (return "err_io")) (do))
+    (if (eq code (const i64 -5)) (do (return "err_eof")) (do))
+    (if (eq code (const i64 -6)) (do (return "err_protocol")) (do))
+    (if (eq code (const i64 -7)) (do (return "err_stream")) (do))
+    (if (eq code (const i64 -8)) (do (return "err_frame_size")) (do))
+    (if (eq code (const i64 -9)) (do (return "err_flow_control")) (do))
+    (if (eq code (const i64 -10)) (do (return "err_hpack")) (do))
+    (if (eq code (const i64 -11)) (do (return "err_invalid_handle")) (do))
+    (if (eq code (const i64 -12)) (do (return "err_limit")) (do))
+    (if (eq code (const i64 -13)) (do (return "err_closed")) (do))
+    (if (eq code (const i64 -14)) (do (return "err_headers")) (do))
+    (return "err_unknown"))
+
+  (fn default_timeout_ms
+    (doc "default I/O deadline in milliseconds (5000)")
+    (params) (ret i64) (effects) (return (const i64 5000)))
+
+  (fn max_config_timeout_ms
+    (doc "maximum configurable I/O deadline in milliseconds (600000)")
+    (params) (ret i64) (effects) (return (const i64 600000)))
+
+  (fn default_max_frame
+    (doc "default local/peer maximum frame payload size (16384)")
+    (params) (ret u64) (effects) (return (const u64 16384)))
+
+  (fn default_max_header_list
+    (doc "default maximum decoded header list size (65536)")
+    (params) (ret u64) (effects) (return (const u64 65536)))
+
+  (fn default_max_streams
+    (doc "default maximum concurrent streams (100)")
+    (params) (ret u64) (effects) (return (const u64 100)))
+
+  (fn default_initial_window
+    (doc "default HTTP/2 initial stream/connection window (65535)")
+    (params) (ret u64) (effects) (return (const u64 65535)))
+
+  (fn max_initial_window
+    (doc "maximum HTTP/2 flow-control window (2147483647)")
+    (params) (ret u64) (effects) (return (const u64 2147483647)))
+
+  (fn max_header_block
+    (doc "maximum accumulated header block fragment bytes (1048576)")
+    (params) (ret u64) (effects) (return (const u64 1048576)))
+
+  (fn min_config_frame
+    (doc "minimum RFC 7540 SETTINGS_MAX_FRAME_SIZE value (16384)")
+    (params) (ret u64) (effects) (return (const u64 16384)))
+
+  (fn max_config_frame
+    (doc "maximum RFC 7540 SETTINGS_MAX_FRAME_SIZE value (16777215)")
+    (params) (ret u64) (effects) (return (const u64 16777215)))
+
+  (fn max_config_streams
+    (doc "maximum configurable stream/header setting value (4294967295)")
+    (params) (ret u64) (effects) (return (const u64 4294967295)))
+
+  (fn max_config_backlog
+    (doc "maximum listener backlog (4096)")
+    (params) (ret u64) (effects) (return (const u64 4096)))
+
+  ; ------------------------------------------------------------------------
+  ; Event kinds and public result types
+  ; ------------------------------------------------------------------------
+
+  (fn ek_none (params) (ret i64) (effects) (return (const i64 0)))
+  (fn ek_settings (params) (ret i64) (effects) (return (const i64 1)))
+  (fn ek_settings_ack (params) (ret i64) (effects) (return (const i64 2)))
+  (fn ek_ping (params) (ret i64) (effects) (return (const i64 3)))
+  (fn ek_ping_ack (params) (ret i64) (effects) (return (const i64 4)))
+  (fn ek_headers (params) (ret i64) (effects) (return (const i64 5)))
+  (fn ek_data (params) (ret i64) (effects) (return (const i64 6)))
+  (fn ek_rst_stream (params) (ret i64) (effects) (return (const i64 7)))
+  (fn ek_goaway (params) (ret i64) (effects) (return (const i64 8)))
+  (fn ek_window_update (params) (ret i64) (effects) (return (const i64 9)))
+  (fn ek_priority (params) (ret i64) (effects) (return (const i64 10)))
+  (fn ek_unknown (params) (ret i64) (effects) (return (const i64 11)))
+  (fn ek_stream_error (params) (ret i64) (effects) (return (const i64 12)))
+  (fn ek_conn_error (params) (ret i64) (effects) (return (const i64 13)))
+  (fn ek_push_promise (params) (ret i64) (effects) (return (const i64 14)))
+
+  (type struct frame_event
+    (field error i64)
+    (field kind i64)
+    (field stream u64)
+    (field flags u64)
+    (field code u64)
+    (field aux u64)
+    (field length u64)
+    (field data string)
+    (field headers string))
+
+  (type struct response_result
+    (field error i64)
+    (field status u64)
+    (field headers string)
+    (field body string)
+    (field trailers string)
+    (field stream u64)
+    (field frames u64))
+
+  (type struct request_result
+    (field error i64)
+    (field stream u64)
+    (field method string)
+    (field scheme string)
+    (field authority string)
+    (field path string)
+    (field headers string)
+    (field body string)
+    (field trailers string))
+
+  (type struct recv_result
+    (field error i64)
+    (field data string)
+    (field eof bool))
+
+  (fn fe_make
+    (params (error i64) (kind i64) (stream u64) (flags u64) (code u64)
+            (aux u64) (length u64) (data string) (headers string))
+    (ret frame_event) (effects)
+    (return (make frame_event
+      (field error error) (field kind kind) (field stream stream)
+      (field flags flags) (field code code) (field aux aux)
+      (field length length) (field data data) (field headers headers))))
+
+  (fn response_make
+    (params (error i64) (status u64) (headers string) (body string)
+            (trailers string) (stream u64) (frames u64))
+    (ret response_result) (effects)
+    (return (make response_result
+      (field error error) (field status status) (field headers headers)
+      (field body body) (field trailers trailers) (field stream stream)
+      (field frames frames))))
+
+  (fn request_make
+    (params (error i64) (stream u64) (method string) (scheme string)
+            (authority string) (path string) (headers string) (body string)
+            (trailers string))
+    (ret request_result) (effects)
+    (return (make request_result
+      (field error error) (field stream stream) (field method method)
+      (field scheme scheme) (field authority authority) (field path path)
+      (field headers headers) (field body body) (field trailers trailers))))
+
+  (fn recv_make
+    (params (error i64) (data string) (eof bool))
+    (ret recv_result) (effects)
+    (return (make recv_result
+      (field error error) (field data data) (field eof eof))))
+
+  ; ------------------------------------------------------------------------
+  ; Low-level numeric / buffer / state helpers
+  ; ------------------------------------------------------------------------
+
+  (fn nul_str
+    (private) (params) (ret string) (effects)
+    (return "\u{0000}"))
+
+  (fn h2c_none
+    (private) (params) (ret u64) (effects)
+    (return (const u64 18446744073709551615)))
+
+  (fn w_lo
+    (private) (params (h i64)) (ret u32) (effects)
+    (return (cast wrap u32 (band (cast wrap u64 h) (const u64 4294967295)))))
+
+  (fn w_hi
+    (private) (params (h i64)) (ret u32) (effects)
+    (return (cast wrap u32 (shr (cast wrap u64 h) (const u64 32)))))
+
+  (fn w_from
+    (private) (params (lo u32) (hi u32)) (ret i64) (effects)
+    (let a (cast wrap u64 lo))
+    (let b (shl (cast wrap u64 hi) (const u64 32)))
+    (return (cast wrap i64 (bor a b))))
+
+  (fn u32_to_i64
+    (private) (params (v u32)) (ret i64) (effects)
+    (let x (cast wrap i64 v))
+    (if (ge v (const u32 2147483648))
+      (do (return (sub x (const i64 4294967296)))) (do))
+    (return x))
+
+  (fn i64_to_u32
+    (private) (params (v i64)) (ret u32) (effects)
+    (return (cast wrap u32 (cast wrap u64 v))))
+
+  (fn remaining_ms
+    (private) (params (deadline u64)) (ret i64) (effects io alloc)
+    (let now (call monotonic_ms))
+    (if (ge now deadline) (do (return (const i64 0))) (do))
+    (let diff (sub deadline now))
+    (if (gt diff (const u64 600000)) (do (set diff (const u64 600000))) (do))
+    (return (cast wrap i64 diff)))
+
+  (fn deadline_after
+    (private) (params (timeout_ms i64)) (ret u64) (effects io alloc)
+    (return (add (call monotonic_ms) (cast wrap u64 timeout_ms))))
+
+  (fn errno_is_timeout
+    (private) (params (e i64)) (ret bool) (effects)
+    (if (eq e (call eno_eagain)) (do (return (const bool true))) (do))
+    (if (eq e (call eno_ewouldblock)) (do (return (const bool true))) (do))
+    (if (eq e (call eno_etimedout)) (do (return (const bool true))) (do))
+    (return (const bool false)))
+
+  (fn buf_append
+    (private) (params (bh i64) (s string)) (ret unit) (effects alloc)
+    (let ok (bytes.append_str bh s))
+    (return (const unit)))
+
+  (fn buf_append_u8
+    (private) (params (bh i64) (b u32)) (ret unit) (effects alloc)
+    (let ok (bytes.append_u8 bh b))
+    (return (const unit)))
+
+  (fn buf_clear
+    (private) (params (bh i64)) (ret unit) (effects alloc)
+    (let ok (bytes.truncate bh (const u64 0)))
+    (return (const unit)))
+
+  (fn buf_len
+    (private) (params (bh i64)) (ret u64) (effects alloc)
+    (return (bytes.len bh)))
+
+  (fn buf_str
+    (private) (params (bh i64)) (ret string) (effects alloc)
+    (let n (bytes.len bh))
+    (return (bytes.slice_to_string bh (const u64 0) n)))
+
+  (fn buf_consume
+    (private) (params (bh i64) (n u64)) (ret unit) (effects alloc)
+    (let len (bytes.len bh))
+    (if (ge n len)
+      (do
+        (let ok1 (bytes.truncate bh (const u64 0)))
+        (return (const unit)))
+      (do))
+    (if (eq n (const u64 0)) (do (return (const unit))) (do))
+    (let left (sub len n))
+    (let ok2 (bytes.copy_within bh (const u64 0) n left))
+    (let ok3 (bytes.truncate bh left))
+    (return (const unit)))
+
+  ; ------------------------------------------------------------------------
+  ; Connection state layout (256-byte bytes handle)
+  ;   0 magic, 8 version, 16 sock, 24 http2 conn, 32 hpack encoder,
+  ;   40 role, 48 timeout_ms, 56 local_max_frame,
+  ;   64 local_max_header_list, 72 local_max_conc,
+  ;   80 local_initial_window, 88 conn_recv_window,
+  ;   96 peer_max_frame, 104 peer_max_conc, 112 peer_initial_window,
+  ;   120 peer_conn_send_window, 128 last_peer_stream, 136 flags,
+  ;   144 goaway_last, 152 goaway_code, 160 frames_sent,
+  ;   168 frames_recv, 176 bytes_sent, 184 bytes_recv, 192 last_error,
+  ;   200 settings_recv_count, 208 rx_handle, 216 streams_handle,
+  ;   224 stream_count
+  ; Flags: 1 client preface sent, 2 server preface received,
+  ;   4 peer GOAWAY, 8 local GOAWAY, 16 connection error,
+  ;   32 peer SETTINGS ACK received, 64 auto window refill,
+  ;   128 socket closed, 256 server SETTINGS sent
+  ; Stream record stride 16 u32:
+  ;   0 id, 1 flags (1 send_closed, 2 recv_closed, 4 reset,
+  ;   8 headers_sent, 16 headers_recv, 32 trailer_recv,
+  ;   64 consumed, 128 local_initiated),
+  ;   2 send window (signed u32), 3 recv window (signed u32),
+  ;   4/5 headers buffer handle, 6/7 body buffer handle,
+  ;   8/9 trailers buffer handle, 10 response status,
+  ;   11 received header block count
+  ; ------------------------------------------------------------------------
+
+  (fn state_magic
+    (private) (params) (ret u64) (effects)
+    (return (const u64 7598497234968571689)))
+
+  (fn state_version
+    (private) (params) (ret u64) (effects) (return (const u64 1)))
+
+  (fn state_size
+    (private) (params) (ret u64) (effects) (return (const u64 256)))
+
+  (fn sget
+    (private) (params (h i64) (off u64)) (ret u64) (effects alloc)
+    (return (bytes.load_u64_le h off (const u64 0))))
+
+  (fn sset
+    (private) (params (h i64) (off u64) (v u64)) (ret unit) (effects alloc)
+    (let ok (bytes.store_u64_le h off v))
+    (return (const unit)))
+
+  (fn sget_i64
+    (private) (params (h i64) (off u64)) (ret i64) (effects alloc)
+    (return (cast wrap i64 (call sget h off))))
+
+  (fn sset_i64
+    (private) (params (h i64) (off u64) (v i64)) (ret unit) (effects alloc)
+    (call sset h off (cast wrap u64 v))
+    (return (const unit)))
+
+  (fn conn_valid
+    (doc "true when h is a live, well-formed std.http2_h2c connection handle")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (le h (const i64 0)) (do (return (const bool false))) (do))
+    (if (not (bytes.is_live h)) (do (return (const bool false))) (do))
+    (if (ne (bytes.len h) (call state_size)) (do (return (const bool false))) (do))
+    (if (ne (call sget h (const u64 0)) (call state_magic))
+      (do (return (const bool false))) (do))
+    (if (ne (call sget h (const u64 8)) (call state_version))
+      (do (return (const bool false))) (do))
+    (return (const bool true)))
+
+  (fn cget_sock
+    (private) (params (h i64)) (ret i64) (effects alloc)
+    (return (call sget_i64 h (const u64 16))))
+
+  (fn cget_conn
+    (private) (params (h i64)) (ret i64) (effects alloc)
+    (return (call sget_i64 h (const u64 24))))
+
+  (fn cget_enc
+    (private) (params (h i64)) (ret i64) (effects alloc)
+    (return (call sget_i64 h (const u64 32))))
+
+  (fn cget_role
+    (private) (params (h i64)) (ret u64) (effects alloc)
+    (return (call sget h (const u64 40))))
+
+  (fn cget_timeout
+    (private) (params (h i64)) (ret i64) (effects alloc)
+    (return (call sget_i64 h (const u64 48))))
+
+  (fn cget_flags
+    (private) (params (h i64)) (ret u64) (effects alloc)
+    (return (call sget h (const u64 136))))
+
+  (fn cset_flags
+    (private) (params (h i64) (v u64)) (ret unit) (effects alloc)
+    (call sset h (const u64 136) v)
+    (return (const unit)))
+
+  (fn flag_set
+    (private) (params (h i64) (bit u64)) (ret unit) (effects alloc)
+    (let f (call cget_flags h))
+    (call cset_flags h (bor f bit))
+    (return (const unit)))
+
+  (fn flag_has
+    (private) (params (h i64) (bit u64)) (ret bool) (effects alloc)
+    (let f (call cget_flags h))
+    (return (ne (band f bit) (const u64 0))))
+
+  (fn cget_rx
+    (private) (params (h i64)) (ret i64) (effects alloc)
+    (return (call sget_i64 h (const u64 208))))
+
+  (fn cget_streams
+    (private) (params (h i64)) (ret i64) (effects alloc)
+    (return (call sget_i64 h (const u64 216))))
+
+  (fn cget_local_max_frame
+    (private) (params (h i64)) (ret u64) (effects alloc)
+    (return (call sget h (const u64 56))))
+
+  (fn cget_local_initial_window
+    (private) (params (h i64)) (ret u64) (effects alloc)
+    (return (call sget h (const u64 80))))
+
+  (fn cget_peer_max_frame
+    (private) (params (h i64)) (ret u64) (effects alloc)
+    (return (call sget h (const u64 96))))
+
+  (fn cget_peer_initial_window
+    (private) (params (h i64)) (ret u64) (effects alloc)
+    (return (call sget h (const u64 112))))
+
+  (fn cget_peer_conn_window
+    (private) (params (h i64)) (ret i64) (effects alloc)
+    (return (call sget_i64 h (const u64 120))))
+
+  (fn cget_conn_recv_window
+    (private) (params (h i64)) (ret u64) (effects alloc)
+    (return (call sget h (const u64 88))))
+
+  ; ---- stream table helpers ----
+
+  (fn st_count
+    (private) (params (h i64)) (ret u64) (effects alloc)
+    (return (shr (vec.len_u32 (call cget_streams h)) (const u64 4))))
+
+  (fn st_find
+    (private) (params (h i64) (id u64)) (ret u64) (effects alloc)
+    (let sv (call cget_streams h))
+    (let n (call st_count h))
+    (let i (const u64 0))
+    (while (lt i n)
+      (do
+        (if (eq (cast wrap u64 (vec.get_u32 sv (shl i (const u64 4)) (const u32 0))) id)
+          (do (return i))
+          (do))
+        (set i (add i (const u64 1)))))
+    (return (call h2c_none)))
+
+  (fn st_get
+    (private) (params (h i64) (slot u64) (field u64)) (ret u32) (effects alloc)
+    (let sv (call cget_streams h))
+    (return (vec.get_u32 sv (add (shl slot (const u64 4)) field) (const u32 0))))
+
+  (fn st_set
+    (private) (params (h i64) (slot u64) (field u64) (v u32)) (ret unit) (effects alloc)
+    (let sv (call cget_streams h))
+    (let ok (vec.set_u32 sv (add (shl slot (const u64 4)) field) v))
+    (return (const unit)))
+
+  (fn st_get_h
+    (private) (params (h i64) (slot u64) (field u64)) (ret i64) (effects alloc)
+    (let lo (call st_get h slot field))
+    (let hi (call st_get h slot (add field (const u64 1))))
+    (return (call w_from lo hi)))
+
+  (fn st_set_h
+    (private) (params (h i64) (slot u64) (field u64) (v i64)) (ret unit) (effects alloc)
+    (call st_set h slot field (call w_lo v))
+    (call st_set h slot (add field (const u64 1)) (call w_hi v))
+    (return (const unit)))
+
+  (fn st_flags_has
+    (private) (params (h i64) (slot u64) (bit u32)) (ret bool) (effects alloc)
+    (let f (call st_get h slot (const u64 1)))
+    (return (ne (band f bit) (const u32 0))))
+
+  (fn st_flags_or
+    (private) (params (h i64) (slot u64) (bit u32)) (ret unit) (effects alloc)
+    (let f (call st_get h slot (const u64 1)))
+    (call st_set h slot (const u64 1) (bor f bit))
+    (return (const unit)))
+
+  (fn st_flags_clear
+    (private) (params (h i64) (slot u64) (mask u32)) (ret unit) (effects alloc)
+    (let f (call st_get h slot (const u64 1)))
+    (call st_set h slot (const u64 1) (band f mask))
+    (return (const unit)))
+
+  (fn st_send_win
+    (private) (params (h i64) (slot u64)) (ret i64) (effects alloc)
+    (return (call u32_to_i64 (call st_get h slot (const u64 2)))))
+
+  (fn st_set_send_win
+    (private) (params (h i64) (slot u64) (v i64)) (ret unit) (effects alloc)
+    (call st_set h slot (const u64 2) (call i64_to_u32 v))
+    (return (const unit)))
+
+  (fn st_recv_win
+    (private) (params (h i64) (slot u64)) (ret i64) (effects alloc)
+    (return (call u32_to_i64 (call st_get h slot (const u64 3)))))
+
+  (fn st_set_recv_win
+    (private) (params (h i64) (slot u64) (v i64)) (ret unit) (effects alloc)
+    (call st_set h slot (const u64 3) (call i64_to_u32 v))
+    (return (const unit)))
+
+  (fn st_buf_get
+    (private) (params (h i64) (slot u64) (which u64)) (ret i64) (effects alloc)
+    ; which 0 headers, 1 body, 2 trailers
+    (let field (if (eq which (const u64 0))
+                   (const u64 4)
+                   (if (eq which (const u64 1)) (const u64 6) (const u64 8))))
+    (return (call st_get_h h slot field)))
+
+  (fn st_buf_str
+    (private) (params (h i64) (slot u64) (which u64)) (ret string) (effects alloc)
+    (return (call buf_str (call st_buf_get h slot which))))
+
+  (fn st_append
+    (private) (params (h i64) (slot u64) (which u64) (s string)) (ret unit) (effects alloc)
+    (call buf_append (call st_buf_get h slot which) s)
+    (return (const unit)))
+
+  (fn st_append_pair
+    (private) (params (h i64) (slot u64) (which u64) (name string) (value string))
+    (ret unit) (effects alloc)
+    (let bh (call st_buf_get h slot which))
+    (call buf_append bh name)
+    (call buf_append_u8 bh (const u32 0))
+    (call buf_append bh value)
+    (call buf_append_u8 bh (const u32 0))
+    (return (const unit)))
+
+  (fn st_add
+    (private) (params (h i64) (id u64) (flags u64) (send_win i64) (recv_win i64))
+    (ret u64) (effects alloc)
+    (let sv (call cget_streams h))
+    (let hdr (bytes.new (const u64 64)))
+    (let body (bytes.new (const u64 64)))
+    (let trail (bytes.new (const u64 64)))
+    (let slot (call st_count h))
+    (let base (shl slot (const u64 4)))
+    (let ok0 (vec.reserve_u32 sv (add base (const u64 16))))
+    (let p0 (vec.push_u32 sv (cast wrap u32 id)))
+    (let p1 (vec.push_u32 sv (cast wrap u32 flags)))
+    (let p2 (vec.push_u32 sv (call i64_to_u32 send_win)))
+    (let p3 (vec.push_u32 sv (call i64_to_u32 recv_win)))
+    (let p4 (vec.push_u32 sv (call w_lo hdr)))
+    (let p5 (vec.push_u32 sv (call w_hi hdr)))
+    (let p6 (vec.push_u32 sv (call w_lo body)))
+    (let p7 (vec.push_u32 sv (call w_hi body)))
+    (let p8 (vec.push_u32 sv (call w_lo trail)))
+    (let p9 (vec.push_u32 sv (call w_hi trail)))
+    (let p10 (vec.push_u32 sv (const u32 0)))
+    (let p11 (vec.push_u32 sv (const u32 0)))
+    (let p12 (vec.push_u32 sv (const u32 0)))
+    (let p13 (vec.push_u32 sv (const u32 0)))
+    (let p14 (vec.push_u32 sv (const u32 0)))
+    (let p15 (vec.push_u32 sv (const u32 0)))
+    (call sset h (const u64 224) (add slot (const u64 1)))
+    (return slot))
+
+  (fn st_mark_send_closed
+    (private) (params (h i64) (slot u64)) (ret unit) (effects alloc)
+    (if (eq slot (call h2c_none)) (do (return (const unit))) (do))
+    (call st_flags_or h slot (const u32 1))
+    (return (const unit)))
+
+  (fn st_mark_recv_closed
+    (private) (params (h i64) (slot u64)) (ret unit) (effects alloc)
+    (if (eq slot (call h2c_none)) (do (return (const unit))) (do))
+    (call st_flags_or h slot (const u32 2))
+    (return (const unit)))
+
+  (fn st_mark_reset
+    (private) (params (h i64) (slot u64)) (ret unit) (effects alloc)
+    (if (eq slot (call h2c_none)) (do (return (const unit))) (do))
+    (call st_flags_or h slot (const u32 7))
+    (return (const unit)))
+
+  ; ------------------------------------------------------------------------
+  ; Strict frame encode / decode helpers
+  ; ------------------------------------------------------------------------
+
+  (fn max_frame_config_ok
+    (private) (params (m u64)) (ret bool) (effects)
+    (if (lt m (call min_config_frame)) (do (return (const bool false))) (do))
+    (if (gt m (call max_config_frame)) (do (return (const bool false))) (do))
+    (return (const bool true)))
+
+  (fn role_ok
+    (private) (params (role u64)) (ret bool) (effects)
+    (if (eq role (call role_client)) (do (return (const bool true))) (do))
+    (if (eq role (call role_server)) (do (return (const bool true))) (do))
+    (return (const bool false)))
+
+  (fn ser_fail
+    (private) (params (code u64)) (ret ser_result) (effects)
+    (let empty "")
+    (return (make ser_result
+      (field ok (const bool false)) (field data empty) (field err_code code))))
+
+  (fn stream_id_valid_client
+    (doc "true when id is a valid client-initiated HTTP/2 stream identifier (odd, nonzero, <= 2^31-1)")
+    (params (id u64)) (ret bool) (effects)
+    (if (eq id (const u64 0)) (do (return (const bool false))) (do))
+    (if (gt id (call max_window_size)) (do (return (const bool false))) (do))
+    (return (ne (band id (const u64 1)) (const u64 0))))
+
+  (fn stream_id_valid_server
+    (doc "true when id is a valid server-initiated HTTP/2 stream identifier (even, nonzero, <= 2^31-1)")
+    (params (id u64)) (ret bool) (effects)
+    (if (eq id (const u64 0)) (do (return (const bool false))) (do))
+    (if (gt id (call max_window_size)) (do (return (const bool false))) (do))
+    (return (eq (band id (const u64 1)) (const u64 0))))
+
+  (fn frame_encode_data
+    (doc "Strictly serialize a DATA frame; max_frame_size must be in [16384, 16777215].")
+    (params (stream u64) (end_stream bool) (padded bool) (pad_len u64)
+            (data string) (max_frame_size u64))
+    (ret ser_result) (effects alloc)
+    (if (not (call max_frame_config_ok max_frame_size))
+      (do (return (call ser_fail (call h2_err_frame_size)))) (do))
+    (return (call frame_ser_data stream end_stream padded pad_len data max_frame_size)))
+
+  (fn frame_encode_headers
+    (doc "Strictly serialize a HEADERS frame with optional padding/priority fields.")
+    (params (stream u64) (end_stream bool) (end_headers bool)
+            (padded bool) (pad_len u64)
+            (has_priority bool) (exclusive bool) (dependency u64) (weight u64)
+            (fragment string) (max_frame_size u64))
+    (ret ser_result) (effects alloc)
+    (if (not (call max_frame_config_ok max_frame_size))
+      (do (return (call ser_fail (call h2_err_frame_size)))) (do))
+    (return (call frame_ser_headers stream end_stream end_headers padded pad_len
+              has_priority exclusive dependency weight fragment max_frame_size)))
+
+  (fn frame_encode_priority
+    (doc "Strictly serialize a PRIORITY frame.")
+    (params (stream u64) (exclusive bool) (dependency u64) (weight u64))
+    (ret ser_result) (effects alloc)
+    (return (call frame_ser_priority stream exclusive dependency weight)))
+
+  (fn frame_encode_rst_stream
+    (doc "Strictly serialize a RST_STREAM frame.")
+    (params (stream u64) (code u64)) (ret ser_result) (effects alloc)
+    (return (call frame_ser_rst stream code)))
+
+  (fn frame_encode_settings
+    (doc "Strictly serialize a SETTINGS frame for a receiver role (0 client, 1 server).")
+    (params (ack bool) (params string) (max_frame_size u64) (role u64))
+    (ret ser_result) (effects alloc)
+    (if (not (call max_frame_config_ok max_frame_size))
+      (do (return (call ser_fail (call h2_err_frame_size)))) (do))
+    (if (not (call role_ok role))
+      (do (return (call ser_fail (call h2_err_protocol)))) (do))
+    (return (call frame_ser_settings ack params max_frame_size role)))
+
+  (fn frame_encode_ping
+    (doc "Strictly serialize a PING frame with 64-bit opaque data.")
+    (params (ack bool) (opaque u64)) (ret ser_result) (effects alloc)
+    (return (call frame_ser_ping ack opaque)))
+
+  (fn frame_encode_goaway
+    (doc "Strictly serialize a GOAWAY frame.")
+    (params (last_stream u64) (code u64) (debug string) (max_frame_size u64))
+    (ret ser_result) (effects alloc)
+    (if (not (call max_frame_config_ok max_frame_size))
+      (do (return (call ser_fail (call h2_err_frame_size)))) (do))
+    (return (call frame_ser_goaway last_stream code debug max_frame_size)))
+
+  (fn frame_encode_window_update
+    (doc "Strictly serialize a WINDOW_UPDATE frame.")
+    (params (stream u64) (increment u64)) (ret ser_result) (effects alloc)
+    (return (call frame_ser_window_update stream increment)))
+
+  (fn frame_encode_continuation
+    (doc "Strictly serialize a CONTINUATION frame.")
+    (params (stream u64) (end_headers bool) (fragment string) (max_frame_size u64))
+    (ret ser_result) (effects alloc)
+    (if (not (call max_frame_config_ok max_frame_size))
+      (do (return (call ser_fail (call h2_err_frame_size)))) (do))
+    (return (call frame_ser_continuation stream end_headers fragment max_frame_size)))
+
+  (fn frame_encode_unknown
+    (doc "Strictly serialize an unknown extension frame (type 10..255).")
+    (params (ftype u64) (flags u64) (stream u64) (payload string) (max_frame_size u64))
+    (ret ser_result) (effects alloc)
+    (if (not (call max_frame_config_ok max_frame_size))
+      (do (return (call ser_fail (call h2_err_frame_size)))) (do))
+    (if (lt ftype (const u64 10))
+      (do (return (call ser_fail (call h2_err_protocol)))) (do))
+    (return (call frame_ser_unknown ftype flags stream payload max_frame_size)))
+
+  (fn fv_fail
+    (private) (params (code u64)) (ret frame_view) (effects)
+    (return (make frame_view
+      (field status (call fv_conn_error)) (field need (const u64 0))
+      (field err_code code) (field err_stream (const u64 0))
+      (field frame_type (const u64 0)) (field flags (const u64 0))
+      (field stream (const u64 0)) (field length (const u64 0))
+      (field payload_off (const u64 0)) (field payload_len (const u64 0))
+      (field data_off (const u64 0)) (field data_len (const u64 0))
+      (field pad_len (const u64 0)) (field has_priority (const bool false))
+      (field exclusive (const bool false)) (field dependency (const u64 0))
+      (field weight (const u64 0)) (field code (const u64 0))
+      (field last_stream (const u64 0)) (field promised (const u64 0))
+      (field opaque (const u64 0)) (field setting_count (const u64 0)))))
+
+  (fn frame_parse_strict
+    (doc "Strict RFC 7540 frame parse for receiver role (0 client, 1 server); validates max_frame_size range.")
+    (params (buf string) (off u64) (len u64) (max_frame_size u64) (role u64))
+    (ret frame_view) (effects alloc)
+    (if (not (call max_frame_config_ok max_frame_size))
+      (do (return (call fv_fail (call h2_err_protocol)))) (do))
+    (if (not (call role_ok role))
+      (do (return (call fv_fail (call h2_err_protocol)))) (do))
+    (return (call frame_parse_role buf off len max_frame_size role)))
+
+  ; ------------------------------------------------------------------------
+  ; Error mapping and header blob helpers
+  ; ------------------------------------------------------------------------
+
+  (fn map_h2_error
+    (private) (params (code u64)) (ret i64) (effects)
+    (if (eq code (call h2_err_no_error)) (do (return (call err_ok))) (do))
+    (if (eq code (call h2_err_protocol)) (do (return (call err_protocol))) (do))
+    (if (eq code (call h2_err_flow_control))
+      (do (return (call err_flow_control))) (do))
+    (if (eq code (call h2_err_frame_size))
+      (do (return (call err_frame_size))) (do))
+    (if (eq code (call h2_err_compression))
+      (do (return (call err_hpack))) (do))
+    (if (eq code (call h2_err_stream_closed))
+      (do (return (call err_stream))) (do))
+    (if (eq code (call h2_err_refused_stream))
+      (do (return (call err_stream))) (do))
+    (if (eq code (call h2_err_cancel)) (do (return (call err_stream))) (do))
+    (return (call err_protocol)))
+
+  (fn map_ser_error
+    (private) (params (code u64)) (ret i64) (effects)
+    (if (eq code (call h2_err_frame_size))
+      (do (return (call err_frame_size))) (do))
+    (if (eq code (call h2_err_flow_control))
+      (do (return (call err_flow_control))) (do))
+    (if (eq code (call h2_err_compression))
+      (do (return (call err_hpack))) (do))
+    (return (call err_protocol)))
+
+  (fn hdr_blob_add
+    (doc "append one NUL-delimited name/value pair to a header blob")
+    (params (blob string) (name string) (value string)) (ret string) (effects alloc)
+    (let n (call nul_str))
+    (let a (str.concat blob name))
+    (let b (str.concat a n))
+    (let c (str.concat b value))
+    (return (str.concat c n)))
+
+  (fn headers_get
+    (doc "look up the first value for name in a NUL-delimited HTTP/2 header blob (empty when absent)")
+    (params (blob string) (name string)) (ret string) (effects alloc)
+    (let n (call nul_str))
+    (let total (str.len blob))
+    (let pos (const u64 0))
+    (let done (const bool false))
+    (while (and (not done) (lt pos total))
+      (do
+        (let ne (str.find blob n pos))
+        (if (eq ne (call h2c_none))
+          (do (set done (const bool true)))
+          (do
+            (let ve (str.find blob n (add ne (const u64 1))))
+            (if (eq ve (call h2c_none))
+              (do (set done (const bool true)))
+              (do
+                (let nm (str.slice blob pos (sub ne pos)))
+                (if (str.eq nm name)
+                  (do
+                    (return (str.slice blob (add ne (const u64 1))
+                              (sub ve (add ne (const u64 1))))))
+                  (do))
+                (set pos (add ve (const u64 1)))))))))
+    (return ""))
+
+  (fn parse_status_value
+    (private) (params (s string)) (ret u64) (effects alloc)
+    (let n (str.len s))
+    (if (eq n (const u64 0)) (do (return (const u64 0))) (do))
+    (if (gt n (const u64 3)) (do (return (const u64 0))) (do))
+    (let i (const u64 0))
+    (let acc (const u64 0))
+    (while (lt i n)
+      (do
+        (let b (cast wrap u64 (str.byte_at s i)))
+        (if (or (lt b (const u64 48)) (gt b (const u64 57)))
+          (do (return (const u64 0))) (do))
+        (set acc (add (mul acc (const u64 10)) (sub b (const u64 48))))
+        (set i (add i (const u64 1)))))
+    (return acc))
+
+  (fn append_blob_pairs
+    (private) (params (blob string) (body_bh i64) (spans i64)) (ret bool) (effects alloc)
+    (let n (call nul_str))
+    (let total (str.len blob))
+    (let pos (const u64 0))
+    (while (lt pos total)
+      (do
+        (let ne (str.find blob n pos))
+        (if (eq ne (call h2c_none)) (do (return (const bool false))) (do))
+        (if (eq ne pos) (do (return (const bool false))) (do))
+        (let ve (str.find blob n (add ne (const u64 1))))
+        (if (eq ve (call h2c_none)) (do (return (const bool false))) (do))
+        (let nlen (sub ne pos))
+        (let vlen (sub ve (add ne (const u64 1))))
+        (let noff (bytes.len body_bh))
+        (let ok1 (bytes.append_str body_bh (str.slice blob pos nlen)))
+        (let voff (bytes.len body_bh))
+        (let ok2 (bytes.append_str body_bh
+                    (str.slice blob (add ne (const u64 1)) vlen)))
+        (if (not (and ok1 ok2)) (do (return (const bool false))) (do))
+        (let p1 (vec.push_u32 spans (cast wrap u32 noff)))
+        (let p2 (vec.push_u32 spans (cast wrap u32 nlen)))
+        (let p3 (vec.push_u32 spans (cast wrap u32 voff)))
+        (let p4 (vec.push_u32 spans (cast wrap u32 vlen)))
+        (if (not (and p1 (and p2 (and p3 p4))))
+          (do (return (const bool false))) (do))
+        (set pos (add ve (const u64 1)))))
+    (return (const bool true)))
+
+  ; ------------------------------------------------------------------------
+  ; Connection allocation and socket I/O
+  ; ------------------------------------------------------------------------
+
+  (fn config_ok
+    (private)
+    (params (timeout_ms i64) (maxf u64) (maxhl u64) (maxc u64) (initw u64))
+    (ret bool) (effects)
+    (if (or (le timeout_ms (const i64 0))
+            (gt timeout_ms (call max_config_timeout_ms)))
+      (do (return (const bool false))) (do))
+    (if (not (call max_frame_config_ok maxf))
+      (do (return (const bool false))) (do))
+    (if (or (eq maxhl (const u64 0)) (gt maxhl (call max_config_streams)))
+      (do (return (const bool false))) (do))
+    (if (or (eq maxc (const u64 0)) (gt maxc (call max_config_streams)))
+      (do (return (const bool false))) (do))
+    (if (gt initw (call max_initial_window))
+      (do (return (const bool false))) (do))
+    (return (const bool true)))
+
+  (fn create_conn
+    (private)
+    (params (role u64) (sock i64) (timeout_ms i64) (maxf u64) (maxhl u64)
+            (maxc u64) (initw u64) (auto bool))
+    (ret i64) (effects alloc)
+    (if (not (call role_ok role)) (do (return (const i64 0))) (do))
+    (if (le sock (const i64 0)) (do (return (const i64 0))) (do))
+    (if (not (call config_ok timeout_ms maxf maxhl maxc initw))
+      (do (return (const i64 0))) (do))
+    (let h (bytes.new (call state_size)))
+    (if (le h (const i64 0)) (do (return (const i64 0))) (do))
+    (let ok1 (bytes.reserve h (call state_size)))
+    (let ok2 (bytes.set_len h (call state_size)))
+    (if (not (and ok1 ok2))
+      (do (bytes.free h) (return (const i64 0))) (do))
+    (let zi (const u64 0))
+    (while (lt zi (call state_size))
+      (do
+        (let zok (bytes.set_u8 h zi (const u32 0)))
+        (set zi (add zi (const u64 1)))))
+    (let rx (bytes.new (const u64 4096)))
+    (if (le rx (const i64 0))
+      (do (bytes.free h) (return (const i64 0))) (do))
+    (let sv (vec.new_u32 (const u64 64)))
+    (if (le sv (const i64 0))
+      (do (bytes.free rx) (bytes.free h) (return (const i64 0))) (do))
+    (let h2 (call h2_conn_new_ex role maxf maxhl maxc initw))
+    (if (le h2 (const i64 0))
+      (do
+        (vec.free_u32 sv) (bytes.free rx) (bytes.free h)
+        (return (const i64 0))) (do))
+    (let enc (call hpack_enc_new (const u64 4096)))
+    (if (le enc (const i64 0))
+      (do
+        (call h2_conn_free h2) (vec.free_u32 sv) (bytes.free rx) (bytes.free h)
+        (return (const i64 0))) (do))
+    (call sset h (const u64 0) (call state_magic))
+    (call sset h (const u64 8) (call state_version))
+    (call sset_i64 h (const u64 16) sock)
+    (call sset_i64 h (const u64 24) h2)
+    (call sset_i64 h (const u64 32) enc)
+    (call sset h (const u64 40) role)
+    (call sset_i64 h (const u64 48) timeout_ms)
+    (call sset h (const u64 56) maxf)
+    (call sset h (const u64 64) maxhl)
+    (call sset h (const u64 72) maxc)
+    (call sset h (const u64 80) initw)
+    (call sset h (const u64 88) (call default_initial_window))
+    (call sset h (const u64 96) (call default_max_frame))
+    (call sset h (const u64 104) (call max_config_streams))
+    (call sset h (const u64 112) (call default_initial_window))
+    (call sset_i64 h (const u64 120) (const i64 65535))
+    (let flags0 (if auto (const u64 64) (const u64 0)))
+    (call cset_flags h flags0)
+    (call sset_i64 h (const u64 208) rx)
+    (call sset_i64 h (const u64 216) sv)
+    (return h))
+
+  (fn send_bytes_deadline
+    (private) (params (h i64) (data string) (deadline u64)) (ret i64) (effects io alloc)
+    (if (not (call conn_valid h))
+      (do (return (call err_invalid_handle))) (do))
+    (if (call flag_has h (const u64 128))
+      (do (return (call err_closed))) (do))
+    (let sock (call cget_sock h))
+    (if (le sock (const i64 0)) (do (return (call err_closed))) (do))
+    (let total (str.len data))
+    (let off (const u64 0))
+    (while (lt off total)
+      (do
+        (let rem (call remaining_ms deadline))
+        (if (le rem (const i64 0)) (do (return (call err_timeout))) (do))
+        (let left (sub total off))
+        (let chunk (if (gt left (const u64 65536)) (const u64 65536) left))
+        (let piece (str.slice data off chunk))
+        (let sent (call net_send sock piece rem))
+        (if (lt sent (const i64 0))
+          (do
+            (if (call errno_is_timeout (call os_errno))
+              (do (return (call err_timeout))) (do))
+            (return (call err_io)))
+          (do))
+        (if (eq sent (const i64 0)) (do (return (call err_io))) (do))
+        (let bump (cast wrap u64 sent))
+        (call sset h (const u64 176)
+          (add (call sget h (const u64 176)) bump))
+        (set off (add off bump))))
+    (return (call err_ok)))
+
+  (fn send_frame_deadline
+    (private) (params (h i64) (frame string) (deadline u64)) (ret i64) (effects io alloc)
+    (let e (call send_bytes_deadline h frame deadline))
+    (if (eq e (call err_ok))
+      (do
+        (call sset h (const u64 160)
+          (add (call sget h (const u64 160)) (const u64 1))))
+      (do))
+    (return e))
+
+  (fn send_ser_frame_deadline
+    (private) (params (h i64) (r ser_result) (deadline u64)) (ret i64) (effects io alloc)
+    (let ok (get r ok))
+    (let data (get r data))
+    (let code (get r err_code))
+    (drop r)
+    (if (not ok) (do (return (call map_ser_error code))) (do))
+    (return (call send_frame_deadline h data deadline)))
+
+  (fn send_raw_deadline
+    (private) (params (h i64) (data string) (deadline u64)) (ret i64) (effects io alloc)
+    (return (call send_bytes_deadline h data deadline)))
+
+  (fn send_rst_wire
+    (private) (params (h i64) (stream u64) (code u64) (deadline u64))
+    (ret i64) (effects io alloc)
+    (let r (call frame_ser_rst stream code))
+    (return (call send_ser_frame_deadline h r deadline)))
+
+  (fn send_window_wire
+    (private) (params (h i64) (stream u64) (inc u64) (deadline u64))
+    (ret i64) (effects io alloc)
+    (let r (call frame_ser_window_update stream inc))
+    (return (call send_ser_frame_deadline h r deadline)))
+
+  (fn send_ping_wire
+    (private) (params (h i64) (ack bool) (opaque u64) (deadline u64))
+    (ret i64) (effects io alloc)
+    (let r (call frame_ser_ping ack opaque))
+    (return (call send_ser_frame_deadline h r deadline)))
+
+  (fn read_some
+    (private) (params (h i64) (deadline u64)) (ret recv_result) (effects io alloc)
+    (if (not (call conn_valid h))
+      (do (return (call recv_make (call err_invalid_handle) "" (const bool false)))) (do))
+    (if (call flag_has h (const u64 128))
+      (do (return (call recv_make (call err_closed) "" (const bool false)))) (do))
+    (let sock (call cget_sock h))
+    (if (le sock (const i64 0))
+      (do (return (call recv_make (call err_closed) "" (const bool false)))) (do))
+    (let rem (call remaining_ms deadline))
+    (if (le rem (const i64 0))
+      (do (return (call recv_make (call err_timeout) "" (const bool false)))) (do))
+    (let prev (call os_set_errno (const i64 0)))
+    (let chunk (call net_recv_or sock (const u64 65536) rem ""))
+    (let e (call os_errno))
+    (if (eq (str.len chunk) (const u64 0))
+      (do
+        (if (eq e (const i64 0))
+          (do (return (call recv_make (call err_eof) "" (const bool true)))) (do))
+        (if (call errno_is_timeout e)
+          (do (return (call recv_make (call err_timeout) "" (const bool false)))) (do))
+        (if (or (eq e (call eno_epipe)) (eq e (call eno_econnreset)))
+          (do (return (call recv_make (call err_eof) "" (const bool true)))) (do))
+        (return (call recv_make (call err_io) "" (const bool false))))
+      (do))
+    (call buf_append (call cget_rx h) chunk)
+    (call sset h (const u64 184)
+      (add (call sget h (const u64 184)) (str.len chunk)))
+    (return (call recv_make (call err_ok) chunk (const bool false))))
+
+  (fn ensure_rx
+    (private) (params (h i64) (need u64) (deadline u64)) (ret i64) (effects io alloc)
+    (let rx (call cget_rx h))
+    (while (lt (bytes.len rx) need)
+      (do
+        (let rr (call read_some h deadline))
+        (let err (get rr error))
+        (drop rr)
+        (if (ne err (call err_ok)) (do (return err)) (do))))
+    (return (call err_ok)))
+
+  (fn rx_view
+    (private) (params (h i64)) (ret string) (effects alloc)
+    (let rx (call cget_rx h))
+    (let n (bytes.len rx))
+    (return (bytes.slice_to_string rx (const u64 0) n)))
+
+  (fn rx_consume
+    (private) (params (h i64) (n u64)) (ret unit) (effects alloc)
+    (call buf_consume (call cget_rx h) n)
+    (return (const unit)))
+
+  (fn handle_conn_error
+    (private) (params (h i64) (h2code u64) (deadline u64)) (ret unit) (effects io alloc)
+    (if (call flag_has h (const u64 16)) (do (return (const unit))) (do))
+    (call flag_set h (const u64 16))
+    (call sset_i64 h (const u64 192) (call map_h2_error h2code))
+    (call sset h (const u64 152) h2code)
+    (if (call flag_has h (const u64 8))
+      (do (return (const unit))) (do))
+    (if (call flag_has h (const u64 128))
+      (do (return (const unit))) (do))
+    (let last (call sget h (const u64 128)))
+    (let r (call frame_ser_goaway last h2code "" (call max_config_frame)))
+    (let e (call send_ser_frame_deadline h r deadline))
+    (call flag_set h (const u64 8))
+    (return (const unit)))
+
+  (fn build_local_settings
+    (private) (params (h i64)) (ret string) (effects alloc)
+    (let b (bytes.new (const u64 64)))
+    (let role (call cget_role h))
+    (if (eq role (call role_client))
+      (do
+        ; ENABLE_PUSH=0 so servers must not push.
+        (call buf_append_u8 b (const u32 0))
+        (call buf_append_u8 b (const u32 2))
+        (call buf_append_u8 b (const u32 0))
+        (call buf_append_u8 b (const u32 0))
+        (call buf_append_u8 b (const u32 0))
+        (call buf_append_u8 b (const u32 0)))
+      (do))
+    (let maxc (call sget h (const u64 72)))
+    (if (ne maxc (call max_config_streams))
+      (do
+        (call buf_append_u8 b (const u32 0))
+        (call buf_append_u8 b (const u32 3))
+        (call buf_append_u8 b (cast wrap u32 (band (shr maxc (const u64 24)) (const u64 255))))
+        (call buf_append_u8 b (cast wrap u32 (band (shr maxc (const u64 16)) (const u64 255))))
+        (call buf_append_u8 b (cast wrap u32 (band (shr maxc (const u64 8)) (const u64 255))))
+        (call buf_append_u8 b (cast wrap u32 (band maxc (const u64 255)))))
+      (do))
+    (let initw (call sget h (const u64 80)))
+    (if (ne initw (call default_initial_window))
+      (do
+        (call buf_append_u8 b (const u32 0))
+        (call buf_append_u8 b (const u32 4))
+        (call buf_append_u8 b (cast wrap u32 (band (shr initw (const u64 24)) (const u64 255))))
+        (call buf_append_u8 b (cast wrap u32 (band (shr initw (const u64 16)) (const u64 255))))
+        (call buf_append_u8 b (cast wrap u32 (band (shr initw (const u64 8)) (const u64 255))))
+        (call buf_append_u8 b (cast wrap u32 (band initw (const u64 255)))))
+      (do))
+    (let maxf (call sget h (const u64 56)))
+    (if (ne maxf (call default_max_frame))
+      (do
+        (call buf_append_u8 b (const u32 0))
+        (call buf_append_u8 b (const u32 5))
+        (call buf_append_u8 b (cast wrap u32 (band (shr maxf (const u64 24)) (const u64 255))))
+        (call buf_append_u8 b (cast wrap u32 (band (shr maxf (const u64 16)) (const u64 255))))
+        (call buf_append_u8 b (cast wrap u32 (band (shr maxf (const u64 8)) (const u64 255))))
+        (call buf_append_u8 b (cast wrap u32 (band maxf (const u64 255)))))
+      (do))
+    (let maxhl (call sget h (const u64 64)))
+    (if (ne maxhl (call max_config_streams))
+      (do
+        (call buf_append_u8 b (const u32 0))
+        (call buf_append_u8 b (const u32 6))
+        (call buf_append_u8 b (cast wrap u32 (band (shr maxhl (const u64 24)) (const u64 255))))
+        (call buf_append_u8 b (cast wrap u32 (band (shr maxhl (const u64 16)) (const u64 255))))
+        (call buf_append_u8 b (cast wrap u32 (band (shr maxhl (const u64 8)) (const u64 255))))
+        (call buf_append_u8 b (cast wrap u32 (band maxhl (const u64 255)))))
+      (do))
+    (let out (call buf_str b))
+    (bytes.free b)
+    (return out))
+
+  (fn send_local_settings
+    (private) (params (h i64) (deadline u64)) (ret i64) (effects io alloc)
+    (let params (call build_local_settings h))
+    (let role (call cget_role h))
+    (let recv_role (if (eq role (call role_client))
+                     (call role_server) (call role_client)))
+    (let r (call frame_ser_settings (const bool false) params
+              (call max_config_frame) recv_role))
+    (return (call send_ser_frame_deadline h r deadline)))
+
+  ; ------------------------------------------------------------------------
+  ; Connection lifecycle
+  ; ------------------------------------------------------------------------
+
+  (fn server_listen
+    (doc "bind and listen on host:port with backlog (1..4096); returns listener handle or 0")
+    (params (host string) (port u32) (backlog u32)) (ret i64) (effects io alloc)
+    (let hl (str.len host))
+    (if (or (eq hl (const u64 0)) (gt hl (const u64 255)))
+      (do (return (const i64 0))) (do))
+    (if (or (eq backlog (const u32 0))
+            (gt (cast wrap u64 backlog) (call max_config_backlog)))
+      (do (return (const i64 0))) (do))
+    (let lis (call net_tcp_listen host port backlog))
+    (if (le lis (const i64 0)) (do (return (const i64 0))) (do))
+    (return lis))
+
+  (fn server_port
+    (doc "local bound port of a listener handle, or -1 on error")
+    (params (lis i64)) (ret i64) (effects io alloc)
+    (if (le lis (const i64 0)) (do (return (const i64 -1))) (do))
+    (return (call net_local_port lis)))
+
+  (fn server_close
+    (doc "close a listener handle returned by server_listen")
+    (params (lis i64)) (ret unit) (effects io alloc)
+    (if (gt lis (const i64 0)) (do (call net_close lis)) (do))
+    (return (const unit)))
+
+  (fn conn_server_new_ex
+    (doc "accept one TCP connection and create a server-side h2c handle with explicit limits; sends the server SETTINGS preface immediately")
+    (params (lis i64) (timeout_ms i64) (max_frame_size u64)
+            (max_header_list_size u64) (max_concurrent_streams u64)
+            (initial_window_size u64) (auto_refill bool))
+    (ret i64) (effects io alloc)
+    (if (le lis (const i64 0)) (do (return (const i64 0))) (do))
+    (if (not (call config_ok timeout_ms max_frame_size max_header_list_size
+                max_concurrent_streams initial_window_size))
+      (do (return (const i64 0))) (do))
+    (let sock (call net_tcp_accept lis timeout_ms))
+    (if (le sock (const i64 0)) (do (return (const i64 0))) (do))
+    (let h (call create_conn (call role_server) sock timeout_ms
+              max_frame_size max_header_list_size max_concurrent_streams
+              initial_window_size auto_refill))
+    (if (le h (const i64 0))
+      (do (call net_close sock) (return (const i64 0))) (do))
+    (let deadline (call deadline_after timeout_ms))
+    (let e (call send_local_settings h deadline))
+    (if (ne e (call err_ok))
+      (do (call conn_free h) (return (const i64 0))) (do))
+    (call flag_set h (const u64 256))
+    (return h))
+
+  (fn conn_server_new
+    (doc "accept one TCP connection and create a server-side h2c handle with default limits (5000 ms, 16384 frame, 65536 header list, 100 streams, 65535 window)")
+    (params (lis i64) (timeout_ms i64)) (ret i64) (effects io alloc)
+    (return (call conn_server_new_ex lis timeout_ms
+              (call default_max_frame) (call default_max_header_list)
+              (call default_max_streams) (call default_initial_window)
+              (const bool true))))
+
+  (fn conn_client_new_ex
+    (doc "connect to host:port and create a client-side h2c handle; sends the client connection preface and SETTINGS")
+    (params (host string) (port u32) (timeout_ms i64)
+            (max_frame_size u64) (max_header_list_size u64)
+            (max_concurrent_streams u64) (initial_window_size u64)
+            (auto_refill bool))
+    (ret i64) (effects io alloc)
+    (let hl (str.len host))
+    (if (or (eq hl (const u64 0)) (gt hl (const u64 255)))
+      (do (return (const i64 0))) (do))
+    (if (eq port (const u32 0)) (do (return (const i64 0))) (do))
+    (if (not (call config_ok timeout_ms max_frame_size max_header_list_size
+                max_concurrent_streams initial_window_size))
+      (do (return (const i64 0))) (do))
+    (let sock (call net_tcp_connect host port timeout_ms))
+    (if (le sock (const i64 0)) (do (return (const i64 0))) (do))
+    (let h (call create_conn (call role_client) sock timeout_ms
+              max_frame_size max_header_list_size max_concurrent_streams
+              initial_window_size auto_refill))
+    (if (le h (const i64 0))
+      (do (call net_close sock) (return (const i64 0))) (do))
+    (let deadline (call deadline_after timeout_ms))
+    (let e0 (call send_raw_deadline h (call conn_preface) deadline))
+    (if (ne e0 (call err_ok))
+      (do (call conn_free h) (return (const i64 0))) (do))
+    (let e1 (call send_local_settings h deadline))
+    (if (ne e1 (call err_ok))
+      (do (call conn_free h) (return (const i64 0))) (do))
+    (call flag_set h (const u64 1))
+    (return h))
+
+  (fn conn_client_new
+    (doc "connect to host:port and create a client-side h2c handle with default limits")
+    (params (host string) (port u32) (timeout_ms i64)) (ret i64) (effects io alloc)
+    (return (call conn_client_new_ex host port timeout_ms
+              (call default_max_frame) (call default_max_header_list)
+              (call default_max_streams) (call default_initial_window)
+              (const bool true))))
+
+  (fn conn_close
+    (doc "close the socket of a h2c connection without freeing the handle")
+    (params (h i64)) (ret unit) (effects io alloc)
+    (if (not (call conn_valid h)) (do (return (const unit))) (do))
+    (if (call flag_has h (const u64 128)) (do (return (const unit))) (do))
+    (let sock (call cget_sock h))
+    (if (gt sock (const i64 0)) (do (call net_close sock)) (do))
+    (call flag_set h (const u64 128))
+    (return (const unit)))
+
+  (fn conn_free
+    (doc "close and free a h2c connection handle; safe no-op for invalid or freed handles")
+    (params (h i64)) (ret unit) (effects io alloc)
+    (if (not (call conn_valid h)) (do (return (const unit))) (do))
+    (call conn_close h)
+    (let sv (call cget_streams h))
+    (let n (call st_count h))
+    (let i (const u64 0))
+    (while (lt i n)
+      (do
+        (let hd (call st_buf_get h i (const u64 0)))
+        (if (gt hd (const i64 0)) (do (bytes.free hd)) (do))
+        (let bd (call st_buf_get h i (const u64 1)))
+        (if (gt bd (const i64 0)) (do (bytes.free bd)) (do))
+        (let td (call st_buf_get h i (const u64 2)))
+        (if (gt td (const i64 0)) (do (bytes.free td)) (do))
+        (set i (add i (const u64 1)))))
+    (if (gt sv (const i64 0)) (do (vec.free_u32 sv)) (do))
+    (let rx (call cget_rx h))
+    (if (gt rx (const i64 0)) (do (bytes.free rx)) (do))
+    (let enc (call cget_enc h))
+    (if (gt enc (const i64 0)) (do (call hpack_enc_free enc)) (do))
+    (let h2 (call cget_conn h))
+    (if (gt h2 (const i64 0)) (do (call h2_conn_free h2)) (do))
+    (call sset h (const u64 0) (const u64 0))
+    (bytes.free h)
+    (return (const unit)))
+
+  ; ------------------------------------------------------------------------
+  ; Stream table creation and outbound frames
+  ; ------------------------------------------------------------------------
+
+  (fn ensure_stream
+    (private) (params (h i64) (id u64) (local_init bool)) (ret u64) (effects alloc)
+    (let slot (call st_find h id))
+    (if (ne slot (call h2c_none)) (do (return slot)) (do))
+    (let flags (if local_init (const u64 128) (const u64 0)))
+    (let sw (cast wrap i64 (call cget_peer_initial_window h)))
+    (let rw (cast wrap i64 (call cget_local_initial_window h)))
+    (return (call st_add h id flags sw rw)))
+
+  (fn conn_open_stream
+    (doc "open the next locally initiated stream (parity/ordering/max-concurrency enforced); returns stream id or 0 on limit/error")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call conn_valid h)) (do (return (const u64 0))) (do))
+    (if (call flag_has h (const u64 16)) (do (return (const u64 0))) (do))
+    (if (call flag_has h (const u64 4)) (do (return (const u64 0))) (do))
+    (if (call flag_has h (const u64 8)) (do (return (const u64 0))) (do))
+    (let h2 (call cget_conn h))
+    (let sid (call h2_conn_begin_stream h2))
+    (if (eq sid (const u64 0)) (do (return (const u64 0))) (do))
+    (let slot (call ensure_stream h sid (const bool true)))
+    (drop slot)
+    (return sid))
+
+  (fn send_headers_block
+    (private)
+    (params (h i64) (slot u64) (block string) (end_stream bool) (deadline u64))
+    (ret i64) (effects io alloc)
+    (let stream (cast wrap u64 (call st_get h slot (const u64 0))))
+    (let pmax (call cget_peer_max_frame h))
+    (if (not (call max_frame_config_ok pmax))
+      (do (return (call err_protocol))) (do))
+    (let total (str.len block))
+    (if (le total pmax)
+      (do
+        (let r0 (call frame_ser_headers stream end_stream (const bool true)
+                   (const bool false) (const u64 0) (const bool false)
+                   (const bool false) (const u64 0) (const u64 0) block pmax))
+        (let e0 (call send_ser_frame_deadline h r0 deadline))
+        (if (ne e0 (call err_ok)) (do (return e0)) (do))
+        (call st_flags_or h slot (const u32 8))
+        (if end_stream (do (call st_mark_send_closed h slot)) (do))
+        (return (call err_ok)))
+      (do))
+    (let off (const u64 0))
+    (let first (const bool true))
+    (while (lt off total)
+      (do
+        (let left (sub total off))
+        (let chunk (if (gt left pmax) pmax left))
+        (let piece (str.slice block off chunk))
+        (let last (eq (add off chunk) total))
+        (let r (if first
+                 (call frame_ser_headers stream end_stream (const bool false)
+                   (const bool false) (const u64 0) (const bool false)
+                   (const bool false) (const u64 0) (const u64 0) piece pmax)
+                 (call frame_ser_continuation stream last piece pmax)))
+        (let e (call send_ser_frame_deadline h r deadline))
+        (if (ne e (call err_ok)) (do (return e)) (do))
+        (set first (const bool false))
+        (set off (add off chunk))))
+    (call st_flags_or h slot (const u32 8))
+    (if end_stream (do (call st_mark_send_closed h slot)) (do))
+    (return (call err_ok)))
+
+  (fn send_data_block
+    (private)
+    (params (h i64) (slot u64) (data string) (end_stream bool) (deadline u64))
+    (ret i64) (effects io alloc)
+    (let stream (cast wrap u64 (call st_get h slot (const u64 0))))
+    (let those_flags (call st_get h slot (const u64 1)))
+    (if (ne (band those_flags (const u32 5)) (const u32 0))
+      (do (return (call err_closed))) (do))
+    (let total (str.len data))
+    (if (eq total (const u64 0))
+      (do
+        (if (not end_stream) (do (return (call err_ok))) (do))
+        (let pmax0 (call cget_peer_max_frame h))
+        (if (not (call max_frame_config_ok pmax0))
+          (do (return (call err_protocol))) (do))
+        (let r0 (call frame_ser_data stream (const bool true) (const bool false)
+                   (const u64 0) "" pmax0))
+        (let e0 (call send_ser_frame_deadline h r0 deadline))
+        (if (eq e0 (call err_ok)) (do (call st_mark_send_closed h slot)) (do))
+        (return e0))
+      (do))
+    (let off (const u64 0))
+    (let sent_end (const bool false))
+    (let guard (const u64 0))
+    (while (or (lt off total) (and end_stream (not sent_end)))
+      (do
+        (set guard (add guard (const u64 1)))
+        (if (gt guard (const u64 1000000))
+          (do (return (call err_timeout))) (do))
+        (if (ne (band (call st_get h slot (const u64 1)) (const u32 5)) (const u32 0))
+          (do (return (call err_closed))) (do))
+        (let pmax (call cget_peer_max_frame h))
+        (if (not (call max_frame_config_ok pmax))
+          (do (return (call err_protocol))) (do))
+        (if (ge off total)
+          (do
+            (let rend (call frame_ser_data stream (const bool true)
+                         (const bool false) (const u64 0) "" pmax))
+            (let eend (call send_ser_frame_deadline h rend deadline))
+            (if (ne eend (call err_ok)) (do (return eend)) (do))
+            (call st_mark_send_closed h slot)
+            (set sent_end (const bool true)))
+          (do
+            (let conn_w (call cget_peer_conn_window h))
+            (let stream_w (call st_send_win h slot))
+            (if (or (le conn_w (const i64 0)) (le stream_w (const i64 0)))
+              (do
+                (let ev (call conn_read_frame_deadline h deadline))
+                (let everr (get ev error))
+                (drop ev)
+                (if (ne everr (call err_ok)) (do (return everr)) (do)))
+              (do
+                (let left (sub total off))
+                (let limit pmax)
+                (if (gt limit (cast wrap u64 conn_w))
+                  (do (set limit (cast wrap u64 conn_w))) (do))
+                (if (gt limit (cast wrap u64 stream_w))
+                  (do (set limit (cast wrap u64 stream_w))) (do))
+                (let chunk (if (gt left limit) limit left))
+                (if (eq chunk (const u64 0))
+                  (do (return (call err_protocol))) (do))
+                (let es (and end_stream (eq (add off chunk) total)))
+                (let piece (str.slice data off chunk))
+                (let rdat (call frame_ser_data stream es (const bool false)
+                             (const u64 0) piece pmax))
+                (let edat (call send_ser_frame_deadline h rdat deadline))
+                (if (ne edat (call err_ok)) (do (return edat)) (do))
+                (set off (add off chunk))
+                (call sset_i64 h (const u64 120) (sub conn_w (cast wrap i64 chunk)))
+                (call st_set_send_win h slot (sub stream_w (cast wrap i64 chunk)))
+                (if es
+                  (do
+                    (call st_mark_send_closed h slot)
+                    (set sent_end (const bool true)))
+                  (do))))))))
+    (return (call err_ok)))
+
+  (fn conn_send_ping
+    (doc "send a PING frame (ack=true for a PING ACK) with 64-bit opaque data")
+    (params (h i64) (ack bool) (opaque u64)) (ret i64) (effects io alloc)
+    (if (not (call conn_valid h)) (do (return (call err_invalid_handle))) (do))
+    (if (call flag_has h (const u64 16)) (do (return (call err_closed))) (do))
+    (let deadline (call deadline_after (call cget_timeout h)))
+    (return (call send_ping_wire h ack opaque deadline)))
+
+  (fn conn_send_window_update
+    (doc "send a WINDOW_UPDATE frame and account the increased local receive window")
+    (params (h i64) (stream u64) (inc u64)) (ret i64) (effects io alloc)
+    (if (not (call conn_valid h)) (do (return (call err_invalid_handle))) (do))
+    (if (call flag_has h (const u64 16)) (do (return (call err_closed))) (do))
+    (if (or (eq inc (const u64 0)) (gt inc (call max_window_size)))
+      (do (return (call err_protocol))) (do))
+    (if (gt stream (call max_window_size))
+      (do (return (call err_protocol))) (do))
+    (let slot (call h2c_none))
+    (if (ne stream (const u64 0))
+      (do
+        (set slot (call st_find h stream))
+        (if (eq slot (call h2c_none))
+          (do (return (call err_invalid_arg))) (do))
+        (if (call st_flags_has h slot (const u32 6))
+          (do (return (call err_closed))) (do)))
+      (do))
+    (let h2 (call cget_conn h))
+    (let okw (call h2_conn_window_update_local h2 stream inc))
+    (if (not okw) (do (return (call err_flow_control))) (do))
+    (let deadline (call deadline_after (call cget_timeout h)))
+    (let e (call send_window_wire h stream inc deadline))
+    (if (ne e (call err_ok)) (do (return e)) (do))
+    (if (eq stream (const u64 0))
+      (do
+        (let cur (call cget_conn_recv_window h))
+        (call sset h (const u64 88) (add cur inc)))
+      (do
+        (let rw (call st_recv_win h slot))
+        (call st_set_recv_win h slot (add rw (cast wrap i64 inc)))))
+    (return (call err_ok)))
+
+  (fn conn_send_rst
+    (doc "send RST_STREAM for a known stream and mark it reset/closed")
+    (params (h i64) (stream u64) (code u64)) (ret i64) (effects io alloc)
+    (if (not (call conn_valid h)) (do (return (call err_invalid_handle))) (do))
+    (if (call flag_has h (const u64 16)) (do (return (call err_closed))) (do))
+    (if (eq stream (const u64 0)) (do (return (call err_protocol))) (do))
+    (let slot (call st_find h stream))
+    (if (eq slot (call h2c_none))
+      (do (return (call err_invalid_arg))) (do))
+    (let deadline (call deadline_after (call cget_timeout h)))
+    (let e (call send_rst_wire h stream code deadline))
+    (if (eq e (call err_ok)) (do (call st_mark_reset h slot)) (do))
+    (return e))
+
+  (fn conn_send_goaway
+    (doc "send GOAWAY and reject subsequent locally initiated streams")
+    (params (h i64) (last_stream u64) (code u64) (debug string)) (ret i64) (effects io alloc)
+    (if (not (call conn_valid h)) (do (return (call err_invalid_handle))) (do))
+    (if (call flag_has h (const u64 16)) (do (return (call err_closed))) (do))
+    (if (gt (str.len debug) (call max_config_frame))
+      (do (return (call err_frame_size))) (do))
+    (let deadline (call deadline_after (call cget_timeout h)))
+    (let r (call frame_ser_goaway last_stream code debug (call max_config_frame)))
+    (let e (call send_ser_frame_deadline h r deadline))
+    (if (eq e (call err_ok))
+      (do (call flag_set h (const u64 8))) (do))
+    (return e))
+
+  (fn conn_shutdown
+    (doc "send GOAWAY(NO_ERROR) using the highest peer stream received so far")
+    (params (h i64)) (ret i64) (effects io alloc)
+    (if (not (call conn_valid h)) (do (return (call err_invalid_handle))) (do))
+    (let last (call sget h (const u64 128)))
+    (return (call conn_send_goaway h last (call h2_err_no_error) "")))
+
+  (fn conn_ping
+    (doc "send PING and wait for the matching PING ACK, processing interleaved frames")
+    (params (h i64) (opaque u64)) (ret i64) (effects io alloc)
+    (if (not (call conn_valid h)) (do (return (call err_invalid_handle))) (do))
+    (let e0 (call conn_send_ping h (const bool false) opaque))
+    (if (ne e0 (call err_ok)) (do (return e0)) (do))
+    (let deadline (call deadline_after (call cget_timeout h)))
+    (while (const bool true)
+      (do
+        (let ev (call conn_read_frame_deadline h deadline))
+        (let everr (get ev error))
+        (let evkind (get ev kind))
+        (let evaux (get ev aux))
+        (drop ev)
+        (if (ne everr (call err_ok)) (do (return everr)) (do))
+        (if (and (eq evkind (call ek_ping_ack)) (eq evaux opaque))
+          (do (return (call err_ok))) (do))))
+    (return (call err_timeout)))
+
+  (fn conn_send_headers
+    (doc "HPACK-encode a NUL-delimited header list, validate HTTP/2 semantics and send HEADERS (+CONTINUATION as needed)")
+    (params (h i64) (stream u64) (headers_blob string) (end_stream bool))
+    (ret i64) (effects io alloc)
+    (if (not (call conn_valid h)) (do (return (call err_invalid_handle))) (do))
+    (if (call flag_has h (const u64 16)) (do (return (call err_closed))) (do))
+    (let slot (call st_find h stream))
+    (if (eq slot (call h2c_none))
+      (do (return (call err_invalid_arg))) (do))
+    (if (call st_flags_has h slot (const u32 5))
+      (do (return (call err_closed))) (do))
+    (let bh (bytes.new (add (str.len headers_blob) (const u64 64))))
+    (let spans (vec.new_u32 (const u64 32)))
+    (if (or (le bh (const i64 0)) (le spans (const i64 0)))
+      (do
+        (if (gt bh (const i64 0)) (do (bytes.free bh)) (do))
+        (if (gt spans (const i64 0)) (do (vec.free_u32 spans)) (do))
+        (return (call err_headers)))
+      (do))
+    (let parsed (call append_blob_pairs headers_blob bh spans))
+    (if (not parsed)
+      (do
+        (bytes.free bh) (vec.free_u32 spans)
+        (return (call err_headers)))
+      (do))
+    (let body (call buf_str bh))
+    (let role (call cget_role h))
+    (let has_sent (call st_flags_has h slot (const u32 8)))
+    (let vstat (const i64 0))
+    (if (eq role (call role_client))
+      (do
+        (if has_sent
+          (do (set vstat (call http_validate_trailer body spans)))
+          (do (set vstat (call http_validate_request body spans (const bool false))))))
+      (do
+        (if has_sent
+          (do (set vstat (call http_validate_trailer body spans)))
+          (do (set vstat (call http_validate_response body spans))))))
+    (if (ne vstat (const i64 0))
+      (do
+        (bytes.free bh) (vec.free_u32 spans)
+        (return (call err_headers)))
+      (do))
+    (let enc (call cget_enc h))
+    (let er (call hpack_enc_encode enc body spans))
+    (let eok (get er ok))
+    (let edata (get er data))
+    (let eerr (get er err))
+    (drop er)
+    (if (not eok)
+      (do
+        (bytes.free bh) (vec.free_u32 spans)
+        (return (call err_hpack)))
+      (do))
+    (let deadline (call deadline_after (call cget_timeout h)))
+    (let e (call send_headers_block h slot edata end_stream deadline))
+    (bytes.free bh)
+    (vec.free_u32 spans)
+    (return e))
+
+  (fn conn_send_data
+    (doc "send DATA respecting peer max frame size and connection/stream flow-control windows")
+    (params (h i64) (stream u64) (data string) (end_stream bool))
+    (ret i64) (effects io alloc)
+    (if (not (call conn_valid h)) (do (return (call err_invalid_handle))) (do))
+    (if (call flag_has h (const u64 16)) (do (return (call err_closed))) (do))
+    (let slot (call st_find h stream))
+    (if (eq slot (call h2c_none))
+      (do (return (call err_invalid_arg))) (do))
+    (let deadline (call deadline_after (call cget_timeout h)))
+    (return (call send_data_block h slot data end_stream deadline)))
+
+  ; ------------------------------------------------------------------------
+  ; Inbound frame/event processing
+  ; ------------------------------------------------------------------------
+
+  (fn precheck_skip
+    (private) (params) (ret i64) (effects) (return (const i64 777)))
+
+  (fn data_precheck
+    (private) (params (h i64) (stream u64) (flen u64) (deadline u64))
+    (ret i64) (effects io alloc)
+    (let slot (call st_find h stream))
+    (if (eq slot (call h2c_none)) (do (return (call precheck_skip))) (do))
+    (if (call st_flags_has h slot (const u32 6))
+      (do (return (call precheck_skip))) (do))
+    (let connw (call cget_conn_recv_window h))
+    (if (gt flen connw)
+      (do
+        (call handle_conn_error h (call h2_err_flow_control) deadline)
+        (return (call err_flow_control)))
+      (do))
+    (let streamw (call st_recv_win h slot))
+    (if (or (lt streamw (const i64 0))
+            (gt flen (cast wrap u64 streamw)))
+      (do
+        (call sset h (const u64 88) (sub connw flen))
+        (let srst (call send_stream_error_from_event h stream
+                      (call h2_err_flow_control) deadline))
+        (return (call err_stream)))
+      (do))
+    (call sset h (const u64 88) (sub connw flen))
+    (call st_set_recv_win h slot (sub streamw (cast wrap i64 flen)))
+    (return (call err_ok)))
+
+  (fn data_refill
+    (private) (params (h i64) (stream u64) (flen u64) (end_stream bool)
+                     (deadline u64))
+    (ret i64) (effects io alloc)
+    (if (not (call flag_has h (const u64 64)))
+      (do (return (call err_ok))) (do))
+    (if (eq flen (const u64 0)) (do (return (call err_ok))) (do))
+    (let h2 (call cget_conn h))
+    (let connw (call cget_conn_recv_window h))
+    (if (le (add connw flen) (call max_window_size))
+      (do
+        (let wok (call h2_conn_window_update_local h2 (const u64 0) flen))
+        (if wok
+          (do
+            (let we (call send_window_wire h (const u64 0) flen deadline))
+            (if (ne we (call err_ok)) (do (return we)) (do))
+            (call sset h (const u64 88) (add connw flen)))
+          (do)))
+      (do))
+    (if (not end_stream)
+      (do
+        (let slot (call st_find h stream))
+        (if (ne slot (call h2c_none))
+          (do
+            (if (eq (band (call st_get h slot (const u64 1)) (const u32 6))
+                    (const u32 0))
+              (do
+                (let rw (call st_recv_win h slot))
+                (if (and (ge rw (const i64 0))
+                         (le (add (cast wrap u64 rw) flen)
+                             (call max_window_size)))
+                  (do
+                    (let wok2 (call h2_conn_window_update_local h2 stream flen))
+                    (if wok2
+                      (do
+                        (let we2 (call send_window_wire h stream flen deadline))
+                        (if (ne we2 (call err_ok)) (do (return we2)) (do))
+                        (call st_set_recv_win h slot
+                          (add rw (cast wrap i64 flen))))
+                      (do)))
+                  (do)))
+              (do)))
+          (do)))
+      (do))
+    (return (call err_ok)))
+
+  (fn ingest_headers
+    (private) (params (h i64) (slot u64) (hconn i64) (i u64) (flags u64))
+    (ret string) (effects alloc)
+    (let existing (call st_get h slot (const u64 11)))
+    (let which (if (eq existing (const u32 0)) (const u64 0) (const u64 2)))
+    (let b (bytes.new (const u64 256)))
+    (let hc (call h2_conn_ev_hdr_count hconn i))
+    (let j (const u64 0))
+    (while (lt j hc)
+      (do
+        (let nm (call h2_conn_ev_hdr_name hconn i j))
+        (let vl (call h2_conn_ev_hdr_value hconn i j))
+        (call buf_append b nm)
+        (call buf_append_u8 b (const u32 0))
+        (call buf_append b vl)
+        (call buf_append_u8 b (const u32 0))
+        (call st_append_pair h slot which nm vl)
+        (if (str.eq nm ":status")
+          (do
+            (call st_set h slot (const u64 10)
+              (cast wrap u32 (call parse_status_value vl))))
+          (do))
+        (set j (add j (const u64 1)))))
+    (call st_set h slot (const u64 11) (add existing (const u32 1)))
+    (call st_flags_or h slot (const u32 16))
+    (if (gt existing (const u32 0))
+      (do (call st_flags_or h slot (const u32 32))) (do))
+    (if (ne (band flags (call flag_end_stream)) (const u64 0))
+      (do (call st_mark_recv_closed h slot)) (do))
+    (let out (call buf_str b))
+    (bytes.free b)
+    (return out))
+
+  (fn process_settings_event
+    (private) (params (h i64) (hconn i64) (i u64) (flags u64)
+                     (is_ack bool) (deadline u64))
+    (ret i64) (effects io alloc)
+    (if is_ack
+      (do
+        (call flag_set h (const u64 32))
+        (return (call err_ok)))
+      (do))
+    (let sc (call h2_conn_ev_setting_count hconn i))
+    (let j (const u64 0))
+    (while (lt j sc)
+      (do
+        (let sid (call h2_conn_ev_setting_id hconn i j))
+        (let val (call h2_conn_ev_setting_value hconn i j))
+        (if (eq sid (call set_header_table_size))
+          (do
+            (call hpack_enc_set_table_size (call cget_enc h) val))
+          (do))
+        (if (eq sid (call set_max_concurrent_streams))
+          (do (call sset h (const u64 104) val)) (do))
+        (if (eq sid (call set_max_frame_size))
+          (do (call sset h (const u64 96) val)) (do))
+        (if (eq sid (call set_initial_window_size))
+          (do
+            (let oldw (call cget_peer_initial_window h))
+            (let delta (sub (cast wrap i64 val) (cast wrap i64 oldw)))
+            (let nst (call st_count h))
+            (let k (const u64 0))
+            (while (lt k nst)
+              (do
+                (let cur (call st_send_win h k))
+                (let nw (add cur delta))
+                (if (or (gt nw (const i64 2147483647))
+                        (lt nw (const i64 -2147483648)))
+                  (do
+                    (call handle_conn_error h (call h2_err_flow_control) deadline)
+                    (return (call err_flow_control)))
+                  (do))
+                (call st_set_send_win h k nw)
+                (set k (add k (const u64 1)))))
+            (call sset h (const u64 112) val))
+          (do))
+        (set j (add j (const u64 1)))))
+    (call sset h (const u64 200)
+      (add (call sget h (const u64 200)) (const u64 1)))
+    (let role (call cget_role h))
+    (let r (call frame_ser_settings (const bool true) ""
+              (call max_config_frame) role))
+    (return (call send_ser_frame_deadline h r deadline)))
+
+  (fn process_ping_event
+    (private) (params (h i64) (hconn i64) (i u64) (flags u64)
+                     (deadline u64))
+    (ret i64) (effects io alloc)
+    (let lo (call h2_conn_ev_aux1 hconn i))
+    (let hi (call h2_conn_ev_aux2 hconn i))
+    (let opaque (bor lo (shl hi (const u64 32))))
+    (if (eq (band flags (call flag_ack)) (const u64 0))
+      (do (return (call send_ping_wire h (const bool true) opaque deadline)))
+      (do))
+    (return (call err_ok)))
+
+  (fn process_window_event
+    (private) (params (h i64) (stream u64) (inc u64) (deadline u64))
+    (ret i64) (effects io alloc)
+    (if (eq stream (const u64 0))
+      (do
+        (let cur (call cget_peer_conn_window h))
+        (let nw (add cur (cast wrap i64 inc)))
+        (if (or (gt nw (const i64 2147483647)) (lt nw (const i64 0)))
+          (do
+            (call handle_conn_error h (call h2_err_flow_control) deadline)
+            (return (call err_flow_control)))
+          (do))
+        (call sset_i64 h (const u64 120) nw)
+        (return (call err_ok)))
+      (do))
+    (let slot (call st_find h stream))
+    (if (eq slot (call h2c_none)) (do (return (call err_ok))) (do))
+    (if (ne (band (call st_get h slot (const u64 1)) (const u32 5))
+            (const u32 0))
+      (do (return (call err_ok))) (do))
+    (let cur2 (call st_send_win h slot))
+    (let nw2 (add cur2 (cast wrap i64 inc)))
+    (if (or (gt nw2 (const i64 2147483647)) (lt nw2 (const i64 -2147483648)))
+      (do
+        (let srst2 (call send_stream_error_from_event h stream
+                       (call h2_err_flow_control) deadline))
+        (return (call err_ok)))
+      (do))
+    (call st_set_send_win h slot nw2)
+    (return (call err_ok)))
+
+  (fn ingest_data
+    (private) (params (h i64) (slot u64) (hconn i64) (i u64) (flags u64)
+                      (frame string))
+    (ret string) (effects alloc)
+    (let ds (call h2_conn_ev_data hconn i frame))
+    (call st_append h slot (const u64 1) ds)
+    (if (ne (band flags (call flag_end_stream)) (const u64 0))
+      (do (call st_mark_recv_closed h slot)) (do))
+    (return ds))
+
+  (fn send_stream_error_from_event
+    (private) (params (h i64) (stream u64) (code u64) (deadline u64))
+    (ret i64) (effects io alloc)
+    (let slot (call st_find h stream))
+    (if (ne slot (call h2c_none))
+      (do (call st_mark_reset h slot)) (do))
+    (if (eq stream (const u64 0)) (do (return (call err_ok))) (do))
+    (return (call send_rst_wire h stream code deadline)))
+
+  (fn process_frame_events
+    (private)
+    (params (h i64) (hconn i64) (frame string) (ftype u64) (fflags u64)
+            (fstream u64) (flen u64) (pre_ret i64) (deadline u64))
+    (ret frame_event) (effects io alloc)
+    (let evn (call h2_conn_ev_count hconn))
+    (let evi (const u64 0))
+    (let hdr_blob "")
+    (let data_blob "")
+    (let prim_kind (call ek_none))
+    (let prim_stream fstream)
+    (let prim_flags fflags)
+    (let prim_code (const u64 0))
+    (let prim_aux (const u64 0))
+    (let stream_err_flag (const bool false))
+    (let stream_err_stream (const u64 0))
+    (let stream_err_code (const u64 0))
+    (let push_err (const bool false))
+    (let send_fail (const i64 0))
+    (while (lt evi evn)
+      (do
+        (let et (call h2_conn_ev_type hconn evi))
+        (let es (call h2_conn_ev_stream hconn evi))
+        (if (eq et (call ev_headers))
+          (do
+            (let hslot (call st_find h es))
+            (if (eq hslot (call h2c_none))
+              (do (set hslot (call ensure_stream h es (const bool false)))) (do))
+            (let hblob (call ingest_headers h hslot hconn evi fflags))
+            (set hdr_blob hblob)
+            (set prim_kind (call ek_headers))
+            (set prim_stream es)
+            (set prim_flags fflags))
+          (do))
+        (if (eq et (call ev_data))
+          (do
+            (let dslot (call st_find h es))
+            (let ddata (if (ne dslot (call h2c_none))
+                         (call ingest_data h dslot hconn evi fflags frame)
+                         (call h2_conn_ev_data hconn evi frame)))
+            (set data_blob ddata)
+            (set prim_kind (call ek_data))
+            (set prim_stream es)
+            (set prim_flags fflags)
+            (if (and (ne dslot (call h2c_none)) (eq pre_ret (const i64 0)))
+              (do
+                ; Window updates are advisory; a peer closing right after
+                ; END_STREAM must not turn a completed response into I/O error.
+                (let refill_e (call data_refill h es flen
+                                  (ne (band fflags (call flag_end_stream))
+                                      (const u64 0))
+                                  deadline))
+                (drop refill_e))
+              (do)))
+          (do))
+        (if (eq et (call ev_settings))
+          (do
+            (let is_ack (ne (band fflags (call flag_ack)) (const u64 0)))
+            (let se (call process_settings_event h hconn evi fflags is_ack deadline))
+            (drop se)
+            (set prim_kind (if is_ack (call ek_settings_ack) (call ek_settings)))
+            (set prim_stream (const u64 0))
+            (set prim_flags fflags)
+            (set prim_aux (call h2_conn_ev_setting_count hconn evi)))
+          (do))
+        (if (eq et (call ev_ping))
+          (do
+            (let pe (call process_ping_event h hconn evi fflags deadline))
+            (drop pe)
+            (let plo (call h2_conn_ev_aux1 hconn evi))
+            (let phi (call h2_conn_ev_aux2 hconn evi))
+            (set prim_kind (if (ne (band fflags (call flag_ack)) (const u64 0))
+                             (call ek_ping_ack) (call ek_ping)))
+            (set prim_stream (const u64 0))
+            (set prim_flags fflags)
+            (set prim_aux (bor plo (shl phi (const u64 32)))))
+          (do))
+        (if (eq et (call ev_window_update))
+          (do
+            (let wink (call h2_conn_ev_aux1 hconn evi))
+            (let we (call process_window_event h es wink deadline))
+            (if (ne we (call err_ok)) (do (set send_fail we)) (do))
+            (set prim_kind (call ek_window_update))
+            (set prim_stream es)
+            (set prim_flags fflags)
+            (set prim_aux wink))
+          (do))
+        (if (eq et (call ev_rst_stream))
+          (do
+            (let rslot (call st_find h es))
+            (if (ne rslot (call h2c_none))
+              (do (call st_mark_reset h rslot)) (do))
+            (set prim_kind (call ek_rst_stream))
+            (set prim_stream es)
+            (set prim_flags fflags)
+            (set prim_code (call h2_conn_ev_aux1 hconn evi)))
+          (do))
+        (if (eq et (call ev_goaway))
+          (do
+            (let glast (call h2_conn_ev_aux1 hconn evi))
+            (let gcode (call h2_conn_ev_aux2 hconn evi))
+            (let gdebug (call h2_conn_ev_data hconn evi frame))
+            (call flag_set h (const u64 4))
+            (call sset h (const u64 144) glast)
+            (call sset h (const u64 152) gcode)
+            (set data_blob gdebug)
+            (set prim_kind (call ek_goaway))
+            (set prim_stream (const u64 0))
+            (set prim_flags fflags)
+            (set prim_code gcode)
+            (set prim_aux glast))
+          (do))
+        (if (eq et (call ev_stream_error))
+          (do
+            (let secode (call h2_conn_ev_aux1 hconn evi))
+            (let see (call send_stream_error_from_event h es secode deadline))
+            (drop see)
+            (set stream_err_flag (const bool true))
+            (set stream_err_stream es)
+            (set stream_err_code secode))
+          (do))
+        (if (eq et (call ev_push_promise))
+          (do
+            (set push_err (const bool true))
+            (set prim_kind (call ek_push_promise))
+            (set prim_stream es)
+            (set prim_flags fflags)
+            (set prim_aux (call h2_conn_ev_aux1 hconn evi)))
+          (do))
+        (if (eq et (call ev_priority))
+          (do
+            (set prim_kind (call ek_priority))
+            (set prim_stream es)
+            (set prim_flags fflags)
+            (set prim_code (call h2_conn_ev_aux1 hconn evi))
+            (set prim_aux (call h2_conn_ev_aux2 hconn evi)))
+          (do))
+        (if (eq et (call ev_unknown))
+          (do
+            (set prim_kind (call ek_unknown))
+            (set prim_stream es)
+            (set prim_flags fflags)
+            (set prim_aux (call h2_conn_ev_aux1 hconn evi)))
+          (do))
+        (set evi (add evi (const u64 1)))))
+    (if push_err
+      (do
+        (call handle_conn_error h (call h2_err_protocol) deadline)
+        (return (call fe_make (call err_protocol) (call ek_conn_error)
+                  (const u64 0) fflags (call h2_err_protocol)
+                  (const u64 0) flen "" "")))
+      (do))
+    (if (ne send_fail (call err_ok))
+      (do
+        (return (call fe_make send_fail (call ek_conn_error)
+                  (const u64 0) fflags (const u64 0)
+                  (const u64 0) flen "" "")))
+      (do))
+    (if stream_err_flag
+      (do
+        (return (call fe_make (call err_stream) (call ek_stream_error)
+                  stream_err_stream fflags stream_err_code
+                  (const u64 0) flen "" "")))
+      (do))
+    (return (call fe_make (call err_ok) prim_kind prim_stream prim_flags
+              prim_code prim_aux flen data_blob hdr_blob)))
+
+  (fn conn_read_frame_deadline
+    (private) (params (h i64) (deadline u64)) (ret frame_event)
+    (effects io alloc)
+    (if (not (call conn_valid h))
+      (do
+        (return (call fe_make (call err_invalid_handle) (call ek_none)
+                  (const u64 0) (const u64 0) (const u64 0) (const u64 0)
+                  (const u64 0) "" "")))
+      (do))
+    (if (call flag_has h (const u64 16))
+      (do
+        (let lerr (call sget_i64 h (const u64 192)))
+        (let lcode (call sget h (const u64 152)))
+        (return (call fe_make lerr (call ek_conn_error)
+                  (const u64 0) (const u64 0) lcode (const u64 0)
+                  (const u64 0) "" "")))
+      (do))
+    (if (and (eq (call cget_role h) (call role_server))
+             (not (call flag_has h (const u64 2))))
+      (do
+        (let pre_err (call ensure_rx h (const u64 24) deadline))
+        (if (ne pre_err (call err_ok))
+          (do
+            (return (call fe_make pre_err (call ek_none)
+                      (const u64 0) (const u64 0) (const u64 0) (const u64 0)
+                      (const u64 0) "" "")))
+          (do))
+        (let pre_view (str.slice (call rx_view h) (const u64 0) (const u64 24)))
+        (let pre_feed (call h2_conn_feed (call cget_conn h) pre_view
+                         (const u64 0) (const u64 24)))
+        (let pre_status (get pre_feed status))
+        (let pre_code (get pre_feed error_code))
+        (drop pre_feed)
+        (if (eq pre_status (call feed_conn_error))
+          (do
+            (call handle_conn_error h pre_code deadline)
+            (let pre_map (call map_h2_error pre_code))
+            (return (call fe_make pre_map (call ek_conn_error)
+                      (const u64 0) (const u64 0) pre_code (const u64 0)
+                      (const u64 0) "" "")))
+          (do))
+        (call rx_consume h (const u64 24))
+        (call flag_set h (const u64 2)))
+      (do))
+    (while (const bool true)
+      (do
+        (let view (call rx_view h))
+        (let avail (str.len view))
+        (let lmax (call cget_local_max_frame h))
+        (let lrole (call cget_role h))
+        (let fv (call frame_parse_role view (const u64 0) avail lmax lrole))
+        (let fstatus (get fv status))
+        (if (eq fstatus (call fv_incomplete))
+          (do
+            (let fneed (get fv need))
+            (drop fv)
+            (drop view)
+            (let rerr (call ensure_rx h fneed deadline))
+            (if (ne rerr (call err_ok))
+              (do
+                (return (call fe_make rerr (call ek_conn_error)
+                          (const u64 0) (const u64 0) (const u64 0)
+                          (const u64 0) (const u64 0) "" "")))
+              (do)))
+          (do
+            (if (eq fstatus (call fv_conn_error))
+              (do
+                (let fcode (get fv err_code))
+                (drop fv)
+                (drop view)
+                (call handle_conn_error h fcode deadline)
+                (let fmap (call map_h2_error fcode))
+                (return (call fe_make fmap (call ek_conn_error)
+                          (const u64 0) (const u64 0) fcode (const u64 0)
+                          (const u64 0) "" "")))
+              (do
+                (if (eq fstatus (call fv_stream_error))
+                  (do
+                    (let scode (get fv err_code))
+                    (let sstream (get fv err_stream))
+                    (drop fv)
+                    (let hdrlen (call be24 view (const u64 0)))
+                    (let stotal (add (const u64 9) hdrlen))
+                    (drop view)
+                    (call rx_consume h stotal)
+                    (call sset h (const u64 168)
+                      (add (call sget h (const u64 168)) (const u64 1)))
+                    (let srst3 (call send_stream_error_from_event h sstream scode deadline))
+                    (return (call fe_make (call err_stream)
+                              (call ek_stream_error) sstream (const u64 0)
+                              scode (const u64 0) hdrlen "" "")))
+                  (do
+                    (let ftype (get fv frame_type))
+                    (let fflags (get fv flags))
+                    (let fstream (get fv stream))
+                    (let flen (get fv length))
+                    (drop fv)
+                    (drop view)
+                    (let ftotal (add (const u64 9) flen))
+                    (let frame (bytes.slice_to_string (call cget_rx h)
+                                  (const u64 0) ftotal))
+                    (call rx_consume h ftotal)
+                    (call sset h (const u64 168)
+                      (add (call sget h (const u64 168)) (const u64 1)))
+                    (let pre_ret (const i64 0))
+                    (if (eq ftype (call ft_data))
+                      (do
+                        (set pre_ret (call data_precheck h fstream flen deadline)))
+                      (do))
+                    (if (not (or (eq pre_ret (call err_ok))
+                                 (eq pre_ret (call precheck_skip))))
+                      (do
+                        (let pconn (eq pre_ret (call err_flow_control)))
+                        (let pkind (if pconn
+                                     (call ek_conn_error) (call ek_stream_error)))
+                        (drop frame)
+                        (return (call fe_make pre_ret pkind fstream fflags
+                                  (call h2_err_flow_control) (const u64 0)
+                                  flen "" "")))
+                      (do))
+                    (let hconn (call cget_conn h))
+                    (let fr (call h2_conn_feed hconn frame (const u64 0) ftotal))
+                    (let frstatus (get fr status))
+                    (let frcode (get fr error_code))
+                    (drop fr)
+                    (if (eq frstatus (call feed_conn_error))
+                      (do
+                        (drop frame)
+                        (call handle_conn_error h frcode deadline)
+                        (let frmap (call map_h2_error frcode))
+                        (return (call fe_make frmap (call ek_conn_error)
+                                  (const u64 0) (const u64 0) frcode
+                                  (const u64 0) flen "" "")))
+                      (do))
+                    (return (call process_frame_events h hconn frame ftype
+                              fflags fstream flen pre_ret deadline))))))))))
+    (return (call fe_make (call err_timeout) (call ek_none)
+              (const u64 0) (const u64 0) (const u64 0) (const u64 0)
+              (const u64 0) "" ""))
+
+  )
+
+  ; ------------------------------------------------------------------------
+  ; Public frame reading and connection accessors
+  ; ------------------------------------------------------------------------
+
+  (fn conn_read_frame
+    (doc "read and process one peer frame using the connection timeout; returns a frame_event")
+    (params (h i64)) (ret frame_event) (effects io alloc)
+    (if (not (call conn_valid h))
+      (do
+        (return (call fe_make (call err_invalid_handle) (call ek_none)
+                  (const u64 0) (const u64 0) (const u64 0) (const u64 0)
+                  (const u64 0) "" "")))
+      (do))
+    (let deadline (call deadline_after (call cget_timeout h)))
+    (return (call conn_read_frame_deadline h deadline)))
+
+  (fn conn_read_frame_ex
+    (doc "read and process one peer frame with an explicit timeout in milliseconds")
+    (params (h i64) (timeout_ms i64)) (ret frame_event) (effects io alloc)
+    (if (not (call conn_valid h))
+      (do
+        (return (call fe_make (call err_invalid_handle) (call ek_none)
+                  (const u64 0) (const u64 0) (const u64 0) (const u64 0)
+                  (const u64 0) "" "")))
+      (do))
+    (if (or (le timeout_ms (const i64 0))
+            (gt timeout_ms (call max_config_timeout_ms)))
+      (do
+        (return (call fe_make (call err_invalid_arg) (call ek_none)
+                  (const u64 0) (const u64 0) (const u64 0) (const u64 0)
+                  (const u64 0) "" "")))
+      (do))
+    (let deadline (call deadline_after timeout_ms))
+    (return (call conn_read_frame_deadline h deadline)))
+
+  (fn conn_role
+    (doc "connection role: 0 client, 1 server (-1 for invalid handle)")
+    (params (h i64)) (ret i64) (effects alloc)
+    (if (not (call conn_valid h)) (do (return (const i64 -1))) (do))
+    (return (cast wrap i64 (call cget_role h))))
+
+  (fn conn_timeout_ms
+    (doc "configured I/O timeout in milliseconds (0 for invalid handle)")
+    (params (h i64)) (ret i64) (effects alloc)
+    (if (not (call conn_valid h)) (do (return (const i64 0))) (do))
+    (return (call cget_timeout h)))
+
+  (fn conn_socket
+    (doc "underlying socket handle (0 for invalid/closed connection)")
+    (params (h i64)) (ret i64) (effects alloc)
+    (if (not (call conn_valid h)) (do (return (const i64 0))) (do))
+    (if (call flag_has h (const u64 128)) (do (return (const i64 0))) (do))
+    (return (call cget_sock h)))
+
+  (fn conn_local_max_frame
+    (doc "configured local maximum frame payload size")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call conn_valid h)) (do (return (const u64 0))) (do))
+    (return (call cget_local_max_frame h)))
+
+  (fn conn_peer_max_frame
+    (doc "current peer maximum frame payload size from SETTINGS (default 16384)")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call conn_valid h)) (do (return (const u64 0))) (do))
+    (return (call cget_peer_max_frame h)))
+
+  (fn conn_peer_max_streams
+    (doc "current peer MAX_CONCURRENT_STREAMS setting")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call conn_valid h)) (do (return (const u64 0))) (do))
+    (return (call sget h (const u64 104))))
+
+  (fn conn_peer_initial_window
+    (doc "current peer SETTINGS_INITIAL_WINDOW_SIZE")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call conn_valid h)) (do (return (const u64 0))) (do))
+    (return (call cget_peer_initial_window h)))
+
+  (fn conn_peer_connection_window
+    (doc "current outbound connection flow-control window (0 for invalid handle)")
+    (params (h i64)) (ret i64) (effects alloc)
+    (if (not (call conn_valid h)) (do (return (const i64 0))) (do))
+    (return (call cget_peer_conn_window h)))
+
+  (fn conn_stream_count
+    (doc "number of tracked streams (including closed/reset records)")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call conn_valid h)) (do (return (const u64 0))) (do))
+    (return (call st_count h)))
+
+  (fn conn_stream_send_window
+    (doc "current outbound flow-control window for a stream (0 for unknown/invalid)")
+    (params (h i64) (stream u64)) (ret i64) (effects alloc)
+    (if (not (call conn_valid h)) (do (return (const i64 0))) (do))
+    (let slot (call st_find h stream))
+    (if (eq slot (call h2c_none)) (do (return (const i64 0))) (do))
+    (return (call st_send_win h slot)))
+
+  (fn conn_stream_recv_window
+    (doc "tracked inbound flow-control window for a stream (0 for unknown/invalid)")
+    (params (h i64) (stream u64)) (ret i64) (effects alloc)
+    (if (not (call conn_valid h)) (do (return (const i64 0))) (do))
+    (let slot (call st_find h stream))
+    (if (eq slot (call h2c_none)) (do (return (const i64 0))) (do))
+    (return (call st_recv_win h slot)))
+
+  (fn conn_stream_state
+    (doc "RFC 7540 stream state constant for a tracked stream, or -1 when unknown")
+    (params (h i64) (stream u64)) (ret i64) (effects alloc)
+    (if (not (call conn_valid h)) (do (return (const i64 -1))) (do))
+    (let slot (call st_find h stream))
+    (if (eq slot (call h2c_none)) (do (return (const i64 -1))) (do))
+    (let fl (call st_get h slot (const u64 1)))
+    (if (ne (band fl (const u32 4)) (const u32 0))
+      (do (return (cast wrap i64 (call st_closed)))) (do))
+    (let sc (ne (band fl (const u32 1)) (const u32 0)))
+    (let rc (ne (band fl (const u32 2)) (const u32 0)))
+    (if (and sc rc) (do (return (cast wrap i64 (call st_closed)))) (do))
+    (if sc (do (return (cast wrap i64 (call st_half_closed_local)))) (do))
+    (if rc (do (return (cast wrap i64 (call st_half_closed_remote)))) (do))
+    (return (cast wrap i64 (call st_open))))
+
+  (fn conn_settings_acked
+    (doc "true once a peer SETTINGS ACK was processed")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (not (call conn_valid h)) (do (return (const bool false))) (do))
+    (return (call flag_has h (const u64 32))))
+
+  (fn conn_goaway_received
+    (doc "true once the peer sent GOAWAY")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (not (call conn_valid h)) (do (return (const bool false))) (do))
+    (return (call flag_has h (const u64 4))))
+
+  (fn conn_goaway_last
+    (doc "highest stream id from the peer GOAWAY (0 when none)")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call conn_valid h)) (do (return (const u64 0))) (do))
+    (return (call sget h (const u64 144))))
+
+  (fn conn_goaway_code
+    (doc "error code from the peer GOAWAY (0 when none)")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call conn_valid h)) (do (return (const u64 0))) (do))
+    (return (call sget h (const u64 152))))
+
+  (fn conn_frames_sent
+    (doc "number of HTTP/2 frames sent on the connection")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call conn_valid h)) (do (return (const u64 0))) (do))
+    (return (call sget h (const u64 160))))
+
+  (fn conn_frames_received
+    (doc "number of HTTP/2 frames received on the connection")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call conn_valid h)) (do (return (const u64 0))) (do))
+    (return (call sget h (const u64 168))))
+
+  (fn conn_last_error
+    (doc "last connection error mapped to a std.http2_h2c error code (0 when none)")
+    (params (h i64)) (ret i64) (effects alloc)
+    (if (not (call conn_valid h)) (do (return (call err_invalid_handle))) (do))
+    (return (call sget_i64 h (const u64 192))))
+
+  ; ------------------------------------------------------------------------
+  ; Synchronous h2c client request / server request-response exchange
+  ; ------------------------------------------------------------------------
+
+  (fn client_request
+    (doc "perform a synchronous HTTP/2 client request over a loopback/client connection; returns response status, headers (NUL pairs), body and trailers")
+    (params (h i64) (method string) (scheme string) (authority string)
+            (path string) (headers_blob string) (body string))
+    (ret response_result) (effects io alloc)
+    (if (not (call conn_valid h))
+      (do (return (call response_make (call err_invalid_handle) (const u64 0)
+                    "" "" "" (const u64 0) (const u64 0)))) (do))
+    (if (ne (call cget_role h) (call role_client))
+      (do (return (call response_make (call err_invalid_arg) (const u64 0)
+                    "" "" "" (const u64 0) (const u64 0)))) (do))
+    (if (or (eq (str.len method) (const u64 0))
+            (or (eq (str.len scheme) (const u64 0))
+                (eq (str.len path) (const u64 0))))
+      (do (return (call response_make (call err_invalid_arg) (const u64 0)
+                    "" "" "" (const u64 0) (const u64 0)))) (do))
+    (let cr_blob "")
+    (set cr_blob (call hdr_blob_add cr_blob ":method" method))
+    (set cr_blob (call hdr_blob_add cr_blob ":scheme" scheme))
+    (set cr_blob (call hdr_blob_add cr_blob ":path" path))
+    (if (gt (str.len authority) (const u64 0))
+      (do (set cr_blob (call hdr_blob_add cr_blob ":authority" authority))) (do))
+    (if (gt (str.len headers_blob) (const u64 0))
+      (do (set cr_blob (str.concat cr_blob headers_blob))) (do))
+    (let cr_sid (call conn_open_stream h))
+    (if (eq cr_sid (const u64 0))
+      (do
+        (let cr_oe (call conn_last_error h))
+        (if (eq cr_oe (call err_ok))
+          (do
+            (if (or (call flag_has h (const u64 4))
+                    (call flag_has h (const u64 8)))
+              (do (set cr_oe (call err_closed)))
+              (do (set cr_oe (call err_limit)))))
+          (do))
+        (return (call response_make cr_oe (const u64 0) "" "" ""
+                  (const u64 0) (call conn_frames_received h))))
+      (do))
+    (let cr_end (eq (str.len body) (const u64 0)))
+    (let cr_he (call conn_send_headers h cr_sid cr_blob cr_end))
+    (if (ne cr_he (call err_ok))
+      (do
+        (return (call response_make cr_he (const u64 0) "" "" ""
+                  cr_sid (call conn_frames_received h))))
+      (do))
+    (if (not cr_end)
+      (do
+        (let cr_de (call conn_send_data h cr_sid body (const bool true)))
+        (if (ne cr_de (call err_ok))
+          (do
+            (return (call response_make cr_de (const u64 0) "" "" ""
+                      cr_sid (call conn_frames_received h))))
+          (do)))
+      (do))
+    (let cr_deadline (call deadline_after (call cget_timeout h)))
+    (let cr_done (const bool false))
+    (let cr_err (call err_ok))
+    (let cr_guard (const u64 0))
+    (while (and (not cr_done) (eq cr_err (call err_ok)))
+      (do
+        (set cr_guard (add cr_guard (const u64 1)))
+        (if (gt cr_guard (const u64 1000000))
+          (do (set cr_err (call err_timeout)))
+          (do
+            (let cr_slot (call st_find h cr_sid))
+            (if (eq cr_slot (call h2c_none))
+              (do (set cr_err (call err_stream)))
+              (do
+                (let cr_fl (call st_get h cr_slot (const u64 1)))
+                (if (ne (band cr_fl (const u32 4)) (const u32 0))
+                  (do (set cr_err (call err_stream)))
+                  (do
+                    (if (ne (band cr_fl (const u32 2)) (const u32 0))
+                      (do (set cr_done (const bool true)))
+                      (do
+                        (let cr_ev (call conn_read_frame_deadline h cr_deadline))
+                        (let cr_everr (get cr_ev error))
+                        (let cr_kind (get cr_ev kind))
+                        (let cr_estream (get cr_ev stream))
+                        (let cr_aux (get cr_ev aux))
+                        (drop cr_ev)
+                        (if (ne cr_everr (call err_ok))
+                          (do (set cr_err cr_everr))
+                          (do
+                            (if (and (eq cr_kind (call ek_rst_stream))
+                                     (eq cr_estream cr_sid))
+                              (do (set cr_err (call err_stream)))
+                              (do
+                                (if (and (eq cr_kind (call ek_goaway))
+                                         (lt cr_aux cr_sid))
+                                  (do (set cr_err (call err_closed)))
+                                  (do))))))))))))))))
+    (let cr_final_slot (call st_find h cr_sid))
+    (if (or (ne cr_err (call err_ok)) (eq cr_final_slot (call h2c_none)))
+      (do
+        (return (call response_make cr_err (const u64 0) "" "" ""
+                  cr_sid (call conn_frames_received h))))
+      (do))
+    (let cr_status (cast wrap u64 (call st_get h cr_final_slot (const u64 10))))
+    (let cr_hdrs (call st_buf_str h cr_final_slot (const u64 0)))
+    (let cr_body (call st_buf_str h cr_final_slot (const u64 1)))
+    (let cr_trail (call st_buf_str h cr_final_slot (const u64 2)))
+    (return (call response_make (call err_ok) cr_status cr_hdrs cr_body
+              cr_trail cr_sid (call conn_frames_received h))))
+
+  (fn server_read_request
+    (doc "read and assemble the next complete request (headers + body + trailers) on a server connection")
+    (params (h i64)) (ret request_result) (effects io alloc)
+    (if (not (call conn_valid h))
+      (do (return (call request_make (call err_invalid_handle) (const u64 0)
+                    "" "" "" "" "" "" ""))) (do))
+    (if (ne (call cget_role h) (call role_server))
+      (do (return (call request_make (call err_invalid_arg) (const u64 0)
+                    "" "" "" "" "" "" ""))) (do))
+    (let sr_deadline (call deadline_after (call cget_timeout h)))
+    (while (const bool true)
+      (do
+        (let sr_n (call st_count h))
+        (let sr_i (const u64 0))
+        (let sr_found (call h2c_none))
+        (let sr_reset (call h2c_none))
+        (while (and (lt sr_i sr_n) (eq sr_found (call h2c_none)))
+          (do
+            (let sr_fl (call st_get h sr_i (const u64 1)))
+            (if (eq (band sr_fl (const u32 64)) (const u32 0))
+              (do
+                (if (ne (band sr_fl (const u32 4)) (const u32 0))
+                  (do
+                    (if (eq sr_reset (call h2c_none))
+                      (do (set sr_reset sr_i)) (do)))
+                  (do
+                    (if (and (ne (band sr_fl (const u32 2)) (const u32 0))
+                             (ne (band sr_fl (const u32 16)) (const u32 0)))
+                      (do (set sr_found sr_i))
+                      (do)))))
+              (do))
+            (set sr_i (add sr_i (const u64 1)))))
+        (if (ne sr_found (call h2c_none))
+          (do
+            (call st_flags_or h sr_found (const u32 64))
+            (let sr_sid (cast wrap u64 (call st_get h sr_found (const u64 0))))
+            (let sr_hdrs (call st_buf_str h sr_found (const u64 0)))
+            (let sr_body (call st_buf_str h sr_found (const u64 1)))
+            (let sr_trail (call st_buf_str h sr_found (const u64 2)))
+            (let sr_method (call headers_get sr_hdrs ":method"))
+            (let sr_scheme (call headers_get sr_hdrs ":scheme"))
+            (let sr_auth (call headers_get sr_hdrs ":authority"))
+            (let sr_path (call headers_get sr_hdrs ":path"))
+            (return (call request_make (call err_ok) sr_sid sr_method
+                      sr_scheme sr_auth sr_path sr_hdrs sr_body sr_trail)))
+          (do))
+        (if (ne sr_reset (call h2c_none))
+          (do
+            (call st_flags_or h sr_reset (const u32 64))
+            (let sr_rsid (cast wrap u64 (call st_get h sr_reset (const u64 0))))
+            (return (call request_make (call err_stream) sr_rsid
+                      "" "" "" "" "" "" "")))
+          (do))
+        (let sr_ev (call conn_read_frame_deadline h sr_deadline))
+        (let sr_everr (get sr_ev error))
+        (drop sr_ev)
+        (if (ne sr_everr (call err_ok))
+          (do
+            (return (call request_make sr_everr (const u64 0)
+                      "" "" "" "" "" "" "")))
+          (do))))
+    (return (call request_make (call err_timeout) (const u64 0)
+              "" "" "" "" "" "" "")))
+
+  (fn server_send_response
+    (doc "send a completed response (:status, optional headers, DATA END_STREAM) on a server stream")
+    (params (h i64) (stream u64) (status u64) (headers_blob string) (body string))
+    (ret i64) (effects io alloc)
+    (if (not (call conn_valid h))
+      (do (return (call err_invalid_handle))) (do))
+    (if (ne (call cget_role h) (call role_server))
+      (do (return (call err_invalid_arg))) (do))
+    (if (eq stream (const u64 0)) (do (return (call err_invalid_arg))) (do))
+    (let ss_slot (call st_find h stream))
+    (if (eq ss_slot (call h2c_none))
+      (do (return (call err_invalid_arg))) (do))
+    (let ss_fl (call st_get h ss_slot (const u64 1)))
+    (if (ne (band ss_fl (const u32 5)) (const u32 0))
+      (do (return (call err_closed))) (do))
+    (if (eq (band ss_fl (const u32 2)) (const u32 0))
+      (do (return (call err_invalid_arg))) (do))
+    (let ss_blob (call hdr_blob_add "" ":status" (call decimal_u64 status)))
+    (if (gt (str.len headers_blob) (const u64 0))
+      (do (set ss_blob (str.concat ss_blob headers_blob))) (do))
+    (let ss_end (eq (str.len body) (const u64 0)))
+    (let ss_he (call conn_send_headers h stream ss_blob ss_end))
+    (if (ne ss_he (call err_ok)) (do (return ss_he)) (do))
+    (if (not ss_end)
+      (do (return (call conn_send_data h stream body (const bool true))))
+      (do))
+    (return (call err_ok)))
+
+  (fn server_send_trailers
+    (doc "send a final HEADERS frame with trailers (NUL-delimited pairs) and END_STREAM")
+    (params (h i64) (stream u64) (trailers_blob string)) (ret i64) (effects io alloc)
+    (if (not (call conn_valid h))
+      (do (return (call err_invalid_handle))) (do))
+    (if (ne (call cget_role h) (call role_server))
+      (do (return (call err_invalid_arg))) (do))
+    (return (call conn_send_headers h stream trailers_blob (const bool true))))
+
+
+)
+
