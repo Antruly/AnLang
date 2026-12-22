@@ -201,6 +201,21 @@
     (params (fd i64) (level u32) (optname u32) (optval u32)) (ret i64) (effects io)
     (return (os.setsockopt fd level optname optval)))
 
+  (fn setsockopt_ip_mreq
+    (doc "set an IPPROTO_IP IPv4 multicast group membership using struct ip_mreq built from dotted-quad group_ip and interface iface_ip (0.0.0.0 for INADDR_ANY); option must be ip_add_membership() or ip_drop_membership(); returns 0 on success or -1 with errno preserved (EINVAL for unsupported option or invalid address, EBADF for fd < 0 or closed fd, kernel errors such as EADDRINUSE/EADDRNOTAVAIL/ENODEV preserved; ENOSYS on non-Linux)")
+    (params (fd i64) (option u32) (group_ip string) (iface_ip string)) (ret i64) (effects io)
+    (return (os.setsockopt_ip_mreq fd option group_ip iface_ip)))
+
+  (fn setsockopt_ip_u8
+    (doc "set an IPPROTO_IP unsigned-byte multicast option (ip_multicast_ttl() or ip_multicast_loop()) from value in 0..255; returns 0 on success or -1 with errno preserved (EINVAL for unsupported option or value > 255, EBADF for fd < 0 or closed fd; ENOSYS on non-Linux)")
+    (params (fd i64) (option u32) (value u32)) (ret i64) (effects io)
+    (return (os.setsockopt_ip_u8 fd option value)))
+
+  (fn getsockopt_ip_u8
+    (doc "read an IPPROTO_IP unsigned-byte multicast option (ip_multicast_ttl() or ip_multicast_loop()) as 0..255; returns the option value on success or -1 with errno preserved (EINVAL for unsupported option, EBADF for fd < 0 or closed fd; ENOSYS on non-Linux; Linux normalizes nonzero IP_MULTICAST_LOOP to 1)")
+    (params (fd i64) (option u32)) (ret i64) (effects io)
+    (return (os.getsockopt_ip_u8 fd option)))
+
   (fn socket_error
     (doc "consume pending SO_ERROR from socket fd; returns error number (0 if connected) or -1")
     (params (fd i64)) (ret i64) (effects io)
@@ -681,6 +696,31 @@
     (doc "SO_KEEPALIVE socket option name")
     (params) (ret u32) (effects)
     (return (os.so_keepalive)))
+
+  (fn ipproto_ip
+    (doc "IPPROTO_IP socket option level")
+    (params) (ret u32) (effects)
+    (return (os.ipproto_ip)))
+
+  (fn ip_add_membership
+    (doc "IP_ADD_MEMBERSHIP IPv4 multicast option name")
+    (params) (ret u32) (effects)
+    (return (os.ip_add_membership)))
+
+  (fn ip_drop_membership
+    (doc "IP_DROP_MEMBERSHIP IPv4 multicast option name")
+    (params) (ret u32) (effects)
+    (return (os.ip_drop_membership)))
+
+  (fn ip_multicast_ttl
+    (doc "IP_MULTICAST_TTL IPv4 multicast option name")
+    (params) (ret u32) (effects)
+    (return (os.ip_multicast_ttl)))
+
+  (fn ip_multicast_loop
+    (doc "IP_MULTICAST_LOOP IPv4 multicast option name")
+    (params) (ret u32) (effects)
+    (return (os.ip_multicast_loop)))
 
   (fn f_getfd
     (doc "F_GETFD fcntl command")
