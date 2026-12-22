@@ -1,0 +1,1314 @@
+(anl 1
+  (module std.agent_journal)
+
+  ; std.agent_journal: pure-AnLang deterministic execution journal with
+  ; record and replay phases (Agent-Native slice, stacked on std.agent and
+  ; std.agent_memory). Typed numbered events carry one of five kinds
+  ; (model_call/tool_call/io/time/random) and one of three payload types
+  ; (string/u64/bool). The journal is an immutable canonical JSON string
+  ; tagged "anlang.journal/1" with fixed lexicographic key order, a
+  ; deterministic frozen clock, a seeded random cursor, a SHA-256 digest and
+  ; strict canonical validation. Recording appends events; replay returns the
+  ; recorded value of each effect without performing any real call, verifies
+  ; caller expectations and recomputes time/random values to detect tampering.
+  ; No compiler or runtime primitives are added; everything is built on
+  ; std.json and core string/crypto builtins.
+
+  (import "json.anl"
+    (only parse_result free_handle ptr_get ptr_exists quote valid))
+
+  ; ------------------------------------------------------------------------
+  ; Public result types
+  ; ------------------------------------------------------------------------
+
+  (type enum canonical_result
+    (variant ok (field canonical string))
+    (variant err (field code u64) (field detail string)))
+
+  (type enum journal_result
+    (variant ok (field journal string))
+    (variant err (field code u64) (field detail string)))
+
+  (type enum step_result
+    (variant ok (field journal string) (field seq u64)
+            (field kind string) (field name string) (field vtype string)
+            (field sval string) (field uval u64) (field bval bool))
+    (variant err (field code u64) (field detail string) (field seq u64)))
+
+  (type enum stats_result
+    (variant ok (field events u64) (field model_calls u64)
+            (field tool_calls u64) (field io_events u64)
+            (field time_events u64) (field random_events u64)
+            (field cursor u64) (field pos u64) (field bytes u64))
+    (variant err (field code u64) (field detail string)))
+
+  (type enum verify_result
+    (variant ok (field events u64) (field random_events u64)
+            (field digest string))
+    (variant err (field code u64) (field detail string) (field seq u64)))
+
+  ; ------------------------------------------------------------------------
+  ; Limits, tags and error codes
+  ; ------------------------------------------------------------------------
+
+  (fn max_events
+    (doc "maximum events in one journal")
+    (params) (ret u64) (effects)
+    (return (const u64 16)))
+
+  (fn max_journal_bytes
+    (doc "maximum canonical journal size in bytes")
+    (params) (ret u64) (effects)
+    (return (const u64 65536)))
+
+  (fn max_name_len
+    (doc "maximum event name length in bytes")
+    (params) (ret u64) (effects)
+    (return (const u64 64)))
+
+  (fn max_value_len
+    (doc "maximum string event payload length in bytes")
+    (params) (ret u64) (effects)
+    (return (const u64 4096)))
+
+  (fn tag_journal
+    (doc "canonical journal format tag")
+    (params) (ret string) (effects)
+    (return "anlang.journal/1"))
+
+  (fn phase_record
+    (doc "journal phase name: record")
+    (params) (ret string) (effects)
+    (return "record"))
+
+  (fn phase_replay
+    (doc "journal phase name: replay")
+    (params) (ret string) (effects)
+    (return "replay"))
+
+  (fn kind_model_call
+    (doc "event kind: model_call")
+    (params) (ret string) (effects)
+    (return "model_call"))
+
+  (fn kind_tool_call
+    (doc "event kind: tool_call")
+    (params) (ret string) (effects)
+    (return "tool_call"))
+
+  (fn kind_io
+    (doc "event kind: io")
+    (params) (ret string) (effects)
+    (return "io"))
+
+  (fn kind_time
+    (doc "event kind: time")
+    (params) (ret string) (effects)
+    (return "time"))
+
+  (fn kind_random
+    (doc "event kind: random")
+    (params) (ret string) (effects)
+    (return "random"))
+
+  (fn type_string
+    (doc "payload type name: string")
+    (params) (ret string) (effects)
+    (return "string"))
+
+  (fn type_u64
+    (doc "payload type name: u64")
+    (params) (ret string) (effects)
+    (return "u64"))
+
+  (fn type_bool
+    (doc "payload type name: bool")
+    (params) (ret string) (effects)
+    (return "bool"))
+
+  (fn code_ok
+    (doc "error code 0: success")
+    (params) (ret u64) (effects)
+    (return (const u64 0)))
+
+  (fn code_invalid_journal
+    (doc "error code 1: malformed or non-canonical journal")
+    (params) (ret u64) (effects)
+    (return (const u64 1)))
+
+  (fn code_invalid_kind
+    (doc "error code 2: invalid or disallowed event kind")
+    (params) (ret u64) (effects)
+    (return (const u64 2)))
+
+  (fn code_invalid_name
+    (doc "error code 3: invalid event name")
+    (params) (ret u64) (effects)
+    (return (const u64 3)))
+
+  (fn code_invalid_type
+    (doc "error code 4: invalid payload type")
+    (params) (ret u64) (effects)
+    (return (const u64 4)))
+
+  (fn code_invalid_value
+    (doc "error code 5: invalid payload value")
+    (params) (ret u64) (effects)
+    (return (const u64 5)))
+
+  (fn code_limit_exceeded
+    (doc "error code 6: capacity or size limit exceeded")
+    (params) (ret u64) (effects)
+    (return (const u64 6)))
+
+  (fn code_invalid_phase
+    (doc "error code 7: operation not allowed in the current journal phase")
+    (params) (ret u64) (effects)
+    (return (const u64 7)))
+
+  (fn code_replay_mismatch
+    (doc "error code 8: replay event or expectation mismatch")
+    (params) (ret u64) (effects)
+    (return (const u64 8)))
+
+  (fn code_tampered
+    (doc "error code 9: journal digest or deterministic event value tampered")
+    (params) (ret u64) (effects)
+    (return (const u64 9)))
+
+  (fn error_name
+    (doc "human-readable stable name of a std.agent_journal error code")
+    (params (code u64)) (ret string) (effects)
+    (if (eq code (call code_ok)) (do (return "ok")) (do))
+    (if (eq code (call code_invalid_journal)) (do (return "invalid_journal")) (do))
+    (if (eq code (call code_invalid_kind)) (do (return "invalid_kind")) (do))
+    (if (eq code (call code_invalid_name)) (do (return "invalid_name")) (do))
+    (if (eq code (call code_invalid_type)) (do (return "invalid_type")) (do))
+    (if (eq code (call code_invalid_value)) (do (return "invalid_value")) (do))
+    (if (eq code (call code_limit_exceeded)) (do (return "limit_exceeded")) (do))
+    (if (eq code (call code_invalid_phase)) (do (return "invalid_phase")) (do))
+    (if (eq code (call code_replay_mismatch)) (do (return "replay_mismatch")) (do))
+    (if (eq code (call code_tampered)) (do (return "tampered")) (do))
+    (return "unknown"))
+
+  ; ------------------------------------------------------------------------
+  ; Internal structs
+  ; ------------------------------------------------------------------------
+
+  (type struct str_get
+    (field ok bool)
+    (field missing bool)
+    (field value string))
+
+  (type struct u64_get
+    (field ok bool)
+    (field missing bool)
+    (field value u64))
+
+  (type struct bool_get
+    (field ok bool)
+    (field missing bool)
+    (field value bool))
+
+  (type struct event_read
+    (field ok bool)
+    (field detail string)
+    (field kind string)
+    (field name string)
+    (field seq u64)
+    (field vtype string)
+    (field sval string)
+    (field uval u64)
+    (field bval bool))
+
+  (type struct journal_check
+    (field ok bool)
+    (field code u64)
+    (field detail string)
+    (field cursor u64)
+    (field phase string)
+    (field pos u64)
+    (field seed u64)
+    (field time u64)
+    (field nevents u64)
+    (field events_json string)
+    (field digest string))
+
+  (type struct journal_info
+    (field ok bool)
+    (field code u64)
+    (field detail string)
+    (field handle i64)
+    (field cursor u64)
+    (field phase string)
+    (field pos u64)
+    (field seed u64)
+    (field time u64)
+    (field nevents u64)
+    (field events_json string)
+    (field digest string))
+
+  ; ------------------------------------------------------------------------
+  ; Small validators and JSON helpers
+  ; ------------------------------------------------------------------------
+
+  (fn is_digit_byte
+    (private)
+    (doc "true for ASCII digits")
+    (params (c u8)) (ret bool) (effects)
+    (return (and (ge c (const u8 48)) (le c (const u8 57)))))
+
+  (fn is_lower_hex_byte
+    (private)
+    (doc "true for lowercase hex digits")
+    (params (c u8)) (ret bool) (effects)
+    (return (or (call is_digit_byte c)
+      (and (ge c (const u8 97)) (le c (const u8 102))))))
+
+  (fn is_name_byte
+    (private)
+    (doc "true for event name bytes")
+    (params (c u8)) (ret bool) (effects)
+    (return (or (call is_digit_byte c)
+      (or (and (ge c (const u8 65)) (le c (const u8 90)))
+        (or (and (ge c (const u8 97)) (le c (const u8 122)))
+          (or (eq c (const u8 95)) (or (eq c (const u8 46)) (eq c (const u8 45)))))))))
+
+  (fn valid_name
+    (private)
+    (doc "validate a bounded event name")
+    (params (s string)) (ret bool) (effects)
+    (let n (str.len s))
+    (if (eq n (const u64 0)) (do (return (const bool false))) (do))
+    (if (gt n (call max_name_len)) (do (return (const bool false))) (do))
+    (let i (const u64 0))
+    (let ok (const bool true))
+    (while (and ok (lt i n)) (do
+      (if (not (call is_name_byte (str.byte_at s i)))
+        (do (set ok (const bool false)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (return ok))
+
+  (fn is_lower_hex64
+    (private)
+    (doc "true for exactly 64 lowercase hex digits")
+    (params (s string)) (ret bool) (effects)
+    (if (ne (str.len s) (const u64 64)) (do (return (const bool false))) (do))
+    (let i (const u64 0))
+    (let ok (const bool true))
+    (while (and ok (lt i (const u64 64))) (do
+      (if (not (call is_lower_hex_byte (str.byte_at s i)))
+        (do (set ok (const bool false)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (return ok))
+
+  (fn valid_kind
+    (private)
+    (doc "true for one of the five event kinds")
+    (params (k string)) (ret bool) (effects)
+    (return (or (str.eq k (call kind_model_call))
+      (or (str.eq k (call kind_tool_call))
+        (or (str.eq k (call kind_io))
+          (or (str.eq k (call kind_time))
+            (str.eq k (call kind_random))))))))
+
+  (fn is_effect_kind
+    (private)
+    (doc "true for caller-supplied effect kinds (model_call/tool_call/io)")
+    (params (k string)) (ret bool) (effects)
+    (return (or (str.eq k (call kind_model_call))
+      (or (str.eq k (call kind_tool_call))
+        (str.eq k (call kind_io))))))
+
+  (fn valid_type
+    (private)
+    (doc "true for one of the three payload types")
+    (params (t string)) (ret bool) (effects)
+    (return (or (str.eq t (call type_string))
+      (or (str.eq t (call type_u64))
+        (str.eq t (call type_bool))))))
+
+  (fn valid_phase
+    (private)
+    (doc "true for record or replay phase")
+    (params (p string)) (ret bool) (effects)
+    (return (or (str.eq p (call phase_record))
+      (str.eq p (call phase_replay)))))
+
+  (fn bool_str
+    (private)
+    (doc "serialize bool as JSON literal")
+    (params (b bool)) (ret string) (effects)
+    (if b (do (return "true")) (do))
+    (return "false"))
+
+  (fn jstr_get
+    (private)
+    (doc "read a string member via RFC 6901 path with missing/type distinction")
+    (params (h i64) (path string)) (ret str_get) (effects alloc)
+    (return (match (call ptr_get h path)
+      (ok_string v) (make str_get
+        (field ok (const bool true))
+        (field missing (const bool false))
+        (field value v))
+      (err_missing) (make str_get
+        (field ok (const bool false))
+        (field missing (const bool true))
+        (field value ""))
+      _ (make str_get
+        (field ok (const bool false))
+        (field missing (const bool false))
+        (field value "")))))
+
+  (fn ju64_get
+    (private)
+    (doc "read a non-negative integer member with missing/type distinction")
+    (params (h i64) (path string)) (ret u64_get) (effects alloc)
+    (return (match (call ptr_get h path)
+      (ok_uint v) (make u64_get
+        (field ok (const bool true))
+        (field missing (const bool false))
+        (field value v))
+      (err_missing) (make u64_get
+        (field ok (const bool false))
+        (field missing (const bool true))
+        (field value (const u64 0)))
+      _ (make u64_get
+        (field ok (const bool false))
+        (field missing (const bool false))
+        (field value (const u64 0))))))
+
+  (fn jbool_get
+    (private)
+    (doc "read a bool member with missing/type distinction")
+    (params (h i64) (path string)) (ret bool_get) (effects alloc)
+    (return (match (call ptr_get h path)
+      (ok_bool v) (make bool_get
+        (field ok (const bool true))
+        (field missing (const bool false))
+        (field value v))
+      (err_missing) (make bool_get
+        (field ok (const bool false))
+        (field missing (const bool true))
+        (field value (const bool false)))
+      _ (make bool_get
+        (field ok (const bool false))
+        (field missing (const bool false))
+        (field value (const bool false))))))
+
+  (fn jobject_len
+    (private)
+    (doc "object child count or -1")
+    (params (h i64) (path string)) (ret i64) (effects alloc)
+    (return (match (call ptr_get h path)
+      (ok_object n) (cast wrap i64 n)
+      _ (const i64 -1))))
+
+  (fn jarray_len
+    (private)
+    (doc "array child count or -1")
+    (params (h i64) (path string)) (ret i64) (effects alloc)
+    (return (match (call ptr_get h path)
+      (ok_array n) (cast wrap i64 n)
+      _ (const i64 -1))))
+
+  ; ------------------------------------------------------------------------
+  ; Deterministic primitives and canonical serialization
+  ; ------------------------------------------------------------------------
+
+  (fn jmix64
+    (private)
+    (doc "SplitMix64 mixing function for the journal random cursor")
+    (params (x u64)) (ret u64) (effects)
+    (let z (add x (const u64 11400714819323198485)))
+    (set z (mul (bxor z (shr z (const u64 30))) (const u64 13787848793156543929)))
+    (set z (mul (bxor z (shr z (const u64 27))) (const u64 10723151780598845931)))
+    (return (bxor z (shr z (const u64 31)))))
+
+  (fn random_at
+    (private)
+    (doc "deterministic random value for seed and cursor")
+    (params (seed u64) (cursor u64)) (ret u64) (effects)
+    (return (call jmix64 (add seed cursor))))
+
+  (fn event_body
+    (private)
+    (doc "serialize one canonical event object")
+    (params (kind string) (name string) (seq u64) (vtype string)
+            (sval string) (uval u64) (bval bool)) (ret string) (effects alloc)
+    (let out "{\"kind\":")
+    (set out (str.concat out (call quote kind)))
+    (set out (str.concat out ",\"name\":"))
+    (set out (str.concat out (call quote name)))
+    (set out (str.concat out ",\"seq\":"))
+    (set out (str.concat out (str.from_u64 seq)))
+    (set out (str.concat out ",\"type\":"))
+    (set out (str.concat out (call quote vtype)))
+    (set out (str.concat out ",\"value\":"))
+    (if (str.eq vtype (call type_string))
+      (do (set out (str.concat out (call quote sval))))
+      (do))
+    (if (str.eq vtype (call type_u64))
+      (do (set out (str.concat out (str.from_u64 uval))))
+      (do))
+    (if (str.eq vtype (call type_bool))
+      (do (set out (str.concat out (call bool_str bval))))
+      (do))
+    (set out (str.concat out "}"))
+    (return out))
+
+  (fn journal_body
+    (private)
+    (doc "serialize canonical journal body without the digest member")
+    (params (cursor u64) (events string) (phase string) (pos u64)
+            (seed u64) (time u64)) (ret string) (effects alloc)
+    (let out "{\"cursor\":")
+    (set out (str.concat out (str.from_u64 cursor)))
+    (set out (str.concat out ",\"events\":"))
+    (set out (str.concat out events))
+    (set out (str.concat out ",\"journal\":"))
+    (set out (str.concat out (call quote (call tag_journal))))
+    (set out (str.concat out ",\"phase\":"))
+    (set out (str.concat out (call quote phase)))
+    (set out (str.concat out ",\"pos\":"))
+    (set out (str.concat out (str.from_u64 pos)))
+    (set out (str.concat out ",\"seed\":"))
+    (set out (str.concat out (str.from_u64 seed)))
+    (set out (str.concat out ",\"time\":"))
+    (set out (str.concat out (str.from_u64 time)))
+    (set out (str.concat out "}"))
+    (return out))
+
+  (fn journal_full
+    (private)
+    (doc "serialize canonical journal with a specific digest member")
+    (params (cursor u64) (digest string) (events string) (phase string)
+            (pos u64) (seed u64) (time u64)) (ret string) (effects alloc)
+    (let out "{\"cursor\":")
+    (set out (str.concat out (str.from_u64 cursor)))
+    (set out (str.concat out ",\"digest\":"))
+    (set out (str.concat out (call quote digest)))
+    (set out (str.concat out ",\"events\":"))
+    (set out (str.concat out events))
+    (set out (str.concat out ",\"journal\":"))
+    (set out (str.concat out (call quote (call tag_journal))))
+    (set out (str.concat out ",\"phase\":"))
+    (set out (str.concat out (call quote phase)))
+    (set out (str.concat out ",\"pos\":"))
+    (set out (str.concat out (str.from_u64 pos)))
+    (set out (str.concat out ",\"seed\":"))
+    (set out (str.concat out (str.from_u64 seed)))
+    (set out (str.concat out ",\"time\":"))
+    (set out (str.concat out (str.from_u64 time)))
+    (set out (str.concat out "}"))
+    (return out))
+
+  (fn journal_with_digest
+    (private)
+    (doc "serialize canonical journal and compute its SHA-256 digest")
+    (params (cursor u64) (events string) (phase string) (pos u64)
+            (seed u64) (time u64)) (ret string) (effects alloc)
+    (let body (call journal_body cursor events phase pos seed time))
+    (let digest (crypto.sha256_hex_or body "!"))
+    (return (call journal_full cursor digest events phase pos seed time)))
+
+  (fn events_append
+    (private)
+    (doc "append one canonical event object to a canonical events array")
+    (params (events_json string) (n u64) (ev string)) (ret string) (effects alloc)
+    (if (eq n (const u64 0))
+      (do (return (str.concat "[" (str.concat ev "]"))))
+      (do))
+    (let prefix (str.slice events_json (const u64 0) (sub (str.len events_json) (const u64 1))))
+    (return (str.concat prefix (str.concat "," (str.concat ev "]")))))
+
+  ; ------------------------------------------------------------------------
+  ; Event parsing and journal validation
+  ; ------------------------------------------------------------------------
+
+  (fn event_err
+    (private)
+    (doc "construct failed event read")
+    (params (detail string)) (ret event_read) (effects)
+    (return (make event_read
+      (field ok (const bool false))
+      (field detail detail)
+      (field kind "")
+      (field name "")
+      (field seq (const u64 0))
+      (field vtype "")
+      (field sval "")
+      (field uval (const u64 0))
+      (field bval (const bool false)))))
+
+  (fn load_event_h
+    (private)
+    (doc "read and validate one event object from a parsed journal DOM")
+    (params (h i64) (i u64)) (ret event_read) (effects alloc)
+    (let ep (str.concat "/events/" (str.from_u64 i)))
+    (if (ne (call jobject_len h ep) (const i64 5))
+      (do (return (call event_err "event")))
+      (do))
+    (let kr (call jstr_get h (str.concat ep "/kind")))
+    (let kok (get kr ok))
+    (let kind (get kr value))
+    (drop kr)
+    (if (not kok) (do (return (call event_err "kind"))) (do))
+    (if (not (call valid_kind kind))
+      (do (return (call event_err "kind")))
+      (do))
+    (let nr (call jstr_get h (str.concat ep "/name")))
+    (let nok (get nr ok))
+    (let name (get nr value))
+    (drop nr)
+    (if (not nok) (do (return (call event_err "name"))) (do))
+    (if (not (call valid_name name))
+      (do (return (call event_err "name")))
+      (do))
+    (let sr (call ju64_get h (str.concat ep "/seq")))
+    (let sok (get sr ok))
+    (let seq (get sr value))
+    (drop sr)
+    (if (not sok) (do (return (call event_err "seq"))) (do))
+    (if (ne seq (add i (const u64 1)))
+      (do (return (call event_err "seq")))
+      (do))
+    (let tr (call jstr_get h (str.concat ep "/type")))
+    (let tok (get tr ok))
+    (let vtype (get tr value))
+    (drop tr)
+    (if (not tok) (do (return (call event_err "type"))) (do))
+    (if (not (call valid_type vtype))
+      (do (return (call event_err "type")))
+      (do))
+    (if (and (or (str.eq kind (call kind_time)) (str.eq kind (call kind_random)))
+             (not (str.eq vtype (call type_u64))))
+      (do (return (call event_err "type")))
+      (do))
+    (let sval "")
+    (let uval (const u64 0))
+    (let bval (const bool false))
+    (if (str.eq vtype (call type_string)) (do
+      (let vr (call jstr_get h (str.concat ep "/value")))
+      (let vok (get vr ok))
+      (let vv (get vr value))
+      (drop vr)
+      (if (not vok) (do (return (call event_err "value"))) (do))
+      (if (gt (str.len vv) (call max_value_len))
+        (do (return (call event_err "value")))
+        (do))
+      (set sval vv))
+      (do))
+    (if (str.eq vtype (call type_u64)) (do
+      (let ur (call ju64_get h (str.concat ep "/value")))
+      (let uok (get ur ok))
+      (let uv (get ur value))
+      (drop ur)
+      (if (not uok) (do (return (call event_err "value"))) (do))
+      (set uval uv))
+      (do))
+    (if (str.eq vtype (call type_bool)) (do
+      (let br (call jbool_get h (str.concat ep "/value")))
+      (let bok (get br ok))
+      (let bv (get br value))
+      (drop br)
+      (if (not bok) (do (return (call event_err "value"))) (do))
+      (set bval bv))
+      (do))
+    (return (make event_read
+      (field ok (const bool true))
+      (field detail "")
+      (field kind kind)
+      (field name name)
+      (field seq seq)
+      (field vtype vtype)
+      (field sval sval)
+      (field uval uval)
+      (field bval bval))))
+
+  (fn journal_check_err
+    (private)
+    (doc "construct failed journal validation")
+    (params (code u64) (detail string)) (ret journal_check) (effects)
+    (return (make journal_check
+      (field ok (const bool false))
+      (field code code)
+      (field detail detail)
+      (field cursor (const u64 0))
+      (field phase "")
+      (field pos (const u64 0))
+      (field seed (const u64 0))
+      (field time (const u64 0))
+      (field nevents (const u64 0))
+      (field events_json "")
+      (field digest ""))))
+
+  (fn validate_handle
+    (private)
+    (doc "validate a parsed journal DOM and rebuild its canonical text")
+    (params (h i64) (journal_text string)) (ret journal_check) (effects alloc)
+    (let root_len (call jobject_len h ""))
+    (if (ne root_len (const i64 8))
+      (do (return (call journal_check_err (call code_invalid_journal) "root")))
+      (do))
+    (let tr (call jstr_get h "/journal"))
+    (let tok (get tr ok))
+    (let tag (get tr value))
+    (drop tr)
+    (if (not tok) (do (return (call journal_check_err (call code_invalid_journal) "tag"))) (do))
+    (if (not (str.eq tag (call tag_journal)))
+      (do (return (call journal_check_err (call code_invalid_journal) "tag")))
+      (do))
+    (let pr (call jstr_get h "/phase"))
+    (let pok (get pr ok))
+    (let ph (get pr value))
+    (drop pr)
+    (if (not pok) (do (return (call journal_check_err (call code_invalid_journal) "phase"))) (do))
+    (if (not (call valid_phase ph))
+      (do (return (call journal_check_err (call code_invalid_journal) "phase")))
+      (do))
+    (let sr (call ju64_get h "/seed"))
+    (let sok (get sr ok))
+    (let seed (get sr value))
+    (drop sr)
+    (if (not sok) (do (return (call journal_check_err (call code_invalid_journal) "seed"))) (do))
+    (let timr (call ju64_get h "/time"))
+    (let timok (get timr ok))
+    (let ftime (get timr value))
+    (drop timr)
+    (if (not timok) (do (return (call journal_check_err (call code_invalid_journal) "time"))) (do))
+    (let cr (call ju64_get h "/cursor"))
+    (let cok (get cr ok))
+    (let cursor (get cr value))
+    (drop cr)
+    (if (not cok) (do (return (call journal_check_err (call code_invalid_journal) "cursor"))) (do))
+    (let posr (call ju64_get h "/pos"))
+    (let posok (get posr ok))
+    (let pos (get posr value))
+    (drop posr)
+    (if (not posok) (do (return (call journal_check_err (call code_invalid_journal) "pos"))) (do))
+    (let dr (call jstr_get h "/digest"))
+    (let dok (get dr ok))
+    (let digest (get dr value))
+    (drop dr)
+    (if (not dok) (do (return (call journal_check_err (call code_invalid_journal) "digest"))) (do))
+    (if (not (call is_lower_hex64 digest))
+      (do (return (call journal_check_err (call code_invalid_journal) "digest")))
+      (do))
+    (let elen (call jarray_len h "/events"))
+    (if (lt elen (const i64 0))
+      (do (return (call journal_check_err (call code_invalid_journal) "events")))
+      (do))
+    (let n (cast wrap u64 elen))
+    (if (gt n (call max_events))
+      (do (return (call journal_check_err (call code_limit_exceeded) "events")))
+      (do))
+    (if (str.eq ph (call phase_record)) (do
+      (if (ne pos (const u64 0))
+        (do (return (call journal_check_err (call code_invalid_journal) "pos")))
+        (do)))
+      (do))
+    (if (str.eq ph (call phase_replay)) (do
+      (if (gt pos n)
+        (do (return (call journal_check_err (call code_invalid_journal) "pos")))
+        (do)))
+      (do))
+    (let events_out "[")
+    (let rand_total (const u64 0))
+    (let rand_prefix (const u64 0))
+    (let i (const u64 0))
+    (while (lt i n) (do
+      (let ev (call load_event_h h i))
+      (let eok (get ev ok))
+      (let edetail (get ev detail))
+      (if (not eok) (do
+        (drop ev)
+        (return (call journal_check_err (call code_invalid_journal) edetail)))
+        (do))
+      (let ekind (get ev kind))
+      (let ename (get ev name))
+      (let eseq (get ev seq))
+      (let evtype (get ev vtype))
+      (let esval (get ev sval))
+      (let euval (get ev uval))
+      (let ebval (get ev bval))
+      (drop ev)
+      (if (gt i (const u64 0))
+        (do (set events_out (str.concat events_out ",")))
+        (do))
+      (set events_out (str.concat events_out
+        (call event_body ekind ename eseq evtype esval euval ebval)))
+      (if (str.eq ekind (call kind_random))
+        (do
+          (set rand_total (add rand_total (const u64 1)))
+          (if (lt i pos)
+            (do
+              (set rand_prefix (add rand_prefix (const u64 1))))
+            (do)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (set events_out (str.concat events_out "]"))
+    (if (str.eq ph (call phase_record)) (do
+      (if (ne cursor rand_total)
+        (do (return (call journal_check_err (call code_invalid_journal) "cursor")))
+        (do)))
+      (do))
+    (if (str.eq ph (call phase_replay)) (do
+      (if (ne cursor rand_prefix)
+        (do (return (call journal_check_err (call code_invalid_journal) "cursor")))
+        (do)))
+      (do))
+    (let canonical (call journal_full cursor digest events_out ph pos seed ftime))
+    (if (not (str.eq canonical journal_text))
+      (do (return (call journal_check_err (call code_invalid_journal) "canonical")))
+      (do))
+    (let body (call journal_body cursor events_out ph pos seed ftime))
+    (let expected (crypto.sha256_hex_or body "!"))
+    (if (ne (str.len expected) (const u64 64))
+      (do (return (call journal_check_err (call code_invalid_journal) "digest")))
+      (do))
+    (if (not (str.eq expected digest))
+      (do (return (call journal_check_err (call code_tampered) "digest")))
+      (do))
+    (return (make journal_check
+      (field ok (const bool true))
+      (field code (const u64 0))
+      (field detail "")
+      (field cursor cursor)
+      (field phase ph)
+      (field pos pos)
+      (field seed seed)
+      (field time ftime)
+      (field nevents n)
+      (field events_json events_out)
+      (field digest digest))))
+
+  (fn journal_info_err
+    (private)
+    (doc "construct failed journal parse result")
+    (params (code u64) (detail string)) (ret journal_info) (effects)
+    (return (make journal_info
+      (field ok (const bool false))
+      (field code code)
+      (field detail detail)
+      (field handle (const i64 0))
+      (field cursor (const u64 0))
+      (field phase "")
+      (field pos (const u64 0))
+      (field seed (const u64 0))
+      (field time (const u64 0))
+      (field nevents (const u64 0))
+      (field events_json "")
+      (field digest ""))))
+
+  (fn parse_journal
+    (private)
+    (doc "parse and strictly validate a canonical journal string")
+    (params (journal string)) (ret journal_info) (effects alloc)
+    (if (eq (str.len journal) (const u64 0))
+      (do (return (call journal_info_err (call code_invalid_journal) "empty")))
+      (do))
+    (if (gt (str.len journal) (call max_journal_bytes))
+      (do (return (call journal_info_err (call code_limit_exceeded) "journal")))
+      (do))
+    (let pr (call parse_result journal))
+    (return (match pr
+      (err off) (do (drop off)
+        (call journal_info_err (call code_invalid_journal) "json"))
+      (ok h) (do
+        (let jc (call validate_handle h journal))
+        (let ok (get jc ok))
+        (let code (get jc code))
+        (let detail (get jc detail))
+        (let cursor (get jc cursor))
+        (let ph (get jc phase))
+        (let pos (get jc pos))
+        (let seed (get jc seed))
+        (let ftime (get jc time))
+        (let n (get jc nevents))
+        (let evs (get jc events_json))
+        (let digest (get jc digest))
+        (drop jc)
+        (if ok
+          (do (make journal_info
+            (field ok (const bool true))
+            (field code (const u64 0))
+            (field detail "")
+            (field handle h)
+            (field cursor cursor)
+            (field phase ph)
+            (field pos pos)
+            (field seed seed)
+            (field time ftime)
+            (field nevents n)
+            (field events_json evs)
+            (field digest digest)))
+          (do
+            (call free_handle h)
+            (call journal_info_err code detail)))))))
+
+  ; ------------------------------------------------------------------------
+  ; Result constructors
+  ; ------------------------------------------------------------------------
+
+  (fn step_err
+    (private)
+    (doc "construct failed step result")
+    (params (code u64) (detail string) (seq u64)) (ret step_result) (effects)
+    (return (make step_result err
+      (field code code)
+      (field detail detail)
+      (field seq seq))))
+
+  (fn stats_err
+    (private)
+    (doc "construct failed stats result")
+    (params (code u64) (detail string)) (ret stats_result) (effects)
+    (return (make stats_result err (field code code) (field detail detail))))
+
+  (fn verify_err
+    (private)
+    (doc "construct failed verify result")
+    (params (code u64) (detail string) (seq u64)) (ret verify_result) (effects)
+    (return (make verify_result err
+      (field code code)
+      (field detail detail)
+      (field seq seq))))
+
+  ; ------------------------------------------------------------------------
+  ; Core state transitions
+  ; ------------------------------------------------------------------------
+
+  (fn append_common
+    (private)
+    (doc "append a typed event during record phase and return the new journal")
+    (params (cursor u64) (seed u64) (ftime u64) (n u64) (events_json string)
+            (kind string) (name string) (vtype string)
+            (sval string) (uval u64) (bval bool)) (ret step_result) (effects alloc)
+    (let seq (add n (const u64 1)))
+    (let ev (call event_body kind name seq vtype sval uval bval))
+    (let newevs (call events_append events_json n ev))
+    (let newj (call journal_with_digest cursor newevs (call phase_record)
+      (const u64 0) seed ftime))
+    (if (gt (str.len newj) (call max_journal_bytes))
+      (do (return (call step_err (call code_limit_exceeded) "journal" (const u64 0))))
+      (do))
+    (return (make step_result ok
+      (field journal newj)
+      (field seq seq)
+      (field kind kind)
+      (field name name)
+      (field vtype vtype)
+      (field sval sval)
+      (field uval uval)
+      (field bval bval))))
+
+  (fn record_effect_common
+    (private)
+    (doc "record a caller-supplied effect event")
+    (params (journal string) (kind string) (name string) (vtype string)
+            (sval string) (uval u64) (bval bool)) (ret step_result) (effects alloc)
+    (if (not (call is_effect_kind kind))
+      (do (return (call step_err (call code_invalid_kind) "kind" (const u64 0))))
+      (do))
+    (if (not (call valid_name name))
+      (do (return (call step_err (call code_invalid_name) "name" (const u64 0))))
+      (do))
+    (if (str.eq vtype (call type_string)) (do
+      (if (gt (str.len sval) (call max_value_len))
+        (do (return (call step_err (call code_limit_exceeded) "value" (const u64 0))))
+        (do)))
+      (do))
+    (let ji (call parse_journal journal))
+    (let ok (get ji ok))
+    (let code (get ji code))
+    (let detail (get ji detail))
+    (let h (get ji handle))
+    (let cursor (get ji cursor))
+    (let ph (get ji phase))
+    (let seed (get ji seed))
+    (let ftime (get ji time))
+    (let n (get ji nevents))
+    (let evs (get ji events_json))
+    (drop ji)
+    (if (not ok)
+      (do (return (call step_err code detail (const u64 0))))
+      (do))
+    (call free_handle h)
+    (if (not (str.eq ph (call phase_record)))
+      (do (return (call step_err (call code_invalid_phase) "phase" (const u64 0))))
+      (do))
+    (if (ge n (call max_events))
+      (do (return (call step_err (call code_limit_exceeded) "events" (const u64 0))))
+      (do))
+    (return (call append_common cursor seed ftime n evs kind name vtype
+      sval uval bval)))
+
+  (fn record_generated_common
+    (private)
+    (doc "record a deterministic time or random event")
+    (params (journal string) (kind string) (name string)) (ret step_result) (effects alloc)
+    (if (not (call valid_name name))
+      (do (return (call step_err (call code_invalid_name) "name" (const u64 0))))
+      (do))
+    (let ji (call parse_journal journal))
+    (let ok (get ji ok))
+    (let code (get ji code))
+    (let detail (get ji detail))
+    (let h (get ji handle))
+    (let cursor (get ji cursor))
+    (let ph (get ji phase))
+    (let seed (get ji seed))
+    (let ftime (get ji time))
+    (let n (get ji nevents))
+    (let evs (get ji events_json))
+    (drop ji)
+    (if (not ok)
+      (do (return (call step_err code detail (const u64 0))))
+      (do))
+    (call free_handle h)
+    (if (not (str.eq ph (call phase_record)))
+      (do (return (call step_err (call code_invalid_phase) "phase" (const u64 0))))
+      (do))
+    (if (ge n (call max_events))
+      (do (return (call step_err (call code_limit_exceeded) "events" (const u64 0))))
+      (do))
+    (let val (const u64 0))
+    (let newcursor cursor)
+    (if (str.eq kind (call kind_time)) (do
+      (set val ftime))
+      (do))
+    (if (str.eq kind (call kind_random)) (do
+      (if (eq cursor (const u64 18446744073709551615))
+        (do (return (call step_err (call code_limit_exceeded) "cursor" (const u64 0))))
+        (do))
+      (set val (call random_at seed cursor))
+      (set newcursor (add cursor (const u64 1))))
+      (do))
+    (return (call append_common newcursor seed ftime n evs kind name
+      (call type_u64) "" val (const bool false))))
+
+  (fn record_string
+    (private)
+    (doc "record a string effect payload")
+    (params (journal string) (kind string) (name string) (value string))
+    (ret step_result) (effects alloc)
+    (return (call record_effect_common journal kind name
+      (call type_string) value (const u64 0) (const bool false))))
+
+  (fn record_u64
+    (private)
+    (doc "record a u64 effect payload")
+    (params (journal string) (kind string) (name string) (value u64))
+    (ret step_result) (effects alloc)
+    (return (call record_effect_common journal kind name
+      (call type_u64) "" value (const bool false))))
+
+  (fn record_bool
+    (private)
+    (doc "record a bool effect payload")
+    (params (journal string) (kind string) (name string) (value bool))
+    (ret step_result) (effects alloc)
+    (return (call record_effect_common journal kind name
+      (call type_bool) "" (const u64 0) value)))
+
+  ; ------------------------------------------------------------------------
+  ; Public API: construction, canonicalization, phases
+  ; ------------------------------------------------------------------------
+
+  (fn journal_new
+    (doc "create the canonical empty record-phase journal (anlang.journal/1) with a PRNG seed and frozen time value")
+    (params (seed u64) (frozen_time u64)) (ret string) (effects alloc)
+    (return (call journal_with_digest (const u64 0) "[]" (call phase_record)
+      (const u64 0) seed frozen_time)))
+
+  (fn journal_canonical
+    (doc "strictly validate a canonical journal (format tag, fixed key order, digest, sequence and cursor invariants) and return it byte-identically")
+    (params (journal string)) (ret canonical_result) (effects alloc)
+    (let ji (call parse_journal journal))
+    (let ok (get ji ok))
+    (let code (get ji code))
+    (let detail (get ji detail))
+    (let h (get ji handle))
+    (drop ji)
+    (if (not ok)
+      (do (return (make canonical_result err
+        (field code code) (field detail detail))))
+      (do))
+    (call free_handle h)
+    (return (make canonical_result ok (field canonical journal))))
+
+  (fn journal_begin_replay
+    (doc "transition a validated record-phase journal to the replay phase (position 0, random cursor 0) without changing recorded events")
+    (params (journal string)) (ret journal_result) (effects alloc)
+    (let ji (call parse_journal journal))
+    (let ok (get ji ok))
+    (let code (get ji code))
+    (let detail (get ji detail))
+    (let h (get ji handle))
+    (let cursor (get ji cursor))
+    (let ph (get ji phase))
+    (let pos (get ji pos))
+    (let seed (get ji seed))
+    (let ftime (get ji time))
+    (let evs (get ji events_json))
+    (drop ji)
+    (if (not ok)
+      (do (return (make journal_result err (field code code) (field detail detail))))
+      (do))
+    (call free_handle h)
+    (if (not (str.eq ph (call phase_record)))
+      (do (return (make journal_result err
+        (field code (call code_invalid_phase))
+        (field detail "phase"))))
+      (do))
+    (let out (call journal_with_digest (const u64 0) evs (call phase_replay)
+      (const u64 0) seed ftime))
+    (if (gt (str.len out) (call max_journal_bytes))
+      (do (return (make journal_result err
+        (field code (call code_limit_exceeded))
+        (field detail "journal"))))
+      (do))
+    (return (make journal_result ok (field journal out))))
+
+  ; ------------------------------------------------------------------------
+  ; Public API: recording
+  ; ------------------------------------------------------------------------
+
+  (fn journal_record_string
+    (doc "record a model_call/tool_call/io string payload during record phase and return the new journal and event sequence")
+    (params (journal string) (kind string) (name string) (value string))
+    (ret step_result) (effects alloc)
+    (return (call record_string journal kind name value)))
+
+  (fn journal_record_u64
+    (doc "record a model_call/tool_call/io u64 payload during record phase and return the new journal and event sequence")
+    (params (journal string) (kind string) (name string) (value u64))
+    (ret step_result) (effects alloc)
+    (return (call record_u64 journal kind name value)))
+
+  (fn journal_record_bool
+    (doc "record a model_call/tool_call/io bool payload during record phase and return the new journal and event sequence")
+    (params (journal string) (kind string) (name string) (value bool))
+    (ret step_result) (effects alloc)
+    (return (call record_bool journal kind name value)))
+
+  (fn journal_record_time
+    (doc "record a time event whose u64 payload is the frozen time value; deterministic on replay")
+    (params (journal string) (name string)) (ret step_result) (effects alloc)
+    (return (call record_generated_common journal (call kind_time) name)))
+
+  (fn journal_record_random
+    (doc "record a random event whose u64 payload is derived deterministically from (seed, cursor) and advance the random cursor")
+    (params (journal string) (name string)) (ret step_result) (effects alloc)
+    (return (call record_generated_common journal (call kind_random) name)))
+
+  ; ------------------------------------------------------------------------
+  ; Public API: replay
+  ; ------------------------------------------------------------------------
+
+  (fn journal_replay_event
+    (doc "replay the next recorded event in replay phase: verify expected kind/name/type, verify deterministic time/random values, return the recorded payload without performing any real call")
+    (params (journal string) (kind string) (name string) (vtype string))
+    (ret step_result) (effects alloc)
+    (if (not (call valid_kind kind))
+      (do (return (call step_err (call code_invalid_kind) "kind" (const u64 0))))
+      (do))
+    (if (not (call valid_name name))
+      (do (return (call step_err (call code_invalid_name) "name" (const u64 0))))
+      (do))
+    (if (not (call valid_type vtype))
+      (do (return (call step_err (call code_invalid_type) "type" (const u64 0))))
+      (do))
+    (let ji (call parse_journal journal))
+    (let ok (get ji ok))
+    (let code (get ji code))
+    (let detail (get ji detail))
+    (let h (get ji handle))
+    (let cursor (get ji cursor))
+    (let ph (get ji phase))
+    (let pos (get ji pos))
+    (let seed (get ji seed))
+    (let ftime (get ji time))
+    (let n (get ji nevents))
+    (let evs (get ji events_json))
+    (drop ji)
+    (if (not ok)
+      (do (return (call step_err code detail (const u64 0))))
+      (do))
+    (if (not (str.eq ph (call phase_replay)))
+      (do
+        (call free_handle h)
+        (return (call step_err (call code_invalid_phase) "phase" (const u64 0))))
+      (do))
+    (let seq (add pos (const u64 1)))
+    (if (ge pos n)
+      (do
+        (call free_handle h)
+        (return (call step_err (call code_replay_mismatch) "end" seq)))
+      (do))
+    (let ev (call load_event_h h pos))
+    (let eok (get ev ok))
+    (let ekind (get ev kind))
+    (let ename (get ev name))
+    (let evtype (get ev vtype))
+    (let esval (get ev sval))
+    (let euval (get ev uval))
+    (let ebval (get ev bval))
+    (drop ev)
+    (call free_handle h)
+    (if (not eok)
+      (do (return (call step_err (call code_tampered) "event" seq)))
+      (do))
+    (if (not (str.eq ekind kind))
+      (do (return (call step_err (call code_replay_mismatch) "kind" seq)))
+      (do))
+    (if (not (str.eq ename name))
+      (do (return (call step_err (call code_replay_mismatch) "name" seq)))
+      (do))
+    (if (not (str.eq evtype vtype))
+      (do (return (call step_err (call code_replay_mismatch) "type" seq)))
+      (do))
+    (let newcursor cursor)
+    (if (str.eq ekind (call kind_time)) (do
+      (if (ne euval ftime)
+        (do (return (call step_err (call code_tampered) "value" seq)))
+        (do)))
+      (do))
+    (if (str.eq ekind (call kind_random)) (do
+      (if (ne euval (call random_at seed cursor))
+        (do (return (call step_err (call code_tampered) "value" seq)))
+        (do))
+      (if (eq cursor (const u64 18446744073709551615))
+        (do (return (call step_err (call code_limit_exceeded) "cursor" seq)))
+        (do))
+      (set newcursor (add cursor (const u64 1))))
+      (do))
+    (let newpos (add pos (const u64 1)))
+    (let newj (call journal_with_digest newcursor evs (call phase_replay)
+      newpos seed ftime))
+    (if (gt (str.len newj) (call max_journal_bytes))
+      (do (return (call step_err (call code_limit_exceeded) "journal" (const u64 0))))
+      (do))
+    (return (make step_result ok
+      (field journal newj)
+      (field seq seq)
+      (field kind ekind)
+      (field name ename)
+      (field vtype evtype)
+      (field sval esval)
+      (field uval euval)
+      (field bval ebval))))
+
+  ; ------------------------------------------------------------------------
+  ; Public API: verification and statistics
+  ; ------------------------------------------------------------------------
+
+  (fn journal_verify
+    (doc "verify journal canonical form, digest and deterministic time/random values across all events; returns event count, random draw count and digest")
+    (params (journal string)) (ret verify_result) (effects alloc)
+    (let ji (call parse_journal journal))
+    (let ok (get ji ok))
+    (let code (get ji code))
+    (let detail (get ji detail))
+    (let h (get ji handle))
+    (let seed (get ji seed))
+    (let ftime (get ji time))
+    (let n (get ji nevents))
+    (let digest (get ji digest))
+    (drop ji)
+    (if (not ok)
+      (do (return (call verify_err code detail (const u64 0))))
+      (do))
+    (let bad (const bool false))
+    (let badseq (const u64 0))
+    (let rseen (const u64 0))
+    (let i (const u64 0))
+    (while (and (not bad) (lt i n)) (do
+      (let ev (call load_event_h h i))
+      (let eok (get ev ok))
+      (let ekind (get ev kind))
+      (let euval (get ev uval))
+      (drop ev)
+      (if (not eok) (do
+        (set bad (const bool true))
+        (set badseq (add i (const u64 1))))
+        (do))
+      (if (not bad) (do
+        (if (str.eq ekind (call kind_time)) (do
+          (if (ne euval ftime) (do
+            (set bad (const bool true))
+            (set badseq (add i (const u64 1))))
+            (do)))
+          (do))
+        (if (str.eq ekind (call kind_random)) (do
+          (if (ne euval (call random_at seed rseen)) (do
+            (set bad (const bool true))
+            (set badseq (add i (const u64 1))))
+            (do))
+          (set rseen (add rseen (const u64 1))))
+          (do)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (call free_handle h)
+    (if bad
+      (do (return (call verify_err (call code_tampered) "value" badseq)))
+      (do))
+    (return (make verify_result ok
+      (field events n)
+      (field random_events rseen)
+      (field digest digest))))
+
+  (fn journal_stats
+    (doc "return validated journal statistics: total and per-kind event counts, random cursor, replay position and canonical byte length")
+    (params (journal string)) (ret stats_result) (effects alloc)
+    (let ji (call parse_journal journal))
+    (let ok (get ji ok))
+    (let code (get ji code))
+    (let detail (get ji detail))
+    (let h (get ji handle))
+    (let cursor (get ji cursor))
+    (let pos (get ji pos))
+    (let n (get ji nevents))
+    (drop ji)
+    (if (not ok)
+      (do (return (call stats_err code detail)))
+      (do))
+    (let modelc (const u64 0))
+    (let toolc (const u64 0))
+    (let ioc (const u64 0))
+    (let timec (const u64 0))
+    (let randc (const u64 0))
+    (let i (const u64 0))
+    (while (lt i n) (do
+      (let ev (call load_event_h h i))
+      (let eok (get ev ok))
+      (let ekind (get ev kind))
+      (drop ev)
+      (if eok (do
+        (if (str.eq ekind (call kind_model_call))
+          (do (set modelc (add modelc (const u64 1)))) (do))
+        (if (str.eq ekind (call kind_tool_call))
+          (do (set toolc (add toolc (const u64 1)))) (do))
+        (if (str.eq ekind (call kind_io))
+          (do (set ioc (add ioc (const u64 1)))) (do))
+        (if (str.eq ekind (call kind_time))
+          (do (set timec (add timec (const u64 1)))) (do))
+        (if (str.eq ekind (call kind_random))
+          (do (set randc (add randc (const u64 1)))) (do)))
+        (do))
+      (set i (add i (const u64 1)))))
+    (call free_handle h)
+    (return (make stats_result ok
+      (field events n)
+      (field model_calls modelc)
+      (field tool_calls toolc)
+      (field io_events ioc)
+      (field time_events timec)
+      (field random_events randc)
+      (field cursor cursor)
+      (field pos pos)
+      (field bytes (str.len journal)))))
+)
