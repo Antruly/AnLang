@@ -101,8 +101,9 @@
       (do
       (if (ne s2u (const u64 0)) (do (return (const bool false))) (do))))
     (let ki (cast wrap i64 ku))
+    (if (not (bytes.is_live ki)) (do (return (const bool false))) (do))
     (let klin (bytes.load_u64_le_unchecked h (const u64 48)))
-    (if (gt klin (bytes.len ki)) (do (return (const bool false))) (do))
+    (if (ne klin (bytes.len ki)) (do (return (const bool false))) (do))
     (return (const bool true)))
   (fn slot_off
     (params (slot u64)) (ret u64) (effects)
@@ -142,6 +143,7 @@
   (fn zero_arena
     (params (a i64) (payload u64)) (ret bool) (effects alloc)
     (let total (add (const u64 32) payload))
+    (if (lt (bytes.capacity a) total) (do (return (const bool false))) (do))
     (let b0 (bytes.load_u64_le a (const u64 0) (const u64 0)))
     (let b1 (bytes.load_u64_le a (const u64 8) (const u64 0)))
     (let b2 (bytes.load_u64_le a (const u64 16) (const u64 0)))
@@ -161,6 +163,13 @@
   (fn zero_segments
     (params (s1 i64) (s2 i64) (cap u64)) (ret bool) (effects alloc)
     (let payload (call seg_payload cap))
+    (let total (add (const u64 32) payload))
+    (if (lt (bytes.capacity s1) total) (do (return (const bool false))) (do))
+    (if (eq cap (call max_cap)) (do
+      (if (lt (bytes.capacity s2) total)
+        (do (return (const bool false)))
+        (do)))
+      (do))
     (if (not (call zero_arena s1 payload)) (do (return (const bool false))) (do))
     (if (eq cap (call max_cap)) (do
       (if (not (call zero_arena s2 payload))
@@ -291,8 +300,23 @@
       (do))
     (return (const bool false)))
 
+  (fn restore_header
+    (private)
+    (doc "internal rollback helper restoring the 64-byte map header after a failed rehash commit")
+    (params (h i64) (cap u64) (cnt u64) (tomb u64) (s1u u64) (ku u64) (kl u64) (s2u u64))
+    (ret bool) (effects alloc)
+    (let w1 (bytes.store_u64_le h (const u64 8) cap))
+    (let w2 (bytes.store_u64_le h (const u64 16) cnt))
+    (let w3 (bytes.store_u64_le h (const u64 24) tomb))
+    (let w4 (bytes.store_u64_le h (const u64 32) s1u))
+    (let w5 (bytes.store_u64_le h (const u64 40) ku))
+    (let w6 (bytes.store_u64_le h (const u64 48) kl))
+    (let w7 (bytes.store_u64_le h (const u64 56) s2u))
+    (return (and (and (and w1 w2) (and w3 w4)) (and (and w5 w6) w7))))
+
   (fn rehash
     (params (h i64) (newcap u64)) (ret bool) (effects alloc)
+    (if (not (call valid h)) (do (return (const bool false))) (do))
     (if (lt newcap (const u64 8)) (do (return (const bool false))) (do))
     (if (gt newcap (call max_cap)) (do (return (const bool false))) (do))
     (if (ne (band newcap (sub newcap (const u64 1))) (const u64 0))
@@ -300,6 +324,7 @@
       (do))
     (let oldcap (bytes.load_u64_le_unchecked h (const u64 8)))
     (let cnt (bytes.load_u64_le_unchecked h (const u64 16)))
+    (let oldtomb (bytes.load_u64_le_unchecked h (const u64 24)))
     (let oldsu (bytes.load_u64_le_unchecked h (const u64 32)))
     (let oldku (bytes.load_u64_le_unchecked h (const u64 40)))
     (let oldkl (bytes.load_u64_le_unchecked h (const u64 48)))
@@ -393,6 +418,8 @@
     (let s6 (bytes.store_u64_le h (const u64 48) nkl))
     (let s7 (bytes.store_u64_le h (const u64 56) ns2u))
     (if (not (and (and s1 s2) (and (and s3 s4) (and (and s5 s6) s7)))) (do
+      (let restored (call restore_header h oldcap cnt oldtomb oldsu oldku oldkl olds2u))
+      (drop restored)
       (call seg_free ns2)
       (call seg_free ns1)
       (bytes.free nkeys)
@@ -597,6 +624,7 @@
     (let s1 (cast wrap i64 (bytes.load_u64_le_unchecked h (const u64 32))))
     (let s2 (cast wrap i64 (bytes.load_u64_le_unchecked h (const u64 56))))
     (let keys (cast wrap i64 (bytes.load_u64_le_unchecked h (const u64 40))))
+    (if (not (bytes.is_live keys)) (do (return (const bool false))) (do))
     (if (not (call zero_segments s1 s2 cap))
       (do (return (const bool false)))
       (do))
