@@ -161,6 +161,31 @@
     (params (fd i64) (h i64) (off u64) (len u64)) (ret i64) (effects io)
     (return (os.send_from fd h off len)))
 
+  (fn sendto_v4
+    (doc "non-blocking IPv4 UDP sendto(2) on socket fd to dotted-quad ip and port (0..65535), retrying EINTR and never blocking (MSG_DONTWAIT, EAGAIN preserved); returns bytes sent or -1 with errno preserved (EINVAL for invalid IP/port, EBADF for fd < 0 or closed fd; ENOSYS on non-Linux); a zero-length string sends an empty datagram and returns 0")
+    (params (fd i64) (data string) (ip string) (port u32)) (ret i64) (effects io)
+    (return (os.sendto_v4 fd data ip port)))
+
+  (fn recvfrom_v4
+    (doc "single non-blocking IPv4 UDP recvfrom(2) up to min(max_len, 16 MiB), retrying EINTR and never blocking (MSG_DONTWAIT); records the successful source IPv4/port for recvfrom_v4_peer_ip/recvfrom_v4_peer_port; returns the received datagram truncated to max_len (empty string for a zero-length datagram) or empty string on EAGAIN/error with errno preserved (EBADF for fd < 0; ENOSYS on non-Linux)")
+    (params (fd i64) (max_len u64)) (ret string) (effects io)
+    (return (os.recvfrom_v4 fd max_len)))
+
+  (fn recvfrom_v4_into
+    (doc "non-blocking IPv4 UDP recvfrom(2) into caller bytes handle h[off..off+len), retrying EINTR, len capped at 16 MiB; validates handle then range (EINVAL), returns 0 without syscall for len 0, then -1/EBADF for fd < 0; records the successful source IPv4/port for recvfrom_v4_peer_ip/recvfrom_v4_peer_port; returns bytes received (0 for a zero-length datagram) or -1 on error with errno preserved (EAGAIN when empty); logical bytes length is unchanged")
+    (params (fd i64) (h i64) (off u64) (len u64)) (ret i64) (effects io)
+    (return (os.recvfrom_v4_into fd h off len)))
+
+  (fn recvfrom_v4_peer_ip
+    (doc "dotted-quad IPv4 source address of the most recent successful recvfrom_v4/recvfrom_v4_into on this thread, or empty string when none has succeeded (ENOSYS on non-Linux)")
+    (params) (ret string) (effects io)
+    (return (os.recvfrom_v4_peer_ip)))
+
+  (fn recvfrom_v4_peer_port
+    (doc "host byte order source port of the most recent successful recvfrom_v4/recvfrom_v4_into on this thread, or -1 when none has succeeded (ENOSYS on non-Linux)")
+    (params) (ret i64) (effects io)
+    (return (os.recvfrom_v4_peer_port)))
+
   (fn local_port
     (doc "local IPv4 port in host byte order from getsockname; returns -1 on error")
     (params (fd i64)) (ret i64) (effects io)
