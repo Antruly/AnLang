@@ -39,20 +39,20 @@
 
 ## 2. v1.0 草案章节结构（建议）
 
-以下为建议章节与缺口；各章在正文落地前保持 `placeholder` 或引用现有草案，不冒充已冻结。
+以下为建议章节与缺口；各章在正文落地前保持 `placeholder` 或引用现有草案，不冒充已冻结。M3a 已落地第 1、2、9 章草案（见下表链接），其余章节仍按现有来源引用或保持 `placeholder`。
 
 | # | 章节 | 当前来源 | 状态 | 主要缺口 / 关联决策 |
 |---|---|---|---|---|
 | 0 | 规范用语、符合性定义、术语 | 新写 | placeholder | 无 conformance/Tier 定义；`LANGUAGE_COMPLETION` 是实现审计不是规范 |
-| 1 | 词法与源格式（含语法糖收口） | `ANL_FORMAT.md` + `CORE_TEXT.md` | draft | 无形式语法/EBNF；`fmt` 规范格式未定义为标准 |
-| 2 | 类型与 effect | `CORE_IR.md` §1.3/§2 + `ANL_FORMAT.md` | draft | i128 保留拒绝（D-013）；隐式 SIMD/bytes 内建类型；trait/dyn 布局（D-011） |
+| 1 | [词法与源格式](standard/v1.0/01-syntax.md)（含语法糖收口） | `ANL_FORMAT.md` + `CORE_TEXT.md` + 新写 | draft（M3a 草案） | 无形式语法/EBNF；`fmt` 规范格式未定义为标准；闭包 S1 仅实验证据未入标准（D-008） |
+| 2 | [类型与 effect](standard/v1.0/02-types-effects.md) | `CORE_IR.md` §1.3/§2 + `ANL_FORMAT.md` + 新写 | draft（M3a 草案） | i128 保留拒绝（D-013）；隐式 SIMD/bytes 内建类型；trait/dyn 布局（D-011）；线性句柄（D-005）；`string` 类型缺口 |
 | 3 | 所有权 / region / 借用 / 线性资源 | `CORE_IR.md` §1–5 + `VALIDATOR.md`（AnLangCode） | draft | 区域记法（D-002）、部分移动（D-004）、线性句柄（D-005）、buffer 贷款 |
 | 4 | Core IR 与降级表 | `CORE_IR.md` + `CORE_TEXT.md` + 各特性文档 | draft | 文本/二进制编码（D-001）、递归/shared 判据（D-003）、每种语法糖 lowering 表 |
 | 5 | 模块 / 包 / 清单 | `MODULES.md`（AnLangCode）+ `ANL_FORMAT.md` §7 | draft | 64/32/1024 上限（D-012）、锁文件/registry 范围（D-016） |
 | 6 | 泛型 / trait / 对象 / 方法值 | `GENERICS.md` / `TRAITS*.md`（AnLangCode） | draft | 跨模块公开泛型、8E 契约（D-011）、vtable ABI 版本 |
 | 7 | 并发 / 异步 / 协程 | `CONCURRENCY.md` / `COROUTINES.md` / `BACKENDS.md` | draft | 取消/超时、任务语义与阶段 3 模型（D-006）、协程子集（D-010）、平台 provider |
 | 8 | C ABI / FFI / 原生 ABI / raw | `C_FFI.md` / `ANLBIND_FORMAT.md` / `TARGET_ABI.md` / `DUAL_ABI.md` / `RAW_MEMORY.md` | draft | 非 x86-64、回调上限、`.anl.so` 承诺（D-015）、Linux x86-64 子集（D-014） |
-| 9 | 诊断 / CLI / 退出码 | `DIAGNOSTICS.md`（AnLangCode）+ `ANL_FORMAT.md` §0 | draft | CLI 契约集中化、trap 格式、`--json` schema（D-017） |
+| 9 | [诊断 / CLI / 退出码](standard/v1.0/09-diagnostics-cli.md) | `DIAGNOSTICS.md`（AnLangCode）+ `ANL_FORMAT.md` §0 + 新写 | draft（M3a 草案） | CLI 契约集中化、trap 格式、`--json` schema（D-017）；`DIAGNOSTICS.md` 33 码 vs `CORE_IR.md` §6 22 码未同步 |
 | 10 | 标准库契约 | `STDLIB_DESIGN.md` + `STDLIB.md` | draft | provider conformance、独立版本策略、模块计数（D-020） |
 | 11 | 版本 / edition / 兼容 / 弃用 / RFC | [standard/VERSIONING.md](standard/VERSIONING.md) | draft | 本次新增草案，待确认 |
 | 12 | 实现符合性 / 测试套件 / Tier | 新写 + `LANGUAGE_COMPLETION.md` / `RELEASE_READINESS.md`（AnLangCode） | placeholder | 无 Tier 定义、无规范测试套件；依赖平台证据槽位（BA-016/BA-017） |
@@ -91,6 +91,11 @@
   负责槽位：标准归口/子模块维护）。
 - **文档迁移不完整**：仅同步了 brief 列出的 7 份文档；其余实现/规范文档仍留在 `AnLangCode/docs`，
   需后续槽位迁移并把同名双副本降为引用；当前未加跨仓库 drift 检查。
+- **诊断码目录未同步（本槽位记录，未在 AnLangCode 修正）**：`AnLangCode@c1fe183/docs/DIAGNOSTICS.md`
+  共 33 个 `E_*` 码，`CORE_IR.md` §6 仅列 22 个验证错误码（缺 6 个前端/名称/类型码与 5 个 trait 码；
+  `E_INDEX_UNPROVEN` 为无发射点保留码）；差异与待办见 [09-diagnostics-cli.md](standard/v1.0/09-diagnostics-cli.md)。
+- **M3a 草案证据基线**：第 1、2、9 章的实现/测试证据引用 `AnLangCode@c1fe183` 快照，与同步文档基线
+  `AnLangCode@a0b301b` 不同；未在本槽位重跑 AnLangCode 测试，待 D-021 核对。
 
 ## 5. 同步来源与基线
 
