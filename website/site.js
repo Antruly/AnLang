@@ -389,4 +389,599 @@
     }
   }
 
+
+  /* ---------- standard library progress dashboard (#progress) ---------- */
+  const progressRoot = document.getElementById('progress-root');
+  const currentLang = () => (root.lang === 'en' ? 'en' : 'zh');
+  const ui = (zh, en) => (currentLang() === 'en' ? en : zh);
+  const setTextPair = (node, zh, en) => {
+    node.dataset.zh = zh;
+    node.dataset.en = en == null ? zh : en;
+    node.innerHTML = currentLang() === 'en' ? node.dataset.en : node.dataset.zh;
+    return node;
+  };
+  const makeEl = (tag, className, zh, en) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (zh !== undefined) setTextPair(node, zh, en);
+    return node;
+  };
+  const setLabelPair = (node, zh, en) => {
+    node.dataset.zhLabel = zh;
+    node.dataset.enLabel = en == null ? zh : en;
+    node.setAttribute('aria-label', currentLang() === 'en' ? node.dataset.enLabel : zh);
+    return node;
+  };
+  const UNIT_ZH = {
+    cases: '项',
+    tests: '项',
+    checks: '项',
+    modules: '个模块',
+    lanes: 'lane',
+    workloads: 'workload',
+    corpora: '语料',
+    cells: 'cell',
+    '× latency ratio (anjson/yyjson)': '× 耗时比 (anjson/yyjson)',
+    '× vs reference': '× 相对参考',
+    '× vs best reference': '× 相对最佳参考',
+    '× throughput range': '× 吞吐范围',
+    '× wall ratio': '× wall 比值',
+    'C++ reference': 'C++ 参考',
+    'libuv (best)': 'libuv（最佳）',
+    'Asio (best)': 'Asio（最佳）',
+    'fair checked reference / C++': '公平校验参考 / C++',
+    'best reference (per workload)': '最佳参考（按 workload）',
+  };
+  const unitLabel = (unit, lang) => (lang === 'zh' ? (UNIT_ZH[unit] || unit) : unit);
+  const fmtNum = (value) => {
+    if (typeof value === 'number') {
+      if (Number.isInteger(value)) return String(value);
+      return String(Number(value.toFixed(4)));
+    }
+    return String(value);
+  };
+  const fmtRatio = (value) => {
+    if (typeof value !== 'number') return String(value);
+    if (Math.abs(value) < 100) {
+      if (Math.abs(value - Math.round(value * 100) / 100) < 1e-9) return value.toFixed(2);
+      return String(Number(value.toFixed(4)));
+    }
+    return value.toFixed(1);
+  };
+  const unitSpan = (unit) => {
+    const span = document.createElement('span');
+    span.className = 'val-unit';
+    setTextPair(span, unitLabel(unit, 'zh'), unitLabel(unit, 'en'));
+    return span;
+  };
+  const appendValue = (td, value, unit) => {
+    const main = document.createElement('span');
+    main.textContent = typeof value === 'number' ? fmtNum(value) : String(value);
+    td.appendChild(main);
+    if (unit) {
+      td.appendChild(document.createTextNode(' '));
+      td.appendChild(unitSpan(unit));
+    }
+  };
+  const referenceText = (value, unit) => {
+    const span = document.createElement('span');
+    if (typeof value === 'number') {
+      span.textContent = fmtNum(value);
+    } else {
+      setTextPair(span, unitLabel(String(value), 'zh'), unitLabel(String(value), 'en'));
+    }
+    const wrap = document.createElement('span');
+    wrap.appendChild(span);
+    if (typeof value === 'number' && unit) {
+      wrap.appendChild(document.createTextNode(' '));
+      wrap.appendChild(unitSpan(unit));
+    }
+    return wrap;
+  };
+  const libBadge = (lib) => {
+    if (lib.stdlib === 'vendored') {
+      return makeEl('span', 'stdlib-badge is-vendored', '已接入 std.*', 'Integrated std.*');
+    }
+    return makeEl('span', 'stdlib-badge is-independent', '独立仓库', 'Standalone repo');
+  };
+  const fillLibCell = (td, lib) => {
+    const link = document.createElement('a');
+    link.className = 'lib-name';
+    link.href = lib.repo;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.textContent = lib.name;
+    td.appendChild(link);
+    td.appendChild(libBadge(lib));
+    if (lib.stdlib === 'vendored' && lib.stdlib_export) {
+      td.appendChild(makeEl('span', 'stdlib-export', lib.stdlib_export, lib.stdlib_export));
+    } else if (lib.stdlib === 'independent') {
+      td.appendChild(makeEl('span', 'stdlib-export', '尚未由 std.* 导出', 'not exported by std.*'));
+    }
+  };
+  const progressBadge = (p) => {
+    let cls = 'state-badge state-' + p.state;
+    let zh = '✗ 未达';
+    let en = '✗ Below target';
+    if (p.over_target) {
+      cls = 'state-badge state-pass is-over';
+      zh = '✓ 过线';
+      en = '✓ Over target';
+    } else if (p.state === 'pass') {
+      zh = '✓ 达标';
+      en = '✓ Met';
+    } else if (p.state === 'partial') {
+      zh = '◐ 部分达标';
+      en = '◐ Partial';
+    }
+    return makeEl('span', cls, zh, en);
+  };
+  const metricBadge = (m) => {
+    const ratio = Number(m.ratio);
+    const target = Number(m.target);
+    const stretch = Number(m.stretch);
+    if (ratio >= stretch - 1e-9) {
+      return makeEl(
+        'span',
+        'state-badge state-pass is-stretch',
+        `✓ 拉伸达标（≥${fmtNum(stretch)}×）`,
+        `✓ Stretch met (≥${fmtNum(stretch)}×)`
+      );
+    }
+    if (ratio >= target - 1e-9) {
+      return makeEl(
+        'span',
+        'state-badge state-pass is-target',
+        '✓ 最低达标 · 未达拉伸',
+        '✓ Minimum met · below stretch'
+      );
+    }
+    return makeEl(
+      'span',
+      'state-badge state-fail is-below',
+      '✗ 未达最低',
+      '✗ Below minimum'
+    );
+  };
+  const progressBar = (lib, p) => {
+    const higher = p.direction !== 'lower';
+    const scaleMax = Math.max(Number(p.current), Number(p.target), 0) * 1.15 || 1;
+    const fillPct = Math.min(100, Math.max(0, (Number(p.current) / scaleMax) * 100));
+    const targetPct = Math.min(100, Math.max(0, (Number(p.target) / scaleMax) * 100));
+    const cur = fmtNum(p.current);
+    const tgt = fmtNum(p.target);
+    const uzh = unitLabel(p.unit, 'zh');
+    const uen = unitLabel(p.unit, 'en');
+    const statusZh = p.over_target ? '过线' : p.state === 'partial' ? '部分达标' : p.state === 'fail' ? '未达' : '达标';
+    const statusEn = p.over_target ? 'over target' : p.state === 'partial' ? 'partial' : p.state === 'fail' ? 'below target' : 'met';
+    const track = document.createElement('div');
+    track.className = 'prog-track';
+    track.setAttribute('role', 'progressbar');
+    track.setAttribute('aria-valuemin', '0');
+    track.setAttribute('aria-valuemax', String(Math.max(Number(p.current), Number(p.target))));
+    track.setAttribute('aria-valuenow', String(Number(p.current)));
+    setLabelPair(
+      track,
+      `${lib.name} ${p.label_zh}：当前 ${cur} ${uzh}，目标 ${tgt} ${uzh}，${statusZh}${higher ? '' : '（越低越好）'}`,
+      `${lib.name} ${p.label_en}: current ${cur} ${uen}, target ${tgt} ${uen}, ${statusEn}${higher ? '' : ' (lower is better)'}`
+    );
+    const fill = document.createElement('span');
+    fill.className = 'prog-fill state-' + p.state + (p.over_target ? ' is-over' : '');
+    fill.style.setProperty('--p', fillPct.toFixed(2) + '%');
+    const marker = document.createElement('span');
+    marker.className = 'prog-target';
+    marker.style.setProperty('--m', targetPct.toFixed(2) + '%');
+    marker.setAttribute('aria-hidden', 'true');
+    track.appendChild(fill);
+    track.appendChild(marker);
+    const scale = document.createElement('div');
+    scale.className = 'prog-scale';
+    scale.appendChild(makeEl('span', '', '0', '0'));
+    scale.appendChild(makeEl(
+      'span',
+      '',
+      `目标线 ${tgt} ${uzh}`,
+      `Target ${tgt} ${uen}`
+    ));
+    const wrap = document.createElement('div');
+    wrap.appendChild(track);
+    wrap.appendChild(scale);
+    return wrap;
+  };
+  const appendLibRowCell = (tr, lib, rowSpan) => {
+    const td = document.createElement('td');
+    td.className = 'lib-col';
+    td.rowSpan = rowSpan;
+    fillLibCell(td, lib);
+    tr.appendChild(td);
+  };
+  const renderProgressSection = (container, data) => {
+    const block = makeEl('div', 'progress-block reveal');
+    const head = makeEl('div', 'progress-block-head');
+    const headCopy = document.createElement('div');
+    headCopy.appendChild(makeEl('h3', '', 'A. 目标线与当前进度', 'A. Target lines & current progress'));
+    headCopy.appendChild(makeEl(
+      'p',
+      '',
+      '条形按当前值与目标线中的较大者留 15% 余量归一化，白色刻度线为目标线；达到或超过目标线时高亮并显示“过线”徽标。右侧固定列为真实开发状态，不伪造“已完成”。',
+      'Bars are normalized to the larger of current and target with 15% headroom; the white marker is the target line. Meeting or exceeding the target highlights the bar and shows an “Over target” badge. The fixed last column reflects real development status and never fabricates “done”.'
+    ));
+    head.appendChild(headCopy);
+    const legend = makeEl('div', 'progress-legend');
+    legend.appendChild(makeEl('span', 'state-badge state-pass', '✓ 过线/达标', '✓ Over/met'));
+    legend.appendChild(makeEl('span', 'state-badge state-partial', '◐ 部分达标', '◐ Partial'));
+    legend.appendChild(makeEl('span', 'state-badge state-fail', '✗ 未达', '✗ Below target'));
+    head.appendChild(legend);
+    block.appendChild(head);
+
+    const wrap = makeEl('div', 'progress-table-wrap');
+    const table = makeEl('table', 'progress-table');
+    const thead = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    [
+      ['库', 'Library'],
+      ['指标', 'Metric'],
+      ['当前', 'Current'],
+      ['目标线', 'Target'],
+      ['进度（竖线=目标线）', 'Progress (marker = target)'],
+      ['状态', 'Status'],
+      ['开发中', 'In development'],
+    ].forEach(([zh, en], idx) => {
+      const th = document.createElement('th');
+      th.scope = 'col';
+      if (idx === 0) th.className = 'lib-col';
+      if (idx === 1) th.className = 'metric-col';
+      if (idx === 6) th.className = 'dev-col';
+      setTextPair(th, zh, en);
+      headRow.appendChild(th);
+    });
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    data.libraries.forEach((lib) => {
+      lib.progress.forEach((p, idx) => {
+        const tr = document.createElement('tr');
+        tr.dataset.lib = lib.id;
+        if (idx === 0) appendLibRowCell(tr, lib, lib.progress.length);
+
+        const metricTd = document.createElement('td');
+        metricTd.className = 'metric-col';
+        metricTd.appendChild(makeEl('span', 'metric-title', p.label_zh, p.label_en));
+        metricTd.appendChild(makeEl('span', 'metric-note', p.note_zh, p.note_en));
+        tr.appendChild(metricTd);
+
+        const curTd = makeEl('td', 'val-cell');
+        appendValue(curTd, p.current, p.unit);
+        tr.appendChild(curTd);
+
+        const targetTd = makeEl('td', 'val-cell');
+        appendValue(targetTd, p.target, p.unit);
+        tr.appendChild(targetTd);
+
+        const barTd = makeEl('td', 'prog-cell');
+        barTd.appendChild(progressBar(lib, p));
+        tr.appendChild(barTd);
+
+        const statusTd = makeEl('td');
+        statusTd.appendChild(progressBadge(p));
+        tr.appendChild(statusTd);
+
+        const devTd = makeEl('td', 'dev-cell');
+        const devBadge = makeEl(
+          'span',
+          'dev-badge ' + (lib.in_progress ? 'is-active' : 'is-pending')
+        );
+        const icon = document.createElement('span');
+        if (lib.in_progress) {
+          icon.className = 'dev-spinner';
+          icon.setAttribute('aria-hidden', 'true');
+        } else {
+          icon.className = 'dev-dot';
+          icon.setAttribute('aria-hidden', 'true');
+        }
+        devBadge.appendChild(icon);
+        devBadge.appendChild(makeEl(
+          'span',
+          '',
+          lib.in_progress ? '开发中' : '待合并验收',
+          lib.in_progress ? 'In development' : 'Pending acceptance'
+        ));
+        devTd.appendChild(devBadge);
+        devTd.appendChild(makeEl('span', 'dev-stage', lib.stage_zh, lib.stage_en));
+        tr.appendChild(devTd);
+        tbody.appendChild(tr);
+      });
+    });
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    block.appendChild(wrap);
+
+    const sourceFoot = makeEl('p', 'chart-foot');
+    setTextPair(
+      sourceFoot,
+      `更新于 ${data.updated_at}。${data.source_note.zh} ${data.targets.note_zh} 完整明细见 <a href="https://github.com/Antruly/AnLang/blob/main/docs/STDLIB_BENCHMARKS.md" target="_blank" rel="noopener">docs/STDLIB_BENCHMARKS.md</a>。`,
+      `Updated ${data.updated_at}. ${data.source_note.en} ${data.targets.note_en} Full details: <a href="https://github.com/Antruly/AnLang/blob/main/docs/STDLIB_BENCHMARKS.md" target="_blank" rel="noopener">docs/STDLIB_BENCHMARKS.md</a>.`
+    );
+    block.appendChild(sourceFoot);
+    container.appendChild(block);
+  };
+
+  const renderBenchmarkSection = (container, data) => {
+    const block = makeEl('div', 'progress-block reveal');
+    const head = makeEl('div', 'progress-block-head');
+    const headCopy = document.createElement('div');
+    headCopy.appendChild(makeEl('h3', '', 'B. 性能基准比对明细', 'B. Performance benchmark details'));
+    headCopy.appendChild(makeEl(
+      'p',
+      '',
+      '每个库展示 2–4 条代表项（含已知未达项与 caveat）；全量 lane 数据见 docs/STDLIB_BENCHMARKS.md。状态三档：达到拉伸目标、达到最低目标（未达拉伸）、未达最低目标；未达项不隐藏。',
+      'Each library shows 2–4 representative items (including known gaps and caveats); full lane data is in docs/STDLIB_BENCHMARKS.md. Three status tiers: stretch met, minimum met (below stretch), below minimum; gaps are never hidden.'
+    ));
+    head.appendChild(headCopy);
+    block.appendChild(head);
+
+    const wrap = makeEl('div', 'bench-table-wrap');
+    const table = makeEl('table', 'bench-table');
+    const thead = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    ['库', '测试项', '当前值', '基准库与基准值', '相对倍数', '状态', '说明（含 caveat / 口径）'].forEach((label, idx) => {
+      const th = document.createElement('th');
+      th.scope = 'col';
+      setTextPair(th, label, [
+        'Library', 'Test item', 'Current', 'Benchmark library & value',
+        'Relative ratio', 'Status', 'Notes (caveats / definitions)',
+      ][idx]);
+      headRow.appendChild(th);
+    });
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+    const tbody = document.createElement('tbody');
+    data.libraries.forEach((lib) => {
+      let metrics = lib.metrics.filter((m) => m.featured).slice(0, 4);
+      if (!metrics.length) metrics = lib.metrics.slice(0, 3);
+      metrics.forEach((m, idx) => {
+        const tr = document.createElement('tr');
+        tr.dataset.lib = lib.id;
+        if (idx === 0) appendLibRowCell(tr, lib, metrics.length);
+
+        const itemTd = document.createElement('td');
+        itemTd.appendChild(makeEl('span', 'metric-title', m.label, m.label));
+        tr.appendChild(itemTd);
+
+        const curTd = makeEl('td', 'val-cell');
+        appendValue(curTd, m.current, typeof m.current === 'number' ? m.unit : m.unit);
+        tr.appendChild(curTd);
+
+        const refTd = makeEl('td', 'val-cell');
+        const refLib = makeEl('strong', '', m.reference_lib || lib.reference, m.reference_lib || lib.reference);
+        refTd.appendChild(refLib);
+        refTd.appendChild(document.createTextNode(' · '));
+        refTd.appendChild(referenceText(m.reference, typeof m.reference === 'number' ? m.unit : ''));
+        tr.appendChild(refTd);
+
+        const ratioTd = makeEl('td', 'ratio-cell');
+        const strong = document.createElement('strong');
+        strong.textContent = `${fmtRatio(m.ratio)}×`;
+        ratioTd.appendChild(strong);
+        tr.appendChild(ratioTd);
+
+        const statusTd = makeEl('td');
+        statusTd.appendChild(metricBadge(m));
+        tr.appendChild(statusTd);
+
+        const noteTd = makeEl('td');
+        noteTd.appendChild(makeEl('span', 'bench-note', m.note_zh, m.note_en));
+        tr.appendChild(noteTd);
+        tbody.appendChild(tr);
+      });
+    });
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    block.appendChild(wrap);
+    const foot = makeEl('p', 'chart-foot');
+    setTextPair(
+      foot,
+      '代表项之外的全部指标见 <a href="https://github.com/Antruly/AnLang/blob/main/docs/STDLIB_BENCHMARKS.md" target="_blank" rel="noopener">docs/STDLIB_BENCHMARKS.md</a>；anjson 已统一换算为相对 yyjson 加速倍数，说明中保留耗时比口径。',
+      'All metrics beyond these representative items are in <a href="https://github.com/Antruly/AnLang/blob/main/docs/STDLIB_BENCHMARKS.md" target="_blank" rel="noopener">docs/STDLIB_BENCHMARKS.md</a>; anjson is shown as speedup over yyjson with the latency-ratio definition kept in notes.'
+    );
+    block.appendChild(foot);
+    container.appendChild(block);
+  };
+
+  const renderCoverageSection = (container, data) => {
+    const block = makeEl('div', 'progress-block reveal');
+    const head = makeEl('div', 'progress-block-head');
+    const headCopy = document.createElement('div');
+    headCopy.appendChild(makeEl('h3', '', 'C. 标准库已支持功能 / 测试情况与跨语言对比', 'C. Standard-library coverage, tests & cross-language comparison'));
+    headCopy.appendChild(makeEl(
+      'p',
+      '',
+      'anjson/anhttp1/anhttp2/anhttp3/angrpc/anio 为 vendored 并导出 std.*；anquic 与 anwebsocket 是独立仓库，尚未由 std.* 导出，不能写成已内置 WebSocket/QUIC。',
+      'anjson/anhttp1/anhttp2/anhttp3/angrpc/anio are vendored and exported by std.*; anquic and anwebsocket are standalone repositories not exported by std.* and must not be described as built-in WebSocket/QUIC.'
+    ));
+    head.appendChild(headCopy);
+    block.appendChild(head);
+
+    const modules = data.stdlib_modules || 69;
+    const vendored = data.libraries.filter((l) => l.stdlib === 'vendored');
+    const independent = data.libraries.filter((l) => l.stdlib === 'independent');
+    const grid = makeEl('div', 'func-summary-grid');
+    const cards = [
+      {
+        num: String(modules),
+        zh: '个标准库模块（<code>lib/std/*.anl</code>）',
+        en: 'standard-library modules (<code>lib/std/*.anl</code>)',
+      },
+      {
+        num: String(vendored.length),
+        zh: '个库已接入 <code>std.*</code>（vendored）<br><code>' + vendored.map((l) => l.id).join(' / ') + '</code>',
+        en: 'libraries vendored into <code>std.*</code><br><code>' + vendored.map((l) => l.id).join(' / ') + '</code>',
+      },
+      {
+        num: String(independent.length),
+        zh: '个独立生态库（尚未由 <code>std.*</code> 导出）<br><code>' + independent.map((l) => l.id).join(' / ') + '</code>',
+        en: 'standalone ecosystem libraries (not exported by <code>std.*</code>)<br><code>' + independent.map((l) => l.id).join(' / ') + '</code>',
+      },
+    ];
+    cards.forEach((card) => {
+      const item = makeEl('div', 'func-summary-card');
+      const num = document.createElement('strong');
+      num.textContent = card.num;
+      item.appendChild(num);
+      item.appendChild(makeEl('span', '', card.zh, card.en));
+      grid.appendChild(item);
+    });
+    block.appendChild(grid);
+
+    const sub1 = makeEl('div', 'progress-subhead');
+    sub1.appendChild(makeEl('h4', '', '功能 / 规范测试通过数', 'Functional / specification test results'));
+    sub1.appendChild(makeEl('span', '', '数据以 JSON 为准', 'Data from the JSON file'));
+    block.appendChild(sub1);
+    const fwrap = makeEl('div', 'func-table-wrap');
+    const ftable = makeEl('table', 'func-table');
+    const fthead = document.createElement('thead');
+    const fhrow = document.createElement('tr');
+    [
+      ['库', 'Library'], ['功能测试', 'Functional test'], ['通过 / 总项', 'Passed / total'],
+      ['状态', 'Status'], ['证据摘要', 'Evidence'],
+    ].forEach(([zh, en]) => {
+      const th = document.createElement('th');
+      th.scope = 'col';
+      setTextPair(th, zh, en);
+      fhrow.appendChild(th);
+    });
+    fthead.appendChild(fhrow);
+    ftable.appendChild(fthead);
+    const ftbody = document.createElement('tbody');
+    data.libraries.forEach((lib) => {
+      const fn = lib.functional;
+      const tr = document.createElement('tr');
+      tr.dataset.lib = lib.id;
+      const libTd = document.createElement('td');
+      fillLibCell(libTd, lib);
+      tr.appendChild(libTd);
+      const testTd = makeEl('td');
+      testTd.appendChild(makeEl('span', 'metric-title', fn.label_zh, fn.label_en));
+      tr.appendChild(testTd);
+      const passTd = makeEl('td', 'val-cell');
+      passTd.appendChild(makeEl('strong', '', `${fmtNum(fn.passed)}/${fmtNum(fn.total)}`, `${fmtNum(fn.passed)}/${fmtNum(fn.total)}`));
+      passTd.appendChild(document.createTextNode(' '));
+      passTd.appendChild(unitSpan(fn.unit));
+      tr.appendChild(passTd);
+      const statusTd = makeEl('td');
+      const stateZh = fn.state === 'pass' ? '✓ 通过' : fn.state === 'partial' ? '◐ 部分' : '✗ 未达';
+      const stateEn = fn.state === 'pass' ? '✓ Pass' : fn.state === 'partial' ? '◐ Partial' : '✗ Fail';
+      statusTd.appendChild(makeEl('span', 'state-badge state-' + fn.state, stateZh, stateEn));
+      tr.appendChild(statusTd);
+      const evTd = makeEl('td');
+      evTd.appendChild(makeEl('span', 'bench-note', fn.evidence_zh, fn.evidence_en));
+      tr.appendChild(evTd);
+      ftbody.appendChild(tr);
+    });
+    ftable.appendChild(ftbody);
+    fwrap.appendChild(ftable);
+    block.appendChild(fwrap);
+
+    const sub2 = makeEl('div', 'progress-subhead');
+    sub2.style.marginTop = '1.4rem';
+    sub2.appendChild(makeEl('h4', '', '跨语言能力对比（功能覆盖）', 'Cross-language capability comparison (feature coverage)'));
+    sub2.appendChild(makeEl('span', '', 'AnLang / C / C++ / Rust / Go / Python', 'AnLang / C / C++ / Rust / Go / Python'));
+    block.appendChild(sub2);
+    const lwrap = makeEl('div', 'lang-table-wrap');
+    const ltable = makeEl('table', 'lang-table');
+    const lhead = document.createElement('thead');
+    const lhrow = document.createElement('tr');
+    const capTh = makeEl('th', '', '能力', 'Capability');
+    capTh.scope = 'col';
+    lhrow.appendChild(capTh);
+    data.language_comparison.columns.forEach((col) => {
+      const th = document.createElement('th');
+      th.scope = 'col';
+      if (col.id === 'anlang') th.className = 'is-anlang';
+      th.textContent = col.label;
+      lhrow.appendChild(th);
+    });
+    const noteTh = makeEl('th', '', '说明', 'Notes');
+    noteTh.scope = 'col';
+    lhrow.appendChild(noteTh);
+    lhead.appendChild(lhrow);
+    ltable.appendChild(lhead);
+    const ltbody = document.createElement('tbody');
+    data.language_comparison.rows.forEach((row) => {
+      const tr = document.createElement('tr');
+      const labelTd = makeEl('td', '', row.label_zh, row.label_en);
+      tr.appendChild(labelTd);
+      data.language_comparison.columns.forEach((col) => {
+        const td = makeEl('td', col.id === 'anlang' ? 'is-anlang' : '');
+        const v = row.values[col.id];
+        td.appendChild(makeEl('span', 'lang-badge tone-' + v.tone, v.label_zh, v.label_en));
+        tr.appendChild(td);
+      });
+      const noteTd = makeEl('td', '');
+      noteTd.appendChild(makeEl('span', 'lang-note', row.note_zh, row.note_en));
+      tr.appendChild(noteTd);
+      ltbody.appendChild(tr);
+    });
+    ltable.appendChild(ltbody);
+    lwrap.appendChild(ltable);
+    block.appendChild(lwrap);
+    block.appendChild(makeEl(
+      'p',
+      'lang-disclaimer',
+      data.language_comparison.disclaimer_zh,
+      data.language_comparison.disclaimer_en
+    ));
+    container.appendChild(block);
+  };
+
+  const renderProgressError = (container, error) => {
+    container.innerHTML = '';
+    const box = makeEl('div', 'progress-error');
+    box.appendChild(makeEl(
+      'strong',
+      '',
+      '无法加载标准库进度数据',
+      'Failed to load standard-library status data'
+    ));
+    const detail = makeEl(
+      'p',
+      '',
+      `请检查 <code>data/stdlib-benchmarks.json</code> 是否可访问（静态站点相对路径）。完整数据与说明见 <a href="https://github.com/Antruly/AnLang/blob/main/docs/STDLIB_BENCHMARKS.md" target="_blank" rel="noopener">docs/STDLIB_BENCHMARKS.md</a>。`,
+      `Please check whether <code>data/stdlib-benchmarks.json</code> is reachable (relative path on the static site). Full data and notes: <a href="https://github.com/Antruly/AnLang/blob/main/docs/STDLIB_BENCHMARKS.md" target="_blank" rel="noopener">docs/STDLIB_BENCHMARKS.md</a>.`
+    );
+    box.appendChild(detail);
+    const errLine = document.createElement('p');
+    errLine.className = 'bench-note';
+    errLine.textContent = String(error || '');
+    box.appendChild(errLine);
+    container.appendChild(box);
+  };
+
+  if (progressRoot) {
+    fetch('data/stdlib-benchmarks.json', { cache: 'no-store' })
+      .then((response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.json();
+      })
+      .then((data) => {
+        if (!data || !Array.isArray(data.libraries) || data.libraries.length !== 8) {
+          throw new Error('stdlib-benchmarks.json must contain 8 libraries');
+        }
+        if (!data.language_comparison || !Array.isArray(data.language_comparison.rows)) {
+          throw new Error('stdlib-benchmarks.json is missing language_comparison');
+        }
+        progressRoot.innerHTML = '';
+        renderProgressSection(progressRoot, data);
+        renderBenchmarkSection(progressRoot, data);
+        renderCoverageSection(progressRoot, data);
+        applyLang(currentLang());
+        observeReveals();
+      })
+      .catch((error) => {
+        renderProgressError(progressRoot, error);
+        applyLang(currentLang());
+      });
+  }
+
 })();

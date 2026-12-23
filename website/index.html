@@ -33,6 +33,7 @@
         <a href="#stdlib"><span data-en="Stdlib">标准库</span></a>
         <a href="#safety"><span data-en="Safety">安全</span></a>
         <a href="#bench"><span data-en="Benchmarks">跑分</span></a>
+        <a href="#progress"><span data-en="Progress">进度</span></a>
         <a href="#docs"><span data-en="Docs">文档</span></a>
         <a href="https://antruly.github.io/AnLangCode/"><span data-en="Compiler">编译器 AnLangCode</span></a>
       </nav>
@@ -79,7 +80,7 @@
           </a>
         </div>
         <div class="hero-proof reveal reveal--delay-4">
-          <span><strong>31</strong> <small data-en="stdlib modules">标准库模块</small></span>
+          <span><strong>69</strong> <small data-en="stdlib modules">标准库模块</small></span>
           <span><strong>4.8</strong> ms <small data-en="compute">综合计算</small></span>
           <span><strong>82.9</strong> ms <small data-en="compile">编译耗时</small></span>
           <span><strong>15.9</strong> KB <small data-en="binary">原生二进制</small></span>
@@ -191,13 +192,13 @@
         </div>
         <div class="ai-chip"><i></i><span data-en="AI-led · one explicit grammar">AI 主导 · 唯一显式语法</span></div>
         <div class="float-chip float-chip--http2"><span data-en="Static safety">静态安全</span> <b>no GC</b></div>
-        <div class="float-chip float-chip--h3"><span data-en="Replaceable stdlib">可替换标准库</span> <b>31</b></div>
+        <div class="float-chip float-chip--h3"><span data-en="Replaceable stdlib">可替换标准库</span> <b>69</b></div>
         <div class="float-chip float-chip--latency"><span></span><span data-en="LLVM native binaries">LLVM 原生二进制</span></div>
       </div>
     </section>
 
     <section class="stats-strip section-shell" aria-label="AnLang 概览">
-      <div class="stat reveal"><strong data-count="31" data-suffix="">31</strong><span data-en="stdlib modules<br><small>core · systems · data · crypto · concurrency</small>">标准库模块<br><small>核心 · 系统 · 数据 · 加密 · 并发</small></span></div>
+      <div class="stat reveal"><strong data-count="69" data-suffix="">69</strong><span data-en="stdlib modules<br><small>core · systems · data · crypto · concurrency</small>">标准库模块<br><small>核心 · 系统 · 数据 · 加密 · 并发</small></span></div>
       <div class="stat reveal reveal--delay-1"><strong data-count="0" data-suffix="">0</strong><span data-en="GC pauses<br><small>native LLVM binaries</small>">GC 停顿<br><small>LLVM 原生二进制</small></span></div>
       <div class="stat reveal reveal--delay-2"><strong data-count="1" data-suffix="">1</strong><span data-en="canonical syntax<br><small>every type and effect explicit</small>">规范语法<br><small>类型与 effect 全部显式</small></span></div>
       <div class="stat reveal reveal--delay-3"><strong data-count="18" data-suffix="">18</strong><span data-en="MCP tools<br><small>agent skills + sync gate</small>">MCP 工具<br><small>Agent 技能 + 同步门禁</small></span></div>
@@ -255,7 +256,7 @@
     <section class="section-shell section section--modules" id="stdlib" aria-labelledby="stdlib-title">
       <div class="section-heading section-heading--row reveal">
         <div>
-          <p class="eyebrow">Standard library · 31 modules</p>
+          <p class="eyebrow">Standard library · 69 modules</p>
           <h2 id="stdlib-title" data-en="Small safe APIs,<br>replaceable underneath.">小而安全的 API，<br>下面可以整层换掉。</h2>
         </div>
         <p class="heading-aside" data-en="Every module is safe AnLang: no raw pointers, bounded inputs, explicit result/fallback semantics, and a provider switch where a native backend exists.">每个模块都是安全 AnLang：不暴露裸指针、输入有界、显式 result/fallback；有原生后端的模块都带 provider 切换。</p>
@@ -404,7 +405,7 @@
       <div class="test-grid">
         <div class="test-card reveal"><strong>24 / 24</strong><span data-en="test groups pass<br>make test · dual backend">测试组通过<br><code>make test</code> · 双后端一致</span></div>
         <div class="test-card reveal reveal--delay-1"><strong>24 / 24</strong><span data-en="ASan + UBSan clean<br>plus C17 fallback">ASan + UBSan 无告警<br>以及 C17 回退</span></div>
-        <div class="test-card reveal reveal--delay-2"><strong>31</strong><span data-en="stdlib modules documented &amp; synced<br>make sync-test">标准库模块文档同步通过<br><code>make sync-test</code></span></div>
+        <div class="test-card reveal reveal--delay-2"><strong>69</strong><span data-en="stdlib modules documented &amp; synced<br>make sync-test">标准库模块文档同步通过<br><code>make sync-test</code></span></div>
         <div class="test-card reveal reveal--delay-3"><strong>0</strong><span data-en="failed CI gates<br>stdlib lane against current compiler">CI 门禁失败数<br>当前编译器标准库门禁</span></div>
       </div>
       <p class="chart-foot reveal" data-en="Honest view: C/C++ start faster and use less memory; Go compiles far faster; existing ecosystems are far larger. Numbers describe this machine and workload only. Methodology and full tables: AnLangCode docs/BENCHMARKS.md.">
@@ -413,12 +414,29 @@
       </p>
     </section>
 
+
+    <section class="section-shell section progress-section" id="progress" aria-labelledby="progress-title">
+      <div class="section-heading section-heading--row reveal">
+        <div>
+          <p class="eyebrow">Standard library · feature &amp; performance status</p>
+          <h2 id="progress-title" data-en="Progress is data,<br><span class='gradient-text'>not a claim.</span>">进度是数据，<br><span class="gradient-text">不是口号。</span></h2>
+        </div>
+        <p class="heading-aside" data-en="8 independent libraries: 6 vendored into <code>std.*</code>, 2 still standalone. Targets: ≥1.0× minimum, ≥2.0× stretch, anjson latency ratio ≤0.769 (≥1.30×). Figures come from each library's latest branch/task reports, not a final unified acceptance run on main.">8 个独立库：6 个已通过 <code>lib/vendor/</code> 接入并导出 <code>std.*</code>，2 个仍是独立仓库。目标：最低 ≥1.0×、拉伸 ≥2.0×；anjson 耗时比 ≤0.769（≥1.30×）。数据来自各库最新分支/任务报告，不是最终 main 统一验收。</p>
+      </div>
+      <div id="progress-root" class="progress-root" aria-live="polite">
+        <div class="progress-loading">
+          <span class="dev-spinner" aria-hidden="true"></span>
+          <span data-en="Loading standard-library status…">正在加载标准库进度…</span>
+        </div>
+      </div>
+    </section>
+
     <section class="section-shell section section--split" id="compiler" aria-labelledby="compiler-title">
       <div class="split-copy reveal">
         <p class="eyebrow">Toolchain · AnLangCode</p>
         <h2 id="compiler-title" data-en="The language is small.<br>The toolchain is real.">语言很小，<br>工具链是真的。</h2>
-        <p data-en="This repository holds the language design, specifications and 31-module standard library. The compiler — anlangc, validator, reference interpreter, LLVM backend, runtime providers, MCP server and VS Code debugger — lives in Antruly/AnLangCode and consumes lib/std as a submodule.">
-          本仓库包含语言设计、规范文档与 31 个模块的标准库。编译器 —— <code>anlangc</code>、验证器、参考解释器、LLVM 后端、运行时 provider、MCP 服务器与 VS Code 调试器 —— 位于 Antruly/AnLangCode，并以 submodule 方式使用这里的 <code>lib/std</code>。
+        <p data-en="This repository holds the language design, specifications and 69-module standard library. The compiler — anlangc, validator, reference interpreter, LLVM backend, runtime providers, MCP server and VS Code debugger — lives in Antruly/AnLangCode and consumes lib/std as a submodule.">
+          本仓库包含语言设计、规范文档与 69 个模块的标准库。编译器 —— <code>anlangc</code>、验证器、参考解释器、LLVM 后端、运行时 provider、MCP 服务器与 VS Code 调试器 —— 位于 Antruly/AnLangCode，并以 submodule 方式使用这里的 <code>lib/std</code>。
         </p>
         <div class="hero-actions" style="margin-top:1rem">
           <a class="button button--primary" href="https://antruly.github.io/AnLangCode/" target="_blank" rel="noopener"><span data-en="Open AnLangCode site">打开 AnLangCode 官网</span> <svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
@@ -452,7 +470,7 @@
       <div class="doc-grid">
         <a class="doc-card reveal" href="https://github.com/Antruly/AnLang/blob/main/docs/ANL_FORMAT.md" target="_blank" rel="noopener"><span>docs/ANL_FORMAT.md</span><h3 data-en="Source format">源码格式</h3><p data-en="Canonical .anl S-expression grammar and module layout.">规范 .anl S-表达式语法与模块结构。</p><span class="more" data-en="Open doc →">打开文档 →</span></a>
         <a class="doc-card reveal reveal--delay-1" href="https://github.com/Antruly/AnLang/blob/main/docs/MEMORY.md" target="_blank" rel="noopener"><span>docs/MEMORY.md</span><h3 data-en="Memory &amp; ownership">内存与所有权</h3><p data-en="Moves, Copy values, borrows, regions and runtime model.">移动、Copy 值、借用、region 与运行时模型。</p><span class="more" data-en="Open doc →">打开文档 →</span></a>
-        <a class="doc-card reveal reveal--delay-2" href="https://github.com/Antruly/AnLang/blob/main/docs/STDLIB.md" target="_blank" rel="noopener"><span>docs/STDLIB.md</span><h3 data-en="Standard library API">标准库 API</h3><p data-en="31 safe modules, function signatures and provider semantics.">31 个安全模块、函数签名与 provider 语义。</p><span class="more" data-en="Open doc →">打开文档 →</span></a>
+        <a class="doc-card reveal reveal--delay-2" href="https://github.com/Antruly/AnLang/blob/main/docs/STDLIB.md" target="_blank" rel="noopener"><span>docs/STDLIB.md</span><h3 data-en="Standard library API">标准库 API</h3><p data-en="69 safe modules, function signatures and provider semantics.">69 个安全模块、函数签名与 provider 语义。</p><span class="more" data-en="Open doc →">打开文档 →</span></a>
         <a class="doc-card reveal" href="https://github.com/Antruly/AnLang/blob/main/docs/STDLIB_DESIGN.md" target="_blank" rel="noopener"><span>docs/STDLIB_DESIGN.md</span><h3 data-en="Stdlib design policy">标准库设计原则</h3><p data-en="Safe abstraction layers, explicit fallbacks, replaceable providers.">安全抽象层、显式 fallback、可替换 provider。</p><span class="more" data-en="Open doc →">打开文档 →</span></a>
         <a class="doc-card reveal reveal--delay-1" href="https://github.com/Antruly/AnLang/blob/main/docs/CORE_IR.md" target="_blank" rel="noopener"><span>docs/CORE_IR.md</span><h3 data-en="Core IR">Core IR</h3><p data-en="Typed intermediate representation shared by interpreter and LLVM backend.">解释器与 LLVM 后端共享的类型化中间表示。</p><span class="more" data-en="Open doc →">打开文档 →</span></a>
         <a class="doc-card reveal reveal--delay-2" href="https://github.com/Antruly/AnLang/blob/main/docs/BACKENDS.md" target="_blank" rel="noopener"><span>docs/BACKENDS.md</span><h3 data-en="Providers &amp; backends">Provider 架构</h3><p data-en="Environment and config selection, fallback rules and provider contracts.">环境变量与配置选择、回退规则与 provider 契约。</p><span class="more" data-en="Open doc →">打开文档 →</span></a>
@@ -493,6 +511,7 @@
         <a href="#design" data-en="Design">设计</a>
         <a href="#stdlib" data-en="Stdlib">标准库</a>
         <a href="#bench" data-en="Benchmarks">跑分</a>
+        <a href="#progress" data-en="Progress">进度</a>
         <a href="https://antruly.github.io/AnLangCode/" data-en="AnLangCode">AnLangCode</a>
         <a href="https://github.com/Antruly/AnLang/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
       </div>
