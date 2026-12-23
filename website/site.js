@@ -478,6 +478,13 @@
     }
     return wrap;
   };
+  const appendReference = (container, m, lib) => {
+    const refLib = makeEl('strong', '', m.reference_lib || lib.reference, m.reference_lib || lib.reference);
+    container.appendChild(refLib);
+    container.appendChild(document.createTextNode(' · '));
+    container.appendChild(referenceText(m.reference, typeof m.reference === 'number' ? m.unit : ''));
+    return container;
+  };
   const libBadge = (lib) => {
     if (lib.stdlib === 'vendored') {
       return makeEl('span', 'stdlib-badge is-vendored', '已接入 std.*', 'Integrated std.*');
@@ -588,6 +595,28 @@
     wrap.appendChild(scale);
     return wrap;
   };
+  const devBadge = (lib) => {
+    const devBadgeEl = makeEl(
+      'span',
+      'dev-badge ' + (lib.in_progress ? 'is-active' : 'is-pending')
+    );
+    const icon = document.createElement('span');
+    if (lib.in_progress) {
+      icon.className = 'dev-spinner';
+      icon.setAttribute('aria-hidden', 'true');
+    } else {
+      icon.className = 'dev-dot';
+      icon.setAttribute('aria-hidden', 'true');
+    }
+    devBadgeEl.appendChild(icon);
+    devBadgeEl.appendChild(makeEl(
+      'span',
+      '',
+      lib.in_progress ? '开发中' : '待合并验收',
+      lib.in_progress ? 'In development' : 'Pending acceptance'
+    ));
+    return devBadgeEl;
+  };
   const appendLibRowCell = (tr, lib, rowSpan) => {
     const td = document.createElement('td');
     td.className = 'lib-col';
@@ -668,26 +697,7 @@
         tr.appendChild(statusTd);
 
         const devTd = makeEl('td', 'dev-cell');
-        const devBadge = makeEl(
-          'span',
-          'dev-badge ' + (lib.in_progress ? 'is-active' : 'is-pending')
-        );
-        const icon = document.createElement('span');
-        if (lib.in_progress) {
-          icon.className = 'dev-spinner';
-          icon.setAttribute('aria-hidden', 'true');
-        } else {
-          icon.className = 'dev-dot';
-          icon.setAttribute('aria-hidden', 'true');
-        }
-        devBadge.appendChild(icon);
-        devBadge.appendChild(makeEl(
-          'span',
-          '',
-          lib.in_progress ? '开发中' : '待合并验收',
-          lib.in_progress ? 'In development' : 'Pending acceptance'
-        ));
-        devTd.appendChild(devBadge);
+        devTd.appendChild(devBadge(lib));
         devTd.appendChild(makeEl('span', 'dev-stage', lib.stage_zh, lib.stage_en));
         tr.appendChild(devTd);
         tbody.appendChild(tr);
@@ -696,6 +706,54 @@
     table.appendChild(tbody);
     wrap.appendChild(table);
     block.appendChild(wrap);
+
+    const cards = makeEl('div', 'progress-cards');
+    data.libraries.forEach((lib) => {
+      const card = makeEl('article', 'lib-card progress-card');
+      card.dataset.lib = lib.id;
+      const cardHead = makeEl('div', 'lib-card-head');
+      const cardId = makeEl('div', 'lib-card-id');
+      fillLibCell(cardId, lib);
+      cardHead.appendChild(cardId);
+      card.appendChild(cardHead);
+
+      const list = makeEl('div', 'progress-card-list');
+      lib.progress.forEach((p) => {
+        const item = makeEl('section', 'progress-item');
+        const itemHead = makeEl('div', 'progress-item-head');
+        const metric = makeEl('div', 'metric-col');
+        metric.appendChild(makeEl('span', 'metric-title', p.label_zh, p.label_en));
+        metric.appendChild(makeEl('span', 'metric-note', p.note_zh, p.note_en));
+        itemHead.appendChild(metric);
+        itemHead.appendChild(progressBadge(p));
+        item.appendChild(itemHead);
+
+        const values = makeEl('div', 'item-values');
+        const curWrap = makeEl('div', 'item-value');
+        curWrap.appendChild(makeEl('span', 'val-label', '当前', 'Current'));
+        const curVal = makeEl('span', 'val-cell');
+        appendValue(curVal, p.current, p.unit);
+        curWrap.appendChild(curVal);
+        values.appendChild(curWrap);
+        const targetWrap = makeEl('div', 'item-value');
+        targetWrap.appendChild(makeEl('span', 'val-label', '目标线', 'Target'));
+        const targetVal = makeEl('span', 'val-cell');
+        appendValue(targetVal, p.target, p.unit);
+        targetWrap.appendChild(targetVal);
+        values.appendChild(targetWrap);
+        item.appendChild(values);
+        item.appendChild(progressBar(lib, p));
+        list.appendChild(item);
+      });
+      card.appendChild(list);
+
+      const foot = makeEl('div', 'lib-card-foot');
+      foot.appendChild(devBadge(lib));
+      foot.appendChild(makeEl('span', 'dev-stage', lib.stage_zh, lib.stage_en));
+      card.appendChild(foot);
+      cards.appendChild(card);
+    });
+    block.appendChild(cards);
 
     const sourceFoot = makeEl('p', 'chart-foot');
     setTextPair(
@@ -736,10 +794,14 @@
     });
     thead.appendChild(headRow);
     table.appendChild(thead);
-    const tbody = document.createElement('tbody');
-    data.libraries.forEach((lib) => {
+    const pickMetrics = (lib) => {
       let metrics = lib.metrics.filter((m) => m.featured).slice(0, 4);
       if (!metrics.length) metrics = lib.metrics.slice(0, 3);
+      return metrics;
+    };
+    const tbody = document.createElement('tbody');
+    data.libraries.forEach((lib) => {
+      const metrics = pickMetrics(lib);
       metrics.forEach((m, idx) => {
         const tr = document.createElement('tr');
         tr.dataset.lib = lib.id;
@@ -753,11 +815,7 @@
         appendValue(curTd, m.current, typeof m.current === 'number' ? m.unit : m.unit);
         tr.appendChild(curTd);
 
-        const refTd = makeEl('td', 'val-cell');
-        const refLib = makeEl('strong', '', m.reference_lib || lib.reference, m.reference_lib || lib.reference);
-        refTd.appendChild(refLib);
-        refTd.appendChild(document.createTextNode(' · '));
-        refTd.appendChild(referenceText(m.reference, typeof m.reference === 'number' ? m.unit : ''));
+        const refTd = appendReference(makeEl('td', 'val-cell'), m, lib);
         tr.appendChild(refTd);
 
         const ratioTd = makeEl('td', 'ratio-cell');
@@ -779,6 +837,56 @@
     table.appendChild(tbody);
     wrap.appendChild(table);
     block.appendChild(wrap);
+
+    const cards = makeEl('div', 'bench-cards');
+    data.libraries.forEach((lib) => {
+      const metrics = pickMetrics(lib);
+      const card = makeEl('article', 'lib-card bench-card');
+      card.dataset.lib = lib.id;
+      const cardHead = makeEl('div', 'lib-card-head');
+      const cardId = makeEl('div', 'lib-card-id');
+      fillLibCell(cardId, lib);
+      cardHead.appendChild(cardId);
+      card.appendChild(cardHead);
+
+      const list = makeEl('div', 'bench-card-list');
+      metrics.forEach((m) => {
+        const item = makeEl('section', 'bench-item');
+        const itemHead = makeEl('div', 'bench-item-head');
+        itemHead.appendChild(makeEl('span', 'metric-title', m.label, m.label));
+        itemHead.appendChild(metricBadge(m));
+        item.appendChild(itemHead);
+
+        const values = makeEl('div', 'item-values');
+        const curWrap = makeEl('div', 'item-value');
+        curWrap.appendChild(makeEl('span', 'val-label', '当前值', 'Current'));
+        const curVal = makeEl('span', 'val-cell');
+        appendValue(curVal, m.current, typeof m.current === 'number' ? m.unit : m.unit);
+        curWrap.appendChild(curVal);
+        values.appendChild(curWrap);
+        const refWrap = makeEl('div', 'item-value');
+        refWrap.appendChild(makeEl('span', 'val-label', '基准库与基准值', 'Benchmark library & value'));
+        const refVal = makeEl('span', 'val-cell');
+        appendReference(refVal, m, lib);
+        refWrap.appendChild(refVal);
+        values.appendChild(refWrap);
+        const ratioWrap = makeEl('div', 'item-value');
+        ratioWrap.appendChild(makeEl('span', 'val-label', '相对倍数', 'Relative ratio'));
+        const ratioVal = makeEl('span', 'ratio-cell');
+        const ratioStrong = document.createElement('strong');
+        ratioStrong.textContent = `${fmtRatio(m.ratio)}×`;
+        ratioVal.appendChild(ratioStrong);
+        ratioWrap.appendChild(ratioVal);
+        values.appendChild(ratioWrap);
+        item.appendChild(values);
+        item.appendChild(makeEl('span', 'bench-note', m.note_zh, m.note_en));
+        list.appendChild(item);
+      });
+      card.appendChild(list);
+      cards.appendChild(card);
+    });
+    block.appendChild(cards);
+
     const foot = makeEl('p', 'chart-foot');
     setTextPair(
       foot,
@@ -883,6 +991,41 @@
     fwrap.appendChild(ftable);
     block.appendChild(fwrap);
 
+    const fcards = makeEl('div', 'func-cards');
+    data.libraries.forEach((lib) => {
+      const fn = lib.functional;
+      const card = makeEl('article', 'lib-card func-card');
+      card.dataset.lib = lib.id;
+      const cardHead = makeEl('div', 'lib-card-head');
+      const cardId = makeEl('div', 'lib-card-id');
+      fillLibCell(cardId, lib);
+      cardHead.appendChild(cardId);
+      card.appendChild(cardHead);
+
+      const body = makeEl('div', 'func-card-body');
+      const itemHead = makeEl('div', 'func-item-head');
+      itemHead.appendChild(makeEl('span', 'metric-title', fn.label_zh, fn.label_en));
+      const stateZh = fn.state === 'pass' ? '✓ 通过' : fn.state === 'partial' ? '◐ 部分' : '✗ 未达';
+      const stateEn = fn.state === 'pass' ? '✓ Pass' : fn.state === 'partial' ? '◐ Partial' : '✗ Fail';
+      itemHead.appendChild(makeEl('span', 'state-badge state-' + fn.state, stateZh, stateEn));
+      body.appendChild(itemHead);
+
+      const values = makeEl('div', 'item-values');
+      const passWrap = makeEl('div', 'item-value');
+      passWrap.appendChild(makeEl('span', 'val-label', '通过 / 总项', 'Passed / total'));
+      const passVal = makeEl('span', 'val-cell');
+      passVal.appendChild(makeEl('strong', '', `${fmtNum(fn.passed)}/${fmtNum(fn.total)}`, `${fmtNum(fn.passed)}/${fmtNum(fn.total)}`));
+      passVal.appendChild(document.createTextNode(' '));
+      passVal.appendChild(unitSpan(fn.unit));
+      passWrap.appendChild(passVal);
+      values.appendChild(passWrap);
+      body.appendChild(values);
+      body.appendChild(makeEl('span', 'bench-note', fn.evidence_zh, fn.evidence_en));
+      card.appendChild(body);
+      fcards.appendChild(card);
+    });
+    block.appendChild(fcards);
+
     const sub2 = makeEl('div', 'progress-subhead');
     sub2.style.marginTop = '1.4rem';
     sub2.appendChild(makeEl('h4', '', '跨语言能力对比（功能覆盖）', 'Cross-language capability comparison (feature coverage)'));
@@ -926,6 +1069,28 @@
     ltable.appendChild(ltbody);
     lwrap.appendChild(ltable);
     block.appendChild(lwrap);
+
+    const lcards = makeEl('div', 'lang-cards');
+    data.language_comparison.rows.forEach((row) => {
+      const card = makeEl('article', 'lang-card');
+      card.appendChild(makeEl('h5', 'lang-cap', row.label_zh, row.label_en));
+      const grid = makeEl('div', 'lang-card-grid');
+      data.language_comparison.columns.forEach((col) => {
+        const cell = makeEl('div', 'lang-cell' + (col.id === 'anlang' ? ' is-anlang' : ''));
+        const name = document.createElement('span');
+        name.className = 'lang-cell-name';
+        name.textContent = col.label;
+        cell.appendChild(name);
+        const v = row.values[col.id];
+        cell.appendChild(makeEl('span', 'lang-badge tone-' + v.tone, v.label_zh, v.label_en));
+        grid.appendChild(cell);
+      });
+      card.appendChild(grid);
+      card.appendChild(makeEl('p', 'lang-note', row.note_zh, row.note_en));
+      lcards.appendChild(card);
+    });
+    block.appendChild(lcards);
+
     block.appendChild(makeEl(
       'p',
       'lang-disclaimer',
