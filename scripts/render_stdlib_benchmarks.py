@@ -349,18 +349,19 @@ def fmt_value_with_unit(value, unit, lang="en"):
     return f"{unit_label(str(value), lang)}" if str(value) in UNIT_ZH else str(value)
 
 
-def progress_state_label(item, lang):
+STATUS_SYMBOL = {"pass": "✓", "partial": "◐", "fail": "✗"}
+
+
+def progress_state_symbol(item):
     if item["over_target"]:
-        return "过线" if lang == "zh" else "Over target"
-    if item["state"] == "partial":
-        return "部分达标" if lang == "zh" else "Partial"
-    return "未达" if lang == "zh" else "Below target"
+        return "✓"
+    return STATUS_SYMBOL.get(item["state"], "?")
 
 
 def functional_state_label(state, lang):
     mapping = {
         "pass": ("通过", "Pass"),
-        "partial": ("部分", "Partial"),
+        "partial": ("部分达标", "Partial"),
         "fail": ("未达", "Fail"),
     }
     zh, en = mapping[state]
@@ -371,10 +372,93 @@ def cell(text):
     return str(text).replace("|", "\\|").replace("\n", " ")
 
 
+def compact_unit(unit, lang):
+    mapping = {
+        "× latency ratio (anjson/yyjson)": ("× 耗时比", "× ratio"),
+        "× vs reference": ("", ""),
+        "× vs best reference": ("", ""),
+        "× throughput range": ("× 吞吐", "× throughput"),
+        "× wall ratio": ("× wall", "× wall"),
+        "C++ reference": ("C++", "C++"),
+    }
+    if unit in mapping:
+        return mapping[unit][0 if lang == "zh" else 1]
+    return unit_label(unit, lang)
+
+
 def format_metric_brief(metric, lang="en"):
-    current = fmt_value_with_unit(metric["current"], metric["unit"], lang)
-    reference = fmt_value_with_unit(metric["reference"], metric["unit"], lang)
-    return f"{metric['label']}: {current} vs {reference} → {fmt_ratio(metric['ratio'])}×"
+    """One compact metric line: label: current vs reference → ratio×."""
+    unit = metric["unit"]
+    current = metric["current"]
+    reference = metric["reference"]
+    ratio = fmt_ratio(metric["ratio"])
+    if unit.startswith("×"):
+        cur = fmt_num(current) if _is_number(current) else value_text(current, lang)
+        ref = fmt_num(reference) if _is_number(reference) else value_text(reference, lang)
+        suffix = compact_unit(unit, lang)
+        left = f"{cur} vs {ref}" + (f" {suffix}" if suffix else "")
+        return f"{metric['label']}: {left} → {ratio}×"
+    short_unit = compact_unit(unit, lang)
+    cur = (
+        f"{fmt_num(current)} {short_unit}".strip()
+        if _is_number(current)
+        else value_text(current, lang)
+    )
+    ref = (
+        f"{fmt_num(reference)} {short_unit}".strip()
+        if _is_number(reference)
+        else value_text(reference, lang)
+    )
+    return f"{metric['label']}: {cur} vs {ref} → {ratio}×"
+
+
+def featured_metrics(metrics, limit=2):
+    """Show up to `limit` featured metrics, keeping the weakest featured item.
+
+    Curated featured items come first in the data.  When there are more than
+    `limit`, keep the first one plus the lowest-ratio item so a known gap
+    (e.g. angrpc large-frame C ABI, anio DNS, anwebsocket pmd) stays visible
+    in the compact README table.
+    """
+    featured = [m for m in metrics if m.get("featured")]
+    if not featured:
+        return metrics[:limit]
+    if len(featured) <= limit:
+        return featured
+    head = featured[: limit - 1]
+    rest = featured[limit - 1 :]
+    weakest = min(rest, key=lambda m: m["ratio"])
+    if weakest in head:
+        return featured[:limit]
+    return head + [weakest]
+
+
+# Short labels for progress items whose full data label is too long for the
+# README summary table.  Unknown ids fall back to the data label.
+PROGRESS_SHORT_LABELS = {
+    "read_query_corpus": ("读/查询", "read/query"),
+    "insitu_corpus": ("INSITU", "INSITU"),
+    "pool_corpus": ("pool", "pool"),
+    "bench_cells": ("基准 cell", "bench cells"),
+    "timer_cells": ("timer", "timer"),
+    "tcp_cells": ("TCP", "TCP"),
+    "file_cells": ("file ≥1.0×", "file ≥1.0×"),
+    "dns_burst": ("DNS burst ≥1.0×", "DNS burst ≥1.0×"),
+    "dns_warm": ("DNS warm-cache ≥1.0×", "DNS warm-cache ≥1.0×"),
+    "io_uring": ("io_uring ≥1.0×", "io_uring ≥1.0×"),
+}
+
+
+def progress_brief(item, lang):
+    short = PROGRESS_SHORT_LABELS.get(item["id"])
+    if short is not None:
+        label = short[0 if lang == "zh" else 1]
+    else:
+        label = item["label_zh"] if lang == "zh" else item["label_en"]
+    return (
+        f"{label} {fmt_num(item['current'])}/{fmt_num(item['target'])} "
+        f"{progress_state_symbol(item)}"
+    )
 
 
 def render_markdown(data, lang):
@@ -400,10 +484,10 @@ def render_markdown(data, lang):
         headers = [
             "库",
             "标准库接入",
-            "功能完整度（通过/总项 + 证据摘要）",
+            "功能测试",
             "代表性能（当前 vs 基准 → 倍数）",
-            "目标线与状态",
-            "未达项 / 说明",
+            "目标线状态",
+            "摘要",
             "开发中",
         ]
     else:
@@ -426,10 +510,10 @@ def render_markdown(data, lang):
         headers = [
             "Library",
             "Stdlib integration",
-            "Functional completeness (passed/total + evidence)",
+            "Functional tests",
             "Representative performance (current vs reference → ratio)",
-            "Target line & status",
-            "Gaps / notes",
+            "Target status",
+            "Summary",
             "In development",
         ]
     lines.append("| " + " | ".join(headers) + " |")
@@ -455,49 +539,36 @@ def render_markdown(data, lang):
         lib_cell = f"[{lib['name']}]({lib['repo']})"
 
         func = lib["functional"]
-        func_label = func["label_zh"] if zh else func["label_en"]
-        evidence = func["evidence_zh"] if zh else func["evidence_en"]
         func_unit = unit_label(func["unit"], lang)
         func_cell = (
-            f"{fmt_num(func['passed'])}/{fmt_num(func['total'])} {func_unit} "
-            f"（{functional_state_label(func['state'], lang)}）<br>"
-            f"{func_label}：{evidence}"
-            if zh
-            else f"{fmt_num(func['passed'])}/{fmt_num(func['total'])} {func_unit} "
-            f"({functional_state_label(func['state'], lang)})<br>"
-            f"{func_label}: {evidence}"
+            f"{fmt_num(func['passed'])}/{fmt_num(func['total'])} {func_unit}"
+            f" · {functional_state_label(func['state'], lang)}"
+            f" {STATUS_SYMBOL.get(func['state'], '?')}"
         )
 
-        featured = [m for m in lib["metrics"] if m.get("featured")][:4]
-        if not featured:
-            featured = lib["metrics"][:3]
-        perf_cell = "<br>".join(cell(format_metric_brief(m, lang)) for m in featured)
+        perf_items = featured_metrics(lib["metrics"])
+        perf_cell = "<br>".join(cell(format_metric_brief(m, lang)) for m in perf_items)
 
         progress_lines = []
         for p in lib["progress"]:
-            label = p["label_zh"] if zh else p["label_en"]
-            note = (p["note_zh"] if zh else p["note_en"])
-            punit = unit_label(p["unit"], lang)
-            progress_lines.append(
-                f"{label}：{fmt_num(p['current'])}/{fmt_num(p['target'])} {punit} — "
-                f"{progress_state_label(p, lang)}（{note}）"
-                if zh
-                else f"{label}: {fmt_num(p['current'])}/{fmt_num(p['target'])} {punit} — "
-                f"{progress_state_label(p, lang)} ({note})"
-            )
-        target_cell = "<br>".join(cell(x) for x in progress_lines)
-
-        gaps = lib.get("gaps_zh" if zh else "gaps_en") or (
-            "无已知未达最低目标项" if zh else "No known item below minimum target"
+            # The functional test line is already shown in the Functional tests
+            # column; keep Target status focused on target lines.
+            if (
+                _is_number(p["current"])
+                and p["current"] == func["passed"]
+                and p["target"] == func["total"]
+            ):
+                continue
+            progress_lines.append(progress_brief(p, lang))
+        target_cell = ("；" if zh else "; ").join(
+            cell(x) for x in progress_lines
         )
+
+        summary = lib["summary_zh"] if zh else lib["summary_en"]
         if lib["in_progress"]:
-            dev_cell = (
-                "是（动画在官网展示）" if zh else "Yes (animated on website)"
-            ) + f"<br>{lib['stage_zh'] if zh else lib['stage_en']}"
+            dev_cell = "是" if zh else "Yes"
         else:
-            dev_cell = (
-                "否（待合并验收）" if zh else "No (pending merge & acceptance)"
-            ) + f"<br>{lib['stage_zh'] if zh else lib['stage_en']}"
+            dev_cell = "否（待合并验收）" if zh else "No (pending merge & acceptance)"
 
         row = [
             cell(lib_cell),
@@ -505,7 +576,7 @@ def render_markdown(data, lang):
             cell(func_cell),
             cell(perf_cell),
             cell(target_cell),
-            cell(gaps),
+            cell(summary),
             cell(dev_cell),
         ]
         lines.append("| " + " | ".join(row) + " |")
@@ -513,11 +584,13 @@ def render_markdown(data, lang):
     lines.append("")
     if zh:
         lines.append(
-            f"完整明细见 [{DOC_PATH}]({DOC_PATH})；交互式进度看板与跨语言对比见官网 "
+            f"状态符号：✓ 达标/过线 · ◐ 部分达标 · ✗ 未达。完整明细见 "
+            f"[{DOC_PATH}]({DOC_PATH})；交互式进度看板与跨语言对比见官网 "
             f"[`#progress`]({SITE_PROGRESS_URL})。"
         )
     else:
         lines.append(
+            f"Status symbols: ✓ met/over target · ◐ partial · ✗ below target. "
             f"Full details: [{DOC_PATH}]({DOC_PATH}); interactive progress board and "
             f"cross-language comparison: website [`#progress`]({SITE_PROGRESS_URL})."
         )
