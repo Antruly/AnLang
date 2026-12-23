@@ -1,0 +1,2067 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-23",
+  "source_note": {
+    "zh": "数据来自各库最新分支/任务报告（截至 2026-12-23），不是最终 main 统一验收；最终合并 main 后的统一复测尚未完成。",
+    "en": "Data comes from each library's latest branch/task reports (as of 2026-12-23), not a final unified acceptance run on main; a unified re-run after merging to main has not been completed."
+  },
+  "targets": {
+    "min_ratio": 1.0,
+    "stretch_ratio": 2.0,
+    "anjson_latency_ratio_max": 0.769,
+    "anjson_speedup_min": 1.3,
+    "note_zh": "协议/运行时库性能倍数 = 参考库耗时 ÷ 当前库耗时，>1.0 表示当前更快。最低目标线 ≥1.0×，拉伸目标线 ≥2.0×。anjson 使用耗时比 anjson/yyjson（越小越好），目标 ≤0.769，等价于相对 yyjson ≥1.30× 加速；页面统一换算为加速倍数展示并保留耗时比口径说明。",
+    "note_en": "For protocol/runtime libraries, speedup = reference time ÷ current time; >1.0 means the current library is faster. Minimum target ≥1.0×, stretch target ≥2.0×. anjson uses the latency ratio anjson/yyjson (lower is better) with target ≤0.769, equivalent to ≥1.30× speedup over yyjson; the page converts it to speedup while keeping the latency-ratio definition in notes."
+  },
+  "stdlib_modules": 69,
+  "libraries": [
+    {
+      "id": "anjson",
+      "name": "anjson",
+      "repo": "https://github.com/Antruly/anjson",
+      "stdlib": "vendored",
+      "stdlib_export": "std.json",
+      "reference": "yyjson",
+      "summary_zh": "纯 AnLang JSON 解析/查询/序列化库，已通过 lib/vendor 与 std.json 适配层接入标准库；功能完整，读/查询大多数语料达标，writer/mutable 与 INSITU/pool 仍有未达项，正在优化。",
+      "summary_en": "Pure AnLang JSON parser/query/serializer, vendored and exported through the std.json adapter. Feature-complete; most read/query corpora meet target, while writer/mutable and INSITU/pool still have gaps and are being optimized.",
+      "gaps_zh": "writer/mutable 未全达（canada compact write 0.54×、mutable build 0.71× 等）；INSITU 仅 1/12 语料全五项达标，pool 0/12；读/查询 10/12 语料全四项达标；vega_flights parse 1.01× 低于 anjson 目标。",
+      "gaps_en": "writer/mutable not fully at target (canada compact write 0.54×, mutable build 0.71×, etc.); INSITU only 1/12 corpora pass all five checks, pool 0/12; read/query 10/12 corpora pass all four checks; vega_flights parse 1.01× is below the anjson target.",
+      "functional": {
+        "label_zh": "功能完整度（JSONTestSuite）",
+        "label_en": "Functional completeness (JSONTestSuite)",
+        "passed": 318,
+        "total": 318,
+        "unit": "cases",
+        "evidence_zh": "JSONTestSuite 318/318；yyjson compat 487 checks；native parity 113；C API 283 checks；DOM pointer 48/48；解析/查询/序列化/writer/mutable/DOM 指针/JSON Patch/Merge/流式/INSITU/pool/C API/yyjson 兼容 12 类能力齐全。",
+        "evidence_en": "JSONTestSuite 318/318; yyjson compat 487 checks; native parity 113; C API 283 checks; DOM pointer 48/48; all 12 capability classes present: parse/query/serialize/writer/mutable/DOM pointer/JSON Patch/Merge/streaming/INSITU/pool/C API/yyjson compat.",
+        "state": "pass"
+      },
+      "metrics": [
+        {
+          "label": "twitter parse",
+          "current": 0.587,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 1.7,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "耗时比 0.587 → 相对 yyjson 1.70× 加速；anjson 目标为耗时比 ≤0.769（≥1.30×）。",
+          "note_en": "Latency ratio 0.587 → 1.70× speedup over yyjson; the anjson target is latency ratio ≤0.769 (≥1.30×)."
+        },
+        {
+          "label": "twitter parse+query+free",
+          "current": 0.503,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 1.99,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "耗时比 0.503 → 1.99× 加速，接近 2.0× 拉伸线。",
+          "note_en": "Latency ratio 0.503 → 1.99× speedup, just below the 2.0× stretch line."
+        },
+        {
+          "label": "twitter query",
+          "current": 0.546,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 1.83,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "耗时比 0.546 → 1.83× 加速。",
+          "note_en": "Latency ratio 0.546 → 1.83× speedup."
+        },
+        {
+          "label": "vega_flights parse",
+          "current": 0.993,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 1.01,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "耗时比 0.993 → 1.01× 加速，未达 anjson 目标 ≤0.769（不慢于 yyjson 但未达到目标线）。",
+          "note_en": "Latency ratio 0.993 → 1.01× speedup, below the anjson target ≤0.769 (not slower than yyjson, but not at target)."
+        },
+        {
+          "label": "vega_flights parse+free",
+          "current": 0.993,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 1.01,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "耗时比 0.993 → 1.01× 加速。",
+          "note_en": "Latency ratio 0.993 → 1.01× speedup."
+        },
+        {
+          "label": "vega_flights parse+query+free",
+          "current": 0.857,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 1.17,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "耗时比 0.857 → 1.17× 加速，未达 anjson 目标。",
+          "note_en": "Latency ratio 0.857 → 1.17× speedup, below the anjson target."
+        },
+        {
+          "label": "vega_flights query",
+          "current": 0.011,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 90.9,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "耗时比 0.011 → 90.9× 加速（查询路径 SIMD/向量化收益显著）。",
+          "note_en": "Latency ratio 0.011 → 90.9× speedup (large gain on the SIMD/vectorized query path)."
+        },
+        {
+          "label": "npm_webpack parse",
+          "current": 0.604,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 1.66,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "耗时比 0.604 → 1.66× 加速。",
+          "note_en": "Latency ratio 0.604 → 1.66× speedup."
+        },
+        {
+          "label": "npm_webpack parse+query+free",
+          "current": 0.816,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 1.23,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "耗时比 0.816 → 1.23× 加速，未达 anjson 目标。",
+          "note_en": "Latency ratio 0.816 → 1.23× speedup, below the anjson target."
+        },
+        {
+          "label": "canada compact write",
+          "current": 1.857,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 0.54,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "耗时比 1.857 → 相对 yyjson 0.54×（更慢），writer 未达标。",
+          "note_en": "Latency ratio 1.857 → 0.54× vs yyjson (slower); writer is below target."
+        },
+        {
+          "label": "canada compact parse+write",
+          "current": 1.37,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 0.73,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "耗时比 1.370 → 相对 yyjson 0.73×。",
+          "note_en": "Latency ratio 1.370 → 0.73× vs yyjson."
+        },
+        {
+          "label": "canada mutable build",
+          "current": 1.416,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 0.71,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "耗时比 1.416 → 相对 yyjson 0.71×，mutable 未达标。",
+          "note_en": "Latency ratio 1.416 → 0.71× vs yyjson; mutable is below target."
+        },
+        {
+          "label": "canada mutable write",
+          "current": 1.354,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 0.74,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "耗时比 1.354 → 相对 yyjson 0.74×。",
+          "note_en": "Latency ratio 1.354 → 0.74× vs yyjson."
+        },
+        {
+          "label": "canada mutable total",
+          "current": 1.405,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 0.71,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "耗时比 1.405 → 相对 yyjson 0.71×。",
+          "note_en": "Latency ratio 1.405 → 0.71× vs yyjson."
+        },
+        {
+          "label": "geojson_geo_countries mutable build",
+          "current": 1.437,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 0.7,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "耗时比 1.437 → 相对 yyjson 0.70×。",
+          "note_en": "Latency ratio 1.437 → 0.70× vs yyjson."
+        },
+        {
+          "label": "mutable total",
+          "current": 1.236,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 0.81,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "耗时比 1.236 → 相对 yyjson 0.81×。",
+          "note_en": "Latency ratio 1.236 → 0.81× vs yyjson."
+        },
+        {
+          "label": "INSITU parse (twitter)",
+          "current": 1.24,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 0.81,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "耗时比 1.24（相对 yyjson 更慢）；INSITU 仅 1/12 语料五项达标。",
+          "note_en": "Latency ratio 1.24 (slower than yyjson); only 1/12 INSITU corpora pass all five checks."
+        },
+        {
+          "label": "INSITU parse (citm)",
+          "current": 1.05,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 0.95,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "耗时比 1.05；INSITU parse 高于 1.0×。",
+          "note_en": "Latency ratio 1.05; INSITU parse is above 1.0× ratio."
+        },
+        {
+          "label": "INSITU parse (canada)",
+          "current": 1.01,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 0.99,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "耗时比 1.01；canada/geojson 相对 §18 有回退。",
+          "note_en": "Latency ratio 1.01; canada/geojson regressed relative to §18."
+        },
+        {
+          "label": "INSITU parse (cli)",
+          "current": 1.18,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 0.85,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "耗时比 1.18；INSITU parse 高于 1.0×。",
+          "note_en": "Latency ratio 1.18; INSITU parse is above 1.0× ratio."
+        },
+        {
+          "label": "pool parse (geojson)",
+          "current": 1.41,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 0.71,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "耗时比 1.41；pool 0/12 语料五项达标。",
+          "note_en": "Latency ratio 1.41; 0/12 pool corpora pass all five checks."
+        },
+        {
+          "label": "pool parse (twitter)",
+          "current": 1.2,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 0.83,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "耗时比 1.20；pool parse 高于 1.0×。",
+          "note_en": "Latency ratio 1.20; pool parse is above 1.0× ratio."
+        },
+        {
+          "label": "pool parse (cli)",
+          "current": 1.12,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 0.89,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "耗时比 1.12；pool parse 高于 1.0×。",
+          "note_en": "Latency ratio 1.12; pool parse is above 1.0× ratio."
+        },
+        {
+          "label": "pool parse (vega_flights)",
+          "current": 1.13,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 0.88,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "耗时比 1.13；pool parse 高于 1.0×。",
+          "note_en": "Latency ratio 1.13; pool parse is above 1.0× ratio."
+        },
+        {
+          "label": "pool parse (gemoji)",
+          "current": 1.03,
+          "reference": 1.0,
+          "reference_lib": "yyjson",
+          "unit": "× latency ratio (anjson/yyjson)",
+          "ratio": 0.97,
+          "target": 1.3,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "耗时比 1.03；pool parse 高于 1.0×。",
+          "note_en": "Latency ratio 1.03; pool parse is above 1.0× ratio."
+        }
+      ],
+      "progress": [
+        {
+          "id": "spec_tests",
+          "label_zh": "功能/规范测试通过",
+          "label_en": "Functional/spec tests passed",
+          "current": 318,
+          "target": 318,
+          "unit": "cases",
+          "direction": "higher",
+          "state": "pass",
+          "over_target": true,
+          "note_zh": "JSONTestSuite 318/318；另 487 yyjson compat、113 native parity、283 C API、48 DOM pointer。",
+          "note_en": "JSONTestSuite 318/318; plus 487 yyjson compat, 113 native parity, 283 C API, 48 DOM pointer."
+        },
+        {
+          "id": "read_query_corpus",
+          "label_zh": "读/查询全四项达标语料",
+          "label_en": "Read/query corpora with all four checks at target",
+          "current": 10,
+          "target": 12,
+          "unit": "corpora",
+          "direction": "higher",
+          "state": "partial",
+          "over_target": false,
+          "note_zh": "12 个真实语料中 10/12 语料全部 4 项 ≤0.769，无任何 >1.0× 项。",
+          "note_en": "10/12 real-world corpora pass all four checks ≤0.769; no item is >1.0×."
+        },
+        {
+          "id": "insitu_corpus",
+          "label_zh": "INSITU 全五项达标语料",
+          "label_en": "INSITU corpora passing all five checks",
+          "current": 1,
+          "target": 12,
+          "unit": "corpora",
+          "direction": "higher",
+          "state": "fail",
+          "over_target": false,
+          "note_zh": "INSITU 12 语料全部 5 项达标仅 1/12；parse 高于 1.0× 的语料包括 twitter 1.24、citm 1.05、canada 1.01、cli 1.18；canada/geojson 相对 §18 有回退。",
+          "note_en": "Only 1/12 INSITU corpora pass all five checks; parse above 1.0× includes twitter 1.24, citm 1.05, canada 1.01, cli 1.18; canada/geojson regressed vs §18."
+        },
+        {
+          "id": "pool_corpus",
+          "label_zh": "pool 全五项达标语料",
+          "label_en": "pool corpora passing all five checks",
+          "current": 0,
+          "target": 12,
+          "unit": "corpora",
+          "direction": "higher",
+          "state": "fail",
+          "over_target": false,
+          "note_zh": "pool 0/12；parse 高于 1.0× 的语料包括 geojson 1.41、twitter 1.20、cli 1.12、vega_flights 1.13、gemoji 1.03。",
+          "note_en": "pool 0/12; parse above 1.0× includes geojson 1.41, twitter 1.20, cli 1.12, vega_flights 1.13, gemoji 1.03."
+        }
+      ],
+      "in_progress": true,
+      "stage_zh": "优化中（opt7 / writer-mutable-opt5 运行中；real-opt6 已完成）",
+      "stage_en": "Optimizing (opt7 / writer-mutable-opt5 running; real-opt6 completed)"
+    },
+    {
+      "id": "anhttp1",
+      "name": "anhttp1",
+      "repo": "https://github.com/Antruly/anhttp1",
+      "stdlib": "vendored",
+      "stdlib_export": "std.http1",
+      "reference": "llhttp",
+      "summary_zh": "HTTP/1.1 解析与 chunked 解码库，已通过 std.http1 接入；功能基本完整，12/12 lane 不低于参考，3/12 达到拉伸线。",
+      "summary_en": "HTTP/1.1 parser and chunked decoder, exposed through std.http1. Feature-complete; all 12 lanes meet the reference and 3/12 reach the stretch line.",
+      "gaps_zh": "拉伸线（≥2.0×）仅 3/12：post_cl 1.95×、minimal_get 1.57×、body_1m 1.18× 等低于 2.0×，但全部 lane ≥1.0×。",
+      "gaps_en": "Stretch line (≥2.0×) reached by only 3/12; post_cl 1.95×, minimal_get 1.57×, body_1m 1.18×, etc. are below 2.0×, though every lane is ≥1.0×.",
+      "functional": {
+        "label_zh": "功能完整度（llhttp_diff）",
+        "label_en": "Functional completeness (llhttp_diff)",
+        "passed": 7117,
+        "total": 7117,
+        "unit": "checks",
+        "evidence_zh": "llhttp_diff 7117 agree / 0 unexpected；direct_api 1140 checks；C API 117/117；C smoke 89/89；vectors/split/stream 通过。",
+        "evidence_en": "llhttp_diff 7117 agree / 0 unexpected; direct_api 1140 checks; C API 117/117; C smoke 89/89; vectors/split/stream pass.",
+        "state": "pass"
+      },
+      "metrics": [
+        {
+          "label": "minimal_get",
+          "current": 72.1,
+          "reference": 113.4,
+          "reference_lib": "llhttp",
+          "unit": "ns",
+          "ratio": 1.57,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "当前 72.1 ns vs llhttp 113.4 ns → 1.57×（超过最低线，未达 2.0× 拉伸线）。",
+          "note_en": "72.1 ns vs llhttp 113.4 ns → 1.57× (above minimum, below 2.0× stretch)."
+        },
+        {
+          "label": "browser_req",
+          "current": 330.9,
+          "reference": 1069.9,
+          "reference_lib": "llhttp",
+          "unit": "ns",
+          "ratio": 3.23,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "330.9 ns vs 1069.9 ns → 3.23×，达到拉伸线。",
+          "note_en": "330.9 ns vs 1069.9 ns → 3.23×, above stretch."
+        },
+        {
+          "label": "big_100_headers",
+          "current": 1722.2,
+          "reference": 7108.0,
+          "reference_lib": "llhttp",
+          "unit": "ns",
+          "ratio": 4.13,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "1722.2 ns vs 7108.0 ns → 4.13×，12 lane 中最高。",
+          "note_en": "1722.2 ns vs 7108.0 ns → 4.13×, the highest of the 12 lanes."
+        },
+        {
+          "label": "post_cl",
+          "current": 164.7,
+          "reference": 321.5,
+          "reference_lib": "llhttp",
+          "unit": "ns",
+          "ratio": 1.95,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "164.7 ns vs 321.5 ns → 1.95×，接近但未达 2.0× 拉伸线。",
+          "note_en": "164.7 ns vs 321.5 ns → 1.95×, just below the 2.0× stretch line."
+        },
+        {
+          "label": "body_1m",
+          "current": 1876.8,
+          "reference": 2221.2,
+          "reference_lib": "llhttp",
+          "unit": "ns",
+          "ratio": 1.18,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "1876.8 ns vs 2221.2 ns → 1.18×，超过最低线但未达拉伸线。",
+          "note_en": "1876.8 ns vs 2221.2 ns → 1.18×, above minimum but below stretch."
+        }
+      ],
+      "progress": [
+        {
+          "id": "llhttp_diff",
+          "label_zh": "llhttp_diff 一致",
+          "label_en": "llhttp_diff agreement",
+          "current": 7117,
+          "target": 7117,
+          "unit": "checks",
+          "direction": "higher",
+          "state": "pass",
+          "over_target": true,
+          "note_zh": "7117 agree / 0 unexpected；direct_api 1140 checks、C API 117/117、C smoke 89/89。",
+          "note_en": "7117 agree / 0 unexpected; direct_api 1140 checks, C API 117/117, C smoke 89/89."
+        },
+        {
+          "id": "lanes_1x",
+          "label_zh": "≥1.0× lanes（最低目标）",
+          "label_en": "≥1.0× lanes (minimum)",
+          "current": 12,
+          "target": 12,
+          "unit": "lanes",
+          "direction": "higher",
+          "state": "pass",
+          "over_target": true,
+          "note_zh": "12/12 lane 中位与最小值均 ≥1.0×，范围 1.14–4.13×。",
+          "note_en": "All 12 lanes have median and minimum ≥1.0×, range 1.14–4.13×."
+        },
+        {
+          "id": "lanes_2x",
+          "label_zh": "≥2.0× lanes（拉伸目标）",
+          "label_en": "≥2.0× lanes (stretch)",
+          "current": 3,
+          "target": 12,
+          "unit": "lanes",
+          "direction": "higher",
+          "state": "partial",
+          "over_target": false,
+          "note_zh": "3/12 中位 ≥2.0×；其余 lane 仍高于最低线但未达拉伸线。",
+          "note_en": "3/12 medians ≥2.0×; the rest are above minimum but below stretch."
+        }
+      ],
+      "in_progress": false,
+      "stage_zh": "待合并验收",
+      "stage_en": "Pending merge & acceptance"
+    },
+    {
+      "id": "anhttp2",
+      "name": "anhttp2",
+      "repo": "https://github.com/Antruly/anhttp2",
+      "stdlib": "vendored",
+      "stdlib_export": "std.http2",
+      "reference": "nghttp2 (hidi as second reference)",
+      "summary_zh": "HTTP/2 帧、HPACK 与连接状态机库，已通过 std.http2 接入；功能基本完整，对 nghttp2 9/9 lane ≥2.22×，对 hidi 7/9 lane ≥2.0×，但峰值 RSS 明显高于参考。",
+      "summary_en": "HTTP/2 frames, HPACK and connection state machine, exposed through std.http2. Feature-complete; 9/9 lanes ≥2.22× vs nghttp2 and 7/9 ≥2.0× vs hidi, but peak RSS is notably higher than references.",
+      "gaps_zh": "对 hidi 7/9 lane ≥2.0×；峰值 RSS 10632 KiB，高于 nghttp2 1696 KiB / hidi 3748 KiB（内存未与速度同档）。",
+      "gaps_en": "7/9 lanes ≥2.0× vs hidi; peak RSS 10632 KiB vs nghttp2 1696 KiB / hidi 3748 KiB (memory is higher).",
+      "functional": {
+        "label_zh": "功能完整度（h2spec h2c）",
+        "label_en": "Functional completeness (h2spec h2c)",
+        "passed": 146,
+        "total": 146,
+        "unit": "tests",
+        "evidence_zh": "h2spec h2c 146/146；frame 2464/2464、0 unexpected；HPACK 1717/1717；C API 14611 + 9216 checks；fuzz/split 通过。",
+        "evidence_en": "h2spec h2c 146/146; frame 2464/2464, 0 unexpected; HPACK 1717/1717; C API 14611 + 9216 checks; fuzz/split pass.",
+        "state": "pass"
+      },
+      "metrics": [
+        {
+          "label": "hpack_decode_browser",
+          "current": 2433.9,
+          "reference": 5859.6,
+          "reference_lib": "nghttp2",
+          "unit": "ns",
+          "ratio": 2.41,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "2433.9 ns vs nghttp2 5859.6 ns → 2.41×；对 hidi 4835.7 ns 为 1.99×；RSS caveat：峰值 10632 KiB vs nghttp2 1696 KiB / hidi 3748 KiB。",
+          "note_en": "2433.9 ns vs nghttp2 5859.6 ns → 2.41×; vs hidi 4835.7 ns it is 1.99×; RSS caveat: peak 10632 KiB vs nghttp2 1696 KiB / hidi 3748 KiB."
+        },
+        {
+          "label": "hpack_encode_browser",
+          "current": 82.7,
+          "reference": 760.3,
+          "reference_lib": "nghttp2",
+          "unit": "ns",
+          "ratio": 9.2,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "82.7 ns vs nghttp2 760.3 ns → 9.20×；对 hidi 758.3 ns 为 9.17×。",
+          "note_en": "82.7 ns vs nghttp2 760.3 ns → 9.20×; vs hidi 758.3 ns it is 9.17×."
+        },
+        {
+          "label": "data_16k",
+          "current": 148.5,
+          "reference": 608.6,
+          "reference_lib": "nghttp2",
+          "unit": "ns",
+          "ratio": 4.1,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "148.5 ns vs nghttp2 608.6 ns → 4.10×；对 hidi 251.3 ns 为 1.69×。",
+          "note_en": "148.5 ns vs nghttp2 608.6 ns → 4.10×; vs hidi 251.3 ns it is 1.69×."
+        },
+        {
+          "label": "huffman_decode",
+          "current": 9014.4,
+          "reference": 22694.7,
+          "reference_lib": "nghttp2",
+          "unit": "ns",
+          "ratio": 2.52,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "9014.4 ns vs nghttp2 22694.7 ns → 2.52×；对 hidi 18099.9 ns 为 2.01×（波动 1.87–2.01×）。",
+          "note_en": "9014.4 ns vs nghttp2 22694.7 ns → 2.52×; vs hidi 18099.9 ns it is 2.01× (variance 1.87–2.01×)."
+        }
+      ],
+      "progress": [
+        {
+          "id": "h2spec",
+          "label_zh": "h2spec h2c 规范测试",
+          "label_en": "h2spec h2c specification tests",
+          "current": 146,
+          "target": 146,
+          "unit": "tests",
+          "direction": "higher",
+          "state": "pass",
+          "over_target": true,
+          "note_zh": "146/146；另 frame 2464/2464、HPACK 1717/1717、C API 14611 + 9216 checks。",
+          "note_en": "146/146; plus frame 2464/2464, HPACK 1717/1717, C API 14611 + 9216 checks."
+        },
+        {
+          "id": "nghttp2_2x",
+          "label_zh": "对 nghttp2 ≥2.0× 拉伸目标",
+          "label_en": "≥2.0× vs nghttp2 (stretch)",
+          "current": 9,
+          "target": 9,
+          "unit": "lanes",
+          "direction": "higher",
+          "state": "pass",
+          "over_target": true,
+          "note_zh": "9/9 lane ≥2.22×，无 <1.0× 项；峰值 RSS 10632 KiB vs nghttp2 1696 KiB。",
+          "note_en": "9/9 lanes ≥2.22×, none <1.0×; peak RSS 10632 KiB vs nghttp2 1696 KiB."
+        },
+        {
+          "id": "hidi_2x",
+          "label_zh": "对 hidi ≥2.0× 拉伸目标",
+          "label_en": "≥2.0× vs hidi (stretch)",
+          "current": 7,
+          "target": 9,
+          "unit": "lanes",
+          "direction": "higher",
+          "state": "partial",
+          "over_target": false,
+          "note_zh": "7/9 lane ≥2.0×；无 <1.0×；峰值 RSS vs hidi 3748 KiB。",
+          "note_en": "7/9 lanes ≥2.0×; none <1.0×; peak RSS vs hidi 3748 KiB."
+        }
+      ],
+      "in_progress": false,
+      "stage_zh": "待合并验收",
+      "stage_en": "Pending merge & acceptance"
+    },
+    {
+      "id": "anhttp3",
+      "name": "anhttp3",
+      "repo": "https://github.com/Antruly/anhttp3",
+      "stdlib": "vendored",
+      "stdlib_export": "std.http3",
+      "reference": "nghttp3",
+      "summary_zh": "HTTP/3 帧、QPACK、Huffman 与连接状态机库，已通过 std.http3 接入；功能基本完整，16/16 有对照 lane 全部 ≥2.2×，RSS 与 nghttp3 持平。",
+      "summary_en": "HTTP/3 frames, QPACK, Huffman and connection state machine, exposed through std.http3. Feature-complete; all 16 comparable lanes ≥2.2×, with RSS on par with nghttp3.",
+      "gaps_zh": "无已知未达最低目标项；h3spec 6 项早期失败归因 anquic 传输，已在 anquic 修复后 86/0。",
+      "gaps_en": "No known item below the minimum target; 6 early h3spec failures were traced to the anquic transport and reached 86/0 after the anquic fix.",
+      "functional": {
+        "label_zh": "功能完整度（h3-e2e）",
+        "label_en": "Functional completeness (h3-e2e)",
+        "passed": 13,
+        "total": 13,
+        "unit": "tests",
+        "evidence_zh": "QPAK/frame/conn/ctest/qtest/lifecycle 全 PASS；h3-e2e 13/13；C API 2121/885/492 + 52 checks；h3spec 6 项早期失败归因 anquic 传输，已在 anquic 修复后 86/0。",
+        "evidence_en": "QPAK/frame/conn/ctest/qtest/lifecycle all PASS; h3-e2e 13/13; C API 2121/885/492 + 52 checks; 6 early h3spec failures were caused by the anquic transport and reached 86/0 after the anquic fix.",
+        "state": "pass"
+      },
+      "metrics": [
+        {
+          "label": "qpack_decode_browser",
+          "current": 886.2,
+          "reference": 2160.0,
+          "reference_lib": "nghttp3",
+          "unit": "ns",
+          "ratio": 2.44,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "886.2 ns vs nghttp3 2160.0 ns → 2.44×；RSS 18168 KiB vs nghttp3 18192 KiB。",
+          "note_en": "886.2 ns vs nghttp3 2160.0 ns → 2.44×; RSS 18168 KiB vs nghttp3 18192 KiB."
+        },
+        {
+          "label": "qpack_encode_100",
+          "current": 3174.3,
+          "reference": 15319.1,
+          "reference_lib": "nghttp3",
+          "unit": "ns",
+          "ratio": 4.83,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "3174.3 ns vs nghttp3 15319.1 ns → 4.83×，达到拉伸线。",
+          "note_en": "3174.3 ns vs nghttp3 15319.1 ns → 4.83×, above stretch."
+        },
+        {
+          "label": "huffman_decode",
+          "current": 7929.1,
+          "reference": 18511.0,
+          "reference_lib": "nghttp3",
+          "unit": "ns",
+          "ratio": 2.33,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "7929.1 ns vs nghttp3 18511.0 ns → 2.33×。",
+          "note_en": "7929.1 ns vs nghttp3 18511.0 ns → 2.33×."
+        },
+        {
+          "label": "data_stream",
+          "current": 4500.0,
+          "reference": 11900.2,
+          "reference_lib": "nghttp3",
+          "unit": "ns",
+          "ratio": 2.64,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "4500.0 ns vs nghttp3 11900.2 ns → 2.64×。",
+          "note_en": "4500.0 ns vs nghttp3 11900.2 ns → 2.64×."
+        },
+        {
+          "label": "full_request_roundtrip",
+          "current": 4843.0,
+          "reference": 11783.9,
+          "reference_lib": "nghttp3",
+          "unit": "ns",
+          "ratio": 2.43,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "4843.0 ns vs nghttp3 11783.9 ns → 2.43×。",
+          "note_en": "4843.0 ns vs nghttp3 11783.9 ns → 2.43×."
+        }
+      ],
+      "progress": [
+        {
+          "id": "h3_e2e",
+          "label_zh": "h3-e2e 端到端测试",
+          "label_en": "h3-e2e end-to-end tests",
+          "current": 13,
+          "target": 13,
+          "unit": "tests",
+          "direction": "higher",
+          "state": "pass",
+          "over_target": true,
+          "note_zh": "h3-e2e 13/13；QPAK/frame/conn/ctest/qtest/lifecycle 全 PASS；C API 2121/885/492 + 52 checks。",
+          "note_en": "h3-e2e 13/13; QPAK/frame/conn/ctest/qtest/lifecycle all PASS; C API 2121/885/492 + 52 checks."
+        },
+        {
+          "id": "lanes_2x",
+          "label_zh": "≥2.2× 拉伸目标（有对照 lane）",
+          "label_en": "≥2.2× stretch target (comparable lanes)",
+          "current": 16,
+          "target": 16,
+          "unit": "lanes",
+          "direction": "higher",
+          "state": "pass",
+          "over_target": true,
+          "note_zh": "16/16 有对照项全部 ≥2.2×（范围约 2.33–5.53×）；RSS 18168 KiB vs nghttp3 18192 KiB。",
+          "note_en": "All 16/16 comparable lanes ≥2.2× (range about 2.33–5.53×); RSS 18168 KiB vs nghttp3 18192 KiB."
+        }
+      ],
+      "in_progress": false,
+      "stage_zh": "待合并验收",
+      "stage_en": "Pending merge & acceptance"
+    },
+    {
+      "id": "anquic",
+      "name": "anquic",
+      "repo": "https://github.com/Antruly/anquic",
+      "stdlib": "independent",
+      "stdlib_export": "",
+      "reference": "ngtcp2（-O3 -march=native）",
+      "summary_zh": "QUIC 传输库，目前是独立仓库，尚未由 std.* 导出；功能较完整，8/8 workload ≥1.0×、6/8 ≥2.0×，未做真实外部 curl/ngtcp2 网络互操作。",
+      "summary_en": "QUIC transport library, currently an independent repository not yet exported by std.*. Fairly complete: 8/8 workloads ≥1.0×, 6/8 ≥2.0×; real external curl/ngtcp2 network interop has not been tested.",
+      "gaps_zh": "独立库，尚未进 std.*；≥2.0× 仅 6/8，initial_handshake 1.52× 与 session_throughput 1.56× 受 OpenSSL GCM 地板限制；未做真实外部 curl/ngtcp2 网络互操作。",
+      "gaps_en": "Independent repository, not yet in std.*; only 6/8 ≥2.0×, initial_handshake 1.52× and session_throughput 1.56× are floored by OpenSSL GCM; no real external curl/ngtcp2 network interop tested.",
+      "functional": {
+        "label_zh": "功能完整度（h3spec / 协议测试）",
+        "label_en": "Functional completeness (h3spec / protocol tests)",
+        "passed": 86,
+        "total": 86,
+        "unit": "tests",
+        "evidence_zh": "h3spec 修复后连续 3+8 轮 86/0；feature 168/168；C API 600/600；fuzz 2500；session_diff/split/diff 全过；未做真实外部 curl/ngtcp2 网络互操作。",
+        "evidence_en": "h3spec 86/0 over 3+8 consecutive rounds after the fix; feature 168/168; C API 600/600; fuzz 2500; session_diff/split/diff all pass; no real external curl/ngtcp2 network interop.",
+        "state": "partial"
+      },
+      "metrics": [
+        {
+          "label": "pkt_parse_1rtt",
+          "current": 3.11,
+          "reference": 1.0,
+          "reference_lib": "ngtcp2 (-O3 -march=native)",
+          "unit": "× wall ratio",
+          "ratio": 3.11,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "源报告给出 wall 比值 3.11×（当前耗时相对 ngtcp2 的加速）；RSS 9748 KiB vs ngtcp2 9952 KiB。",
+          "note_en": "Source reports a 3.11× wall ratio (speedup vs ngtcp2); RSS 9748 KiB vs ngtcp2 9952 KiB."
+        },
+        {
+          "label": "pkt_build_1rtt",
+          "current": 3.56,
+          "reference": 1.0,
+          "reference_lib": "ngtcp2 (-O3 -march=native)",
+          "unit": "× wall ratio",
+          "ratio": 3.56,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "wall 比值 3.56×。",
+          "note_en": "Wall ratio 3.56×."
+        },
+        {
+          "label": "frame_parse_stream",
+          "current": 2.55,
+          "reference": 1.0,
+          "reference_lib": "ngtcp2 (-O3 -march=native)",
+          "unit": "× wall ratio",
+          "ratio": 2.55,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "wall 比值 2.55×。",
+          "note_en": "Wall ratio 2.55×."
+        },
+        {
+          "label": "initial_handshake",
+          "current": 1.52,
+          "reference": 1.0,
+          "reference_lib": "ngtcp2 (-O3 -march=native)",
+          "unit": "× wall ratio",
+          "ratio": 1.52,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "wall 比值 1.52×，受 OpenSSL GCM 地板限制，未达 2.0×。",
+          "note_en": "Wall ratio 1.52×, floored by OpenSSL GCM, below 2.0×."
+        },
+        {
+          "label": "hkdf_expand_label",
+          "current": 8.12,
+          "reference": 1.0,
+          "reference_lib": "ngtcp2 (-O3 -march=native)",
+          "unit": "× wall ratio",
+          "ratio": 8.12,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "wall 比值 8.12×。",
+          "note_en": "Wall ratio 8.12×."
+        },
+        {
+          "label": "stream_reassembly",
+          "current": 2.76,
+          "reference": 1.0,
+          "reference_lib": "ngtcp2 (-O3 -march=native)",
+          "unit": "× wall ratio",
+          "ratio": 2.76,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "wall 比值 2.76×。",
+          "note_en": "Wall ratio 2.76×."
+        },
+        {
+          "label": "ack_process",
+          "current": 3.64,
+          "reference": 1.0,
+          "reference_lib": "ngtcp2 (-O3 -march=native)",
+          "unit": "× wall ratio",
+          "ratio": 3.64,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "wall 比值 3.64×。",
+          "note_en": "Wall ratio 3.64×."
+        },
+        {
+          "label": "session_throughput",
+          "current": 1.56,
+          "reference": 1.0,
+          "reference_lib": "ngtcp2 (-O3 -march=native)",
+          "unit": "× wall ratio",
+          "ratio": 1.56,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "wall 比值 1.56×，受 OpenSSL GCM 地板限制，未达 2.0×。",
+          "note_en": "Wall ratio 1.56×, floored by OpenSSL GCM, below 2.0×."
+        }
+      ],
+      "progress": [
+        {
+          "id": "h3spec",
+          "label_zh": "h3spec 连续轮次通过",
+          "label_en": "h3spec consecutive rounds",
+          "current": 86,
+          "target": 86,
+          "unit": "tests",
+          "direction": "higher",
+          "state": "pass",
+          "over_target": true,
+          "note_zh": "修复后连续 3+8 轮 86/0；feature 168/168；C API 600/600；fuzz 2500。",
+          "note_en": "86/0 across 3+8 consecutive rounds after the fix; feature 168/168; C API 600/600; fuzz 2500."
+        },
+        {
+          "id": "workloads_1x",
+          "label_zh": "≥1.0× workload（最低目标）",
+          "label_en": "≥1.0× workloads (minimum)",
+          "current": 8,
+          "target": 8,
+          "unit": "workloads",
+          "direction": "higher",
+          "state": "pass",
+          "over_target": true,
+          "note_zh": "8/8 ≥1.0×；RSS 9748 KiB vs ngtcp2 9952 KiB。",
+          "note_en": "8/8 ≥1.0×; RSS 9748 KiB vs ngtcp2 9952 KiB."
+        },
+        {
+          "id": "workloads_2x",
+          "label_zh": "≥2.0× workload（拉伸目标）",
+          "label_en": "≥2.0× workloads (stretch)",
+          "current": 6,
+          "target": 8,
+          "unit": "workloads",
+          "direction": "higher",
+          "state": "partial",
+          "over_target": false,
+          "note_zh": "6/8 ≥2.0×；initial_handshake 1.52×、session_throughput 1.56× 受 OpenSSL GCM 地板限制。",
+          "note_en": "6/8 ≥2.0×; initial_handshake 1.52× and session_throughput 1.56× are floored by OpenSSL GCM."
+        }
+      ],
+      "in_progress": false,
+      "stage_zh": "待合并验收（独立库，尚未进 std.*）",
+      "stage_en": "Pending merge & acceptance (independent repository, not yet in std.*)"
+    },
+    {
+      "id": "anwebsocket",
+      "name": "anwebsocket",
+      "repo": "https://github.com/Antruly/anwebsocket",
+      "stdlib": "independent",
+      "stdlib_export": "",
+      "reference": "C++ reference (uvcpp/frame/oneshot/zlib)",
+      "summary_zh": "WebSocket 库，目前是独立仓库，尚未由 std.* 导出；功能完整（Autobahn 177/0），本轮 opt5 严格按可比 lane 统计 16/17 ≥1.0×、10/17 ≥2.0×，pmd 0.97× 必须标出。",
+      "summary_en": "WebSocket library, currently an independent repository not yet exported by std.*. Feature-complete (Autobahn 177/0); in opt5, strict comparable lanes show 16/17 ≥1.0× and 10/17 ≥2.0×, with pmd 0.97× explicitly below reference.",
+      "gaps_zh": "独立库，尚未进 std.*；permessage_deflate_4k 0.97× 低于严格 ≥1.0×（该 lane 文档目标 ≥0.9×，仍低于参考）；≥2.0× 仅 10/17；autobahn_matrix 216/216 沿用 opt4 证据，opt5 未重跑。",
+      "gaps_en": "Independent repository, not yet in std.*; permessage_deflate_4k 0.97× is below strict ≥1.0× (the lane's documented target is ≥0.9×, but it is still slower than reference); only 10/17 ≥2.0×; autobahn_matrix 216/216 carries opt4 evidence, not re-run in opt5.",
+      "functional": {
+        "label_zh": "功能完整度（Autobahn）",
+        "label_en": "Functional completeness (Autobahn)",
+        "passed": 177,
+        "total": 177,
+        "unit": "cases",
+        "evidence_zh": "Autobahn 177/0；autobahn_matrix 216/216（沿用 opt4 证据，opt5 未重跑）；C smoke 145；capi 953/0；conn_extra 105/0；e2e 16/0。",
+        "evidence_en": "Autobahn 177/0; autobahn_matrix 216/216 (opt4 evidence, not re-run in opt5); C smoke 145; capi 953/0; conn_extra 105/0; e2e 16/0.",
+        "state": "pass"
+      },
+      "metrics": [
+        {
+          "label": "mask_unmask_1k",
+          "current": 60.95,
+          "reference": 857.03,
+          "reference_lib": "C++ reference (uvcpp/frame/oneshot/zlib)",
+          "unit": "ns",
+          "ratio": 14.06,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "60.95 ns vs 857.03 ns → 14.06×；mask_unmask_64k 为 9.53×。",
+          "note_en": "60.95 ns vs 857.03 ns → 14.06×; mask_unmask_64k is 9.53×."
+        },
+        {
+          "label": "conn_echo_1k",
+          "current": 205.69,
+          "reference": 426.26,
+          "reference_lib": "C++ reference (uvcpp/frame/oneshot/zlib)",
+          "unit": "ns",
+          "ratio": 2.07,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "205.69 ns vs 426.26 ns → 2.07×；conn_echo_64k 为 7681.92 ns vs 20434.29 ns = 2.66×。",
+          "note_en": "205.69 ns vs 426.26 ns → 2.07×; conn_echo_64k is 7681.92 ns vs 20434.29 ns = 2.66×."
+        },
+        {
+          "label": "conn_ping",
+          "current": 91.67,
+          "reference": 224.84,
+          "reference_lib": "C++ reference (uvcpp/frame/oneshot/zlib)",
+          "unit": "ns",
+          "ratio": 2.45,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "91.67 ns vs 224.84 ns → 2.45×。",
+          "note_en": "91.67 ns vs 224.84 ns → 2.45×."
+        },
+        {
+          "label": "conn_close",
+          "current": 301.79,
+          "reference": 447.58,
+          "reference_lib": "C++ reference (uvcpp/frame/oneshot/zlib)",
+          "unit": "ns",
+          "ratio": 1.48,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "301.79 ns vs 447.58 ns → 1.48×（上轮 2.48×，存在波动）。",
+          "note_en": "301.79 ns vs 447.58 ns → 1.48× (previous round 2.48×, variance)."
+        },
+        {
+          "label": "conn_fragment_64k",
+          "current": 12789,
+          "reference": 24296,
+          "reference_lib": "C++ reference (uvcpp/frame/oneshot/zlib)",
+          "unit": "ns",
+          "ratio": 1.9,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "12789 ns vs 24296 ns → 1.90×，接近但未达 2.0×。",
+          "note_en": "12789 ns vs 24296 ns → 1.90×, just below 2.0×."
+        },
+        {
+          "label": "stream_send_64k",
+          "current": 11608,
+          "reference": 13206,
+          "reference_lib": "C++ reference (uvcpp/frame/oneshot/zlib)",
+          "unit": "ns",
+          "ratio": 1.14,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "11608 ns vs 13206 ns → 1.14×。",
+          "note_en": "11608 ns vs 13206 ns → 1.14×."
+        },
+        {
+          "label": "permessage_deflate_4k",
+          "current": 0.97,
+          "reference": 1.0,
+          "reference_lib": "C++ reference (uvcpp/frame/oneshot/zlib)",
+          "unit": "× vs reference",
+          "ratio": 0.97,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "严格按可比 lane 为 0.97×，低于 ≥1.0× 标准；该 lane 文档目标 ≥0.9×，但相对参考仍略慢，必须保留此未达项。",
+          "note_en": "Strictly 0.97× on the comparable lane, below the ≥1.0× standard; the lane's documented target is ≥0.9×, but it remains slightly slower than reference and must stay listed as below target."
+        },
+        {
+          "label": "text_utf8_1k",
+          "current": 1.85,
+          "reference": 1.0,
+          "reference_lib": "C++ reference (uvcpp/frame/oneshot/zlib)",
+          "unit": "× vs reference",
+          "ratio": 1.85,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "相对参考 1.85×，超过最低线但未达 2.0×。",
+          "note_en": "1.85× vs reference, above minimum but below 2.0×."
+        }
+      ],
+      "progress": [
+        {
+          "id": "autobahn",
+          "label_zh": "Autobahn 协议测试",
+          "label_en": "Autobahn protocol tests",
+          "current": 177,
+          "target": 177,
+          "unit": "cases",
+          "direction": "higher",
+          "state": "pass",
+          "over_target": true,
+          "note_zh": "Autobahn 177/0；autobahn_matrix 216/216（沿用 opt4 证据，opt5 未重跑）；capi 953/0；e2e 16/0。",
+          "note_en": "Autobahn 177/0; autobahn_matrix 216/216 (opt4 evidence, not re-run in opt5); capi 953/0; e2e 16/0."
+        },
+        {
+          "id": "lanes_1x",
+          "label_zh": "≥1.0× lanes（最低目标）",
+          "label_en": "≥1.0× lanes (minimum)",
+          "current": 16,
+          "target": 17,
+          "unit": "lanes",
+          "direction": "higher",
+          "state": "partial",
+          "over_target": false,
+          "note_zh": "严格按可比 lane：16/17 ≥1.0×；permessage_deflate_4k 0.97× 未达。",
+          "note_en": "Strict comparable lanes: 16/17 ≥1.0×; permessage_deflate_4k 0.97× is below target."
+        },
+        {
+          "id": "lanes_2x",
+          "label_zh": "≥2.0× lanes（拉伸目标）",
+          "label_en": "≥2.0× lanes (stretch)",
+          "current": 10,
+          "target": 17,
+          "unit": "lanes",
+          "direction": "higher",
+          "state": "partial",
+          "over_target": false,
+          "note_zh": "10/17 ≥2.0×；conn_close 1.48×（上轮 2.48× 波动）、conn_fragment_64k 1.90×、stream_send_64k 1.14× 等低于拉伸线。",
+          "note_en": "10/17 ≥2.0×; conn_close 1.48× (prev round 2.48× variance), conn_fragment_64k 1.90×, stream_send_64k 1.14×, etc. below stretch."
+        }
+      ],
+      "in_progress": false,
+      "stage_zh": "待合并验收（独立库，尚未进 std.*）",
+      "stage_en": "Pending merge & acceptance (independent repository, not yet in std.*)"
+    },
+    {
+      "id": "angrpc",
+      "name": "angrpc",
+      "repo": "https://github.com/Antruly/angrpc",
+      "stdlib": "vendored",
+      "stdlib_export": "std.grpc",
+      "reference": "fair checked reference / C++ / zlib 1.3",
+      "summary_zh": "gRPC 帧/状态/元数据/头部与 protobuf wire/schema/message 编解码库，已通过 std.grpc 接入；功能测试全过，但大帧 C ABI 0/4 ≥1.0×（0.965–0.999×，有 memcpy copy floor 证据），是已知未达项。",
+      "summary_en": "gRPC framing/status/metadata/headers and protobuf wire/schema/message codec, exposed through std.grpc. Functional tests all pass, but large-frame C ABI is 0/4 ≥1.0× (0.965–0.999×, with memcpy copy-floor evidence), a known gap.",
+      "gaps_zh": "大帧 C ABI 0/4 ≥1.0×：large64k encode 0.9975×、large64k decode 0.9965×、large1m encode 0.9654×、large1m decode 0.9993×，有 memcpy copy floor 证据；capi_sum_encode exact 0.9992×；trivial 无校验参考 0.38× 为地板证明。",
+      "gaps_en": "Large-frame C ABI 0/4 ≥1.0×: large64k encode 0.9975×, large64k decode 0.9965×, large1m encode 0.9654×, large1m decode 0.9993×, with memcpy copy-floor evidence; capi_sum_encode exact 0.9992×; the trivial unchecked reference 0.38× is a floor proof.",
+      "functional": {
+        "label_zh": "功能完整度（protobuf）",
+        "label_en": "Functional completeness (protobuf)",
+        "passed": 5225,
+        "total": 5225,
+        "unit": "cases",
+        "evidence_zh": "protobuf 5225 cases 0 mismatch；grpc_test 962/0；C API 491+108、capi-full 227+90；h2 e2e 643/0 + curl 36/0。",
+        "evidence_en": "protobuf 5225 cases 0 mismatch; grpc_test 962/0; C API 491+108, capi-full 227+90; h2 e2e 643/0 + curl 36/0.",
+        "state": "pass"
+      },
+      "metrics": [
+        {
+          "label": "framing_decode_checked",
+          "current": 1.32,
+          "reference": 1.13,
+          "reference_lib": "fair checked reference (trivial unchecked 0.38× floor)",
+          "unit": "ns",
+          "ratio": 1.17,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "1.32/1.13 ns vs 1.13/1.00 ns → 1.17×；trivial 无校验参考 0.38× 为地板证明，公平 framing 通过。",
+          "note_en": "1.32/1.13 ns vs 1.13/1.00 ns → 1.17×; the trivial unchecked reference 0.38× is a floor proof; fair framing passes."
+        },
+        {
+          "label": "capi_sum_encode_batch",
+          "current": 3.75,
+          "reference": 3.49,
+          "reference_lib": "fair checked reference / C++",
+          "unit": "ns",
+          "ratio": 2.33,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "源报告给出 3.75/3.49 ns 与比较倍数 2.33×；roundtrip 11.11/10.35 ns = 1.78×、varint 9.61/8.84 ns = 1.35×。",
+          "note_en": "Source reports 3.75/3.49 ns and comparison ratio 2.33×; roundtrip 11.11/10.35 ns = 1.78×, varint 9.61/8.84 ns = 1.35×."
+        },
+        {
+          "label": "gzip compress",
+          "current": 16099.4,
+          "reference": "zlib 1.3",
+          "reference_lib": "zlib 1.3",
+          "unit": "ns",
+          "ratio": 3.33,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "16099.4 ns，相对 zlib 1.3 为 3.33×；decompress 3096.4 ns = 1.04×。",
+          "note_en": "16099.4 ns, 3.33× vs zlib 1.3; decompress 3096.4 ns = 1.04×."
+        },
+        {
+          "label": "large64k encode (C ABI)",
+          "current": 1642.38,
+          "reference": "C++ reference",
+          "reference_lib": "fair checked reference / C++",
+          "unit": "ns",
+          "ratio": 0.9975,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "1642.38 ns，0.9975×，低于 ≥1.0×；大帧 C ABI 0/4 达标，有 memcpy copy floor 证据。",
+          "note_en": "1642.38 ns, 0.9975×, below ≥1.0×; large-frame C ABI is 0/4 at target, with memcpy copy-floor evidence."
+        },
+        {
+          "label": "large1m encode (C ABI)",
+          "current": 35944.47,
+          "reference": "C++ reference",
+          "reference_lib": "fair checked reference / C++",
+          "unit": "ns",
+          "ratio": 0.9654,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "35944.47 ns，0.9654×，是大帧 C ABI 最低项；有 memcpy copy floor 证据。",
+          "note_en": "35944.47 ns, 0.9654×, the lowest large-frame C ABI item; memcpy copy-floor evidence."
+        },
+        {
+          "label": "large1m decode (C ABI)",
+          "current": 33440.72,
+          "reference": "C++ reference",
+          "reference_lib": "fair checked reference / C++",
+          "unit": "ns",
+          "ratio": 0.9993,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "33440.72 ns，0.9993×；large64k decode 1556.65 ns = 0.9965×；capi_sum_encode exact 0.9992×。",
+          "note_en": "33440.72 ns, 0.9993×; large64k decode 1556.65 ns = 0.9965×; capi_sum_encode exact 0.9992×."
+        }
+      ],
+      "progress": [
+        {
+          "id": "protobuf",
+          "label_zh": "protobuf 用例通过",
+          "label_en": "protobuf cases passed",
+          "current": 5225,
+          "target": 5225,
+          "unit": "cases",
+          "direction": "higher",
+          "state": "pass",
+          "over_target": true,
+          "note_zh": "5225/5225，0 mismatch；grpc_test 962/0；h2 e2e 643/0 + curl 36/0。",
+          "note_en": "5225/5225, 0 mismatch; grpc_test 962/0; h2 e2e 643/0 + curl 36/0."
+        },
+        {
+          "id": "framing_fair",
+          "label_zh": "公平 framing ≥1.0×",
+          "label_en": "Fair framing ≥1.0×",
+          "current": 1,
+          "target": 1,
+          "unit": "checks",
+          "direction": "higher",
+          "state": "pass",
+          "over_target": true,
+          "note_zh": "1/1，1.17×；trivial 无校验参考 0.38× 为地板证明。",
+          "note_en": "1/1, 1.17×; trivial unchecked reference 0.38× is a floor proof."
+        },
+        {
+          "id": "large_frame_c_abi",
+          "label_zh": "大帧 C ABI ≥1.0×",
+          "label_en": "Large-frame C ABI ≥1.0×",
+          "current": 0,
+          "target": 4,
+          "unit": "lanes",
+          "direction": "higher",
+          "state": "fail",
+          "over_target": false,
+          "note_zh": "0/4：large64k encode 0.9975×、decode 0.9965×、large1m encode 0.9654×、decode 0.9993×；有 memcpy copy floor 证据，但严格标准仍未达。",
+          "note_en": "0/4: large64k encode 0.9975×, decode 0.9965×, large1m encode 0.9654×, decode 0.9993×; memcpy copy-floor evidence exists, but it is still below the strict standard."
+        }
+      ],
+      "in_progress": false,
+      "stage_zh": "待合并验收（有大帧 C ABI 未达项）",
+      "stage_en": "Pending merge & acceptance (large-frame C ABI below target)"
+    },
+    {
+      "id": "anio",
+      "name": "anio",
+      "repo": "https://github.com/Antruly/anio",
+      "stdlib": "vendored",
+      "stdlib_export": "std.anio*",
+      "reference": "libuv / Asio / epoll (best per workload)",
+      "summary_zh": "异步 IO 库，已通过 std.anio* 接入；Linux 核心模块已有，但功能/性能门禁未闭环，Phase 1 gate FAIL（基准 cell 17/32），file/DNS 明显慢，正在优化。",
+      "summary_en": "Async IO library, exposed through std.anio*. Linux core modules exist, but functional/performance gates are not closed: Phase 1 gate FAIL (17/32 benchmark cells), file/DNS are notably slower, work in progress.",
+      "gaps_zh": "Phase 1 gate FAIL；file 12/12 cell 未达（吞吐 0.16–0.45×、p99 4–11×、1MiB RSS 85–90 MiB、gap 34–58 MiB 超 48 MiB 预算）；DNS burst 0.244×；DNS warm-cache 0.19×；io_uring geomean 0.848×；issue #7/#8/#10/#11 未闭环；Windows/macOS stub/未验证。",
+      "gaps_en": "Phase 1 gate FAIL; file 12/12 cells below target (throughput 0.16–0.45×, p99 4–11×, 1MiB RSS 85–90 MiB, gap 34–58 MiB over the 48 MiB budget); DNS burst 0.244×; DNS warm-cache 0.19×; io_uring geomean 0.848×; issues #7/#8/#10/#11 not closed; Windows/macOS stub/unverified.",
+      "functional": {
+        "label_zh": "Linux 核心模块（门禁未闭环）",
+        "label_en": "Linux core modules (gates not closed)",
+        "passed": 12,
+        "total": 12,
+        "unit": "modules",
+        "evidence_zh": "支持 loop/timer/io_uring/tcp/udp/pipe/signal/file/TLS/DNS/SIMD/async；issue #7/#8/#10/#11 相关未闭环；Windows/macOS stub/未验证。",
+        "evidence_en": "Supports loop/timer/io_uring/tcp/udp/pipe/signal/file/TLS/DNS/SIMD/async; issues #7/#8/#10/#11 not closed; Windows/macOS stub/unverified.",
+        "state": "partial"
+      },
+      "metrics": [
+        {
+          "label": "timer one-shot",
+          "current": 2.74,
+          "reference": 1.0,
+          "reference_lib": "best reference (per workload)",
+          "unit": "× vs best reference",
+          "ratio": 2.74,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "源报告给出 2.74×；timer cancel 2.10×；timer repeat 975,671 ticks/s vs 968,348（约 1.01×，p50 0.31 ms vs 0.56 ms，p99 1.68 ms vs 3.30 ms）。",
+          "note_en": "Source reports 2.74×; timer cancel 2.10×; timer repeat 975,671 ticks/s vs 968,348 (~1.01×, p50 0.31 ms vs 0.56 ms, p99 1.68 ms vs 3.30 ms)."
+        },
+        {
+          "label": "file throughput (12 cells)",
+          "current": "0.16–0.45",
+          "reference": 1.0,
+          "reference_lib": "best reference (per workload)",
+          "unit": "× throughput range",
+          "ratio": 0.45,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "file 12/12 cell 未达：吞吐 0.16–0.45×，p99 4–11×，1MiB RSS 85–90 MiB，gap 34–58 MiB 超 48 MiB 预算。",
+          "note_en": "file 12/12 cells below target: throughput 0.16–0.45×, p99 4–11×, 1MiB RSS 85–90 MiB, gap 34–58 MiB over the 48 MiB budget."
+        },
+        {
+          "label": "DNS burst",
+          "current": 31220,
+          "reference": 128066,
+          "reference_lib": "libuv (best)",
+          "unit": "req/s",
+          "ratio": 0.244,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "31,220/s vs libuv 最佳 128,066/s = 0.244×；p50 15.0 ms vs 3.2 ms，p99 23.5 ms vs 4.2 ms；RSS 3.3 MiB 通过。",
+          "note_en": "31,220/s vs libuv best 128,066/s = 0.244×; p50 15.0 ms vs 3.2 ms, p99 23.5 ms vs 4.2 ms; RSS 3.3 MiB passes."
+        },
+        {
+          "label": "DNS warm-cache",
+          "current": 2010000,
+          "reference": 10730000,
+          "reference_lib": "Asio (best)",
+          "unit": "req/s",
+          "ratio": 0.19,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": true,
+          "note_zh": "2.01M/s vs Asio 最佳 10.73M/s = 0.19×；p50 388 ns vs 74 ns。",
+          "note_en": "2.01M/s vs Asio best 10.73M/s = 0.19×; p50 388 ns vs 74 ns."
+        },
+        {
+          "label": "TCP pipeline",
+          "current": 1.03,
+          "reference": 1.0,
+          "reference_lib": "best reference (per workload)",
+          "unit": "× vs best reference",
+          "ratio": 1.03,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "TCP 7/8 pass（1 个 64B cell 0.815× 吞吐 / 1.11× p99，标为波动例外）；pipeline 1.03×。",
+          "note_en": "TCP 7/8 pass (one 64B cell 0.815× throughput / 1.11× p99, flagged as variance exception); pipeline 1.03×."
+        },
+        {
+          "label": "UDP geomean",
+          "current": 1.23,
+          "reference": 1.0,
+          "reference_lib": "best reference (per workload)",
+          "unit": "× vs best reference",
+          "ratio": 1.23,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "UDP geomean 1.23×。",
+          "note_en": "UDP geomean 1.23×."
+        },
+        {
+          "label": "io_uring geomean",
+          "current": 0.848,
+          "reference": 1.0,
+          "reference_lib": "best reference (per workload)",
+          "unit": "× vs best reference",
+          "ratio": 0.848,
+          "target": 1.0,
+          "stretch": 2.0,
+          "better": "higher",
+          "featured": false,
+          "note_zh": "io_uring geomean 0.848×（opt-in 例外）。",
+          "note_en": "io_uring geomean 0.848× (opt-in exception)."
+        }
+      ],
+      "progress": [
+        {
+          "id": "bench_cells",
+          "label_zh": "基准 cell 通过",
+          "label_en": "Benchmark cells passed",
+          "current": 17,
+          "target": 32,
+          "unit": "cells",
+          "direction": "higher",
+          "state": "partial",
+          "over_target": false,
+          "note_zh": "Phase 1 gate FAIL：基准 cell 通过 17/32。",
+          "note_en": "Phase 1 gate FAIL: 17/32 benchmark cells pass."
+        },
+        {
+          "id": "timer_cells",
+          "label_zh": "timer cells 通过",
+          "label_en": "Timer cells passed",
+          "current": 3,
+          "target": 3,
+          "unit": "cells",
+          "direction": "higher",
+          "state": "pass",
+          "over_target": true,
+          "note_zh": "timer 3 项通过（one-shot 2.74×、cancel 2.10×、repeat 约 1.01×）。",
+          "note_en": "All 3 timer cells pass (one-shot 2.74×, cancel 2.10×, repeat ~1.01×)."
+        },
+        {
+          "id": "tcp_cells",
+          "label_zh": "TCP cells 通过",
+          "label_en": "TCP cells passed",
+          "current": 7,
+          "target": 8,
+          "unit": "cells",
+          "direction": "higher",
+          "state": "partial",
+          "over_target": false,
+          "note_zh": "7/8 pass；1 个 64B cell 0.815× 吞吐 / 1.11× p99，标为波动例外。",
+          "note_en": "7/8 pass; one 64B cell 0.815× throughput / 1.11× p99, flagged as variance exception."
+        },
+        {
+          "id": "file_cells",
+          "label_zh": "file cells ≥1.0×",
+          "label_en": "file cells ≥1.0×",
+          "current": 0,
+          "target": 12,
+          "unit": "cells",
+          "direction": "higher",
+          "state": "fail",
+          "over_target": false,
+          "note_zh": "0/12；吞吐 0.16–0.45×，p99 4–11×，1MiB RSS 85–90 MiB，gap 34–58 MiB 超 48 MiB 预算。",
+          "note_en": "0/12; throughput 0.16–0.45×, p99 4–11×, 1MiB RSS 85–90 MiB, gap 34–58 MiB over the 48 MiB budget."
+        },
+        {
+          "id": "dns_burst",
+          "label_zh": "DNS burst ≥1.0×",
+          "label_en": "DNS burst ≥1.0×",
+          "current": 0,
+          "target": 1,
+          "unit": "workload",
+          "direction": "higher",
+          "state": "fail",
+          "over_target": false,
+          "note_zh": "0/1；31,220/s vs libuv 128,066/s = 0.244×。",
+          "note_en": "0/1; 31,220/s vs libuv 128,066/s = 0.244×."
+        },
+        {
+          "id": "dns_warm",
+          "label_zh": "DNS warm-cache ≥1.0×",
+          "label_en": "DNS warm-cache ≥1.0×",
+          "current": 0,
+          "target": 1,
+          "unit": "workload",
+          "direction": "higher",
+          "state": "fail",
+          "over_target": false,
+          "note_zh": "0/1；2.01M/s vs Asio 10.73M/s = 0.19×。",
+          "note_en": "0/1; 2.01M/s vs Asio 10.73M/s = 0.19×."
+        },
+        {
+          "id": "io_uring",
+          "label_zh": "io_uring geomean ≥1.0×",
+          "label_en": "io_uring geomean ≥1.0×",
+          "current": 0.848,
+          "target": 1.0,
+          "unit": "×",
+          "direction": "higher",
+          "state": "fail",
+          "over_target": false,
+          "note_zh": "geomean 0.848×（opt-in 例外）。",
+          "note_en": "Geomean 0.848× (opt-in exception)."
+        }
+      ],
+      "in_progress": true,
+      "stage_zh": "优化中（anio-dns-burst / anio-file-opt 运行中）",
+      "stage_en": "Optimizing (anio-dns-burst / anio-file-opt running)"
+    }
+  ],
+  "language_comparison": {
+    "columns": [
+      {
+        "id": "anlang",
+        "label": "AnLang"
+      },
+      {
+        "id": "c",
+        "label": "C"
+      },
+      {
+        "id": "cpp",
+        "label": "C++"
+      },
+      {
+        "id": "rust",
+        "label": "Rust"
+      },
+      {
+        "id": "go",
+        "label": "Go"
+      },
+      {
+        "id": "python",
+        "label": "Python"
+      }
+    ],
+    "disclaimer_zh": "功能覆盖不等于生态成熟度/性能排名。此表只描述标准库能力覆盖与定位，措辞保持中性；AnLang 仍为 pre-1.0，跨平台目前主要 Linux x86_64。",
+    "disclaimer_en": "Feature coverage is not ecosystem maturity or a performance ranking. This table describes standard-library capability coverage and positioning neutrally; AnLang is still pre-1.0 and currently targets mainly Linux x86_64.",
+    "rows": [
+      {
+        "id": "memory_safety",
+        "label_zh": "内存安全",
+        "label_en": "Memory safety",
+        "note_zh": "AnLang 默认安全，unsafe 为显式边界；Rust 默认安全；Go/Python 依靠 GC；C++ 部分（RAII/智能指针）；C 否。",
+        "note_en": "AnLang is safe by default with an explicit unsafe boundary; Rust is safe by default; Go/Python rely on GC; C++ is partial (RAII/smart pointers); C is no.",
+        "values": {
+          "anlang": {
+            "label_zh": "是",
+            "label_en": "Yes",
+            "tone": "good"
+          },
+          "c": {
+            "label_zh": "否",
+            "label_en": "No",
+            "tone": "bad"
+          },
+          "cpp": {
+            "label_zh": "部分",
+            "label_en": "Partial",
+            "tone": "partial"
+          },
+          "rust": {
+            "label_zh": "是",
+            "label_en": "Yes",
+            "tone": "good"
+          },
+          "go": {
+            "label_zh": "是（GC）",
+            "label_en": "Yes (GC)",
+            "tone": "good"
+          },
+          "python": {
+            "label_zh": "是（GC）",
+            "label_en": "Yes (GC)",
+            "tone": "good"
+          }
+        }
+      },
+      {
+        "id": "native_no_gc",
+        "label_zh": "原生编译 / 无 GC",
+        "label_en": "Native compilation / no GC",
+        "note_zh": "AnLang、C、C++、Rust 为原生编译且无 GC；Go、Python 否（Go 为 GC 运行时，Python 为解释器）。",
+        "note_en": "AnLang, C, C++, Rust compile natively without GC; Go and Python are no (Go has a GC runtime, Python is interpreted).",
+        "values": {
+          "anlang": {
+            "label_zh": "是",
+            "label_en": "Yes",
+            "tone": "good"
+          },
+          "c": {
+            "label_zh": "是",
+            "label_en": "Yes",
+            "tone": "good"
+          },
+          "cpp": {
+            "label_zh": "是",
+            "label_en": "Yes",
+            "tone": "good"
+          },
+          "rust": {
+            "label_zh": "是",
+            "label_en": "Yes",
+            "tone": "good"
+          },
+          "go": {
+            "label_zh": "否",
+            "label_en": "No",
+            "tone": "muted"
+          },
+          "python": {
+            "label_zh": "否",
+            "label_en": "No",
+            "tone": "muted"
+          }
+        }
+      },
+      {
+        "id": "json",
+        "label_zh": "内置 JSON",
+        "label_en": "Built-in JSON",
+        "note_zh": "AnLang 内置 std.json（vendored anjson）；Go 内置 encoding/json；Python 内置 json；C/C++/Rust 通常使用第三方库。",
+        "note_en": "AnLang has std.json built in (vendored anjson); Go has encoding/json; Python has json; C/C++/Rust usually use third-party libraries.",
+        "values": {
+          "anlang": {
+            "label_zh": "内置",
+            "label_en": "Built-in",
+            "tone": "good"
+          },
+          "c": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "cpp": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "rust": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "go": {
+            "label_zh": "内置",
+            "label_en": "Built-in",
+            "tone": "good"
+          },
+          "python": {
+            "label_zh": "内置",
+            "label_en": "Built-in",
+            "tone": "good"
+          }
+        }
+      },
+      {
+        "id": "http1",
+        "label_zh": "内置 HTTP/1.1 客户端/服务端/解析",
+        "label_en": "Built-in HTTP/1.1 client/server/parser",
+        "note_zh": "AnLang 内置 http1/http1_client/http1_server；Go 内置 net/http；Python 内置 http.server/http.client；C/C++/Rust 通常使用第三方库。",
+        "note_en": "AnLang has http1/http1_client/http1_server; Go has net/http; Python has http.server/http.client; C/C++/Rust usually use third-party libraries.",
+        "values": {
+          "anlang": {
+            "label_zh": "内置",
+            "label_en": "Built-in",
+            "tone": "good"
+          },
+          "c": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "cpp": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "rust": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "go": {
+            "label_zh": "内置",
+            "label_en": "Built-in",
+            "tone": "good"
+          },
+          "python": {
+            "label_zh": "内置",
+            "label_en": "Built-in",
+            "tone": "good"
+          }
+        }
+      },
+      {
+        "id": "http2",
+        "label_zh": "内置 HTTP/2",
+        "label_en": "Built-in HTTP/2",
+        "note_zh": "AnLang 内置 http2/http2_h2c；Go 部分（net/http 支持 h2）；C/C++/Rust 通常第三方；Python 第三方。",
+        "note_en": "AnLang has http2/http2_h2c; Go is partial (net/http supports h2); C/C++/Rust usually third-party; Python third-party.",
+        "values": {
+          "anlang": {
+            "label_zh": "内置",
+            "label_en": "Built-in",
+            "tone": "good"
+          },
+          "c": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "cpp": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "rust": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "go": {
+            "label_zh": "部分",
+            "label_en": "Partial",
+            "tone": "partial"
+          },
+          "python": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          }
+        }
+      },
+      {
+        "id": "http3",
+        "label_zh": "内置 HTTP/3（帧/QPACK/连接层）",
+        "label_en": "Built-in HTTP/3 (frames/QPACK/connection)",
+        "note_zh": "AnLang 内置 http3；注意 QUIC 传输 anquic 目前是独立仓库、尚未由 std.* 导出；C/C++/Rust/Go/Python 通常使用第三方库。",
+        "note_en": "AnLang has http3 built in; note the anquic QUIC transport is currently an independent repository not yet exported by std.*; C/C++/Rust/Go/Python usually use third-party libraries.",
+        "values": {
+          "anlang": {
+            "label_zh": "内置",
+            "label_en": "Built-in",
+            "tone": "good"
+          },
+          "c": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "cpp": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "rust": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "go": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "python": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          }
+        }
+      },
+      {
+        "id": "grpc",
+        "label_zh": "内置 gRPC",
+        "label_en": "Built-in gRPC",
+        "note_zh": "AnLang 内置 grpc（帧/状态/元数据/protobuf wire）；其他语言通常使用第三方库或独立包。",
+        "note_en": "AnLang has grpc built in (frames/status/metadata/protobuf wire); other languages usually use third-party libraries or separate packages.",
+        "values": {
+          "anlang": {
+            "label_zh": "内置",
+            "label_en": "Built-in",
+            "tone": "good"
+          },
+          "c": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "cpp": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "rust": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "go": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "python": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          }
+        }
+      },
+      {
+        "id": "websocket",
+        "label_zh": "内置 WebSocket",
+        "label_en": "Built-in WebSocket",
+        "note_zh": "AnLang 当前为否：anwebsocket 是独立仓库，尚未进入 stdlib；各语言通常需要第三方或额外包（Go/Python 也需额外包）。",
+        "note_en": "AnLang is currently no: anwebsocket is an independent repository not yet in stdlib; other languages usually need third-party or extra packages (Go/Python also need extra packages).",
+        "values": {
+          "anlang": {
+            "label_zh": "否",
+            "label_en": "No",
+            "tone": "muted"
+          },
+          "c": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "cpp": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "rust": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "go": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "python": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          }
+        }
+      },
+      {
+        "id": "async_io",
+        "label_zh": "内置异步 IO",
+        "label_en": "Built-in async IO",
+        "note_zh": "AnLang 内置 std.anio/async（支持 epoll/io_uring）；Go 内置运行时 netpoll/goroutine；Python 内置 asyncio；C/C++/Rust 通常使用库（如 libuv/Asio/tokio）。",
+        "note_en": "AnLang has std.anio/async built in (epoll/io_uring); Go has runtime netpoll/goroutines; Python has asyncio; C/C++/Rust usually use libraries (e.g. libuv/Asio/tokio).",
+        "values": {
+          "anlang": {
+            "label_zh": "内置",
+            "label_en": "Built-in",
+            "tone": "good"
+          },
+          "c": {
+            "label_zh": "库",
+            "label_en": "Library",
+            "tone": "partial"
+          },
+          "cpp": {
+            "label_zh": "库",
+            "label_en": "Library",
+            "tone": "partial"
+          },
+          "rust": {
+            "label_zh": "库",
+            "label_en": "Library",
+            "tone": "partial"
+          },
+          "go": {
+            "label_zh": "内置",
+            "label_en": "Built-in",
+            "tone": "good"
+          },
+          "python": {
+            "label_zh": "内置",
+            "label_en": "Built-in",
+            "tone": "good"
+          }
+        }
+      },
+      {
+        "id": "tls_crypto",
+        "label_zh": "内置 TLS / 加密",
+        "label_en": "Built-in TLS / crypto",
+        "note_zh": "AnLang 内置 std.tls/crypto（OpenSSL/mbedTLS provider）；Go/Python 标准库包含部分模块；C/C++/Rust 通常使用系统或第三方库。",
+        "note_en": "AnLang has std.tls/crypto built in (OpenSSL/mbedTLS providers); Go/Python standard libraries include partial modules; C/C++/Rust usually use system or third-party libraries.",
+        "values": {
+          "anlang": {
+            "label_zh": "内置",
+            "label_en": "Built-in",
+            "tone": "good"
+          },
+          "c": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "cpp": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "rust": {
+            "label_zh": "第三方",
+            "label_en": "Third-party",
+            "tone": "muted"
+          },
+          "go": {
+            "label_zh": "部分",
+            "label_en": "Partial",
+            "tone": "partial"
+          },
+          "python": {
+            "label_zh": "部分",
+            "label_en": "Partial",
+            "tone": "partial"
+          }
+        }
+      },
+      {
+        "id": "cross_platform",
+        "label_zh": "跨平台",
+        "label_en": "Cross-platform",
+        "note_zh": "AnLang 当前主要支撑 Linux x86_64；C/C++/Rust/Go/Python 覆盖面更广（不展开具体平台承诺）。",
+        "note_en": "AnLang currently targets mainly Linux x86_64; C/C++/Rust/Go/Python have broader coverage (no specific platform commitments listed here).",
+        "values": {
+          "anlang": {
+            "label_zh": "Linux 为主",
+            "label_en": "Mostly Linux",
+            "tone": "partial"
+          },
+          "c": {
+            "label_zh": "广泛",
+            "label_en": "Broad",
+            "tone": "good"
+          },
+          "cpp": {
+            "label_zh": "广泛",
+            "label_en": "Broad",
+            "tone": "good"
+          },
+          "rust": {
+            "label_zh": "广泛",
+            "label_en": "Broad",
+            "tone": "good"
+          },
+          "go": {
+            "label_zh": "广泛",
+            "label_en": "Broad",
+            "tone": "good"
+          },
+          "python": {
+            "label_zh": "广泛",
+            "label_en": "Broad",
+            "tone": "good"
+          }
+        }
+      },
+      {
+        "id": "ecosystem",
+        "label_zh": "生态成熟度",
+        "label_en": "Ecosystem maturity",
+        "note_zh": "AnLang 处于 pre-1.0，生态差距大；C/C++/Rust/Go/Python 各有成熟生态。功能覆盖不等于生态成熟度或性能排名。",
+        "note_en": "AnLang is pre-1.0 with a large ecosystem gap; C/C++/Rust/Go/Python each have mature ecosystems. Feature coverage is not ecosystem maturity or a performance ranking.",
+        "values": {
+          "anlang": {
+            "label_zh": "pre-1.0",
+            "label_en": "pre-1.0",
+            "tone": "partial"
+          },
+          "c": {
+            "label_zh": "成熟",
+            "label_en": "Mature",
+            "tone": "good"
+          },
+          "cpp": {
+            "label_zh": "成熟",
+            "label_en": "Mature",
+            "tone": "good"
+          },
+          "rust": {
+            "label_zh": "成熟",
+            "label_en": "Mature",
+            "tone": "good"
+          },
+          "go": {
+            "label_zh": "成熟",
+            "label_en": "Mature",
+            "tone": "good"
+          },
+          "python": {
+            "label_zh": "成熟",
+            "label_en": "Mature",
+            "tone": "good"
+          }
+        }
+      }
+    ]
+  }
+}
