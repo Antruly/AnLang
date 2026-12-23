@@ -1,8 +1,10 @@
 # Core IR 与验证规则
 
+> **规范归口与同步基线**：本文件是 AnLang 语言规范/设计文档的一部分，权威归口为 `Antruly/AnLang` 仓库（规范正文计划收敛至 `docs/standard/`）。本文同步自 `Antruly/AnLangCode@a0b301b` 的 `docs/CORE_IR.md`；`AnLangCode/docs` 后续将改为引用/实现注记（**尚未改造**）。同步日期：2026-12-24。
+
 - 状态：工作草案 0.1
 - 日期：2026-12-19
-- 依赖：[编译器设计](https://github.com/Antruly/AnLangCode/blob/main/docs/COMPILER.md)、[C 互操作与动态库](https://github.com/Antruly/AnLangCode/blob/main/docs/C_FFI.md)
+- 依赖：[编译器设计](https://github.com/Antruly/AnLangCode/blob/a0b301b/docs/COMPILER.md)、[C 互操作与动态库](https://github.com/Antruly/AnLangCode/blob/a0b301b/docs/C_FFI.md)
 - 测试文本表示：[Core IR 测试文本格式](CORE_TEXT.md)
 
 本文定义 AnLang 编译器的核心中间表示 **Core IR**、它的操作语义范围，以及验证器必须保证的安全规则。
@@ -21,7 +23,7 @@ Core 的执行状态由以下部分组成：
 - **值**：标量、聚合值、所有权句柄、共享句柄、引用和视图、区域令牌、原始指针。
 - **贷款（loan）**：一次借用行为产生的权利。共享贷款允许只读，独占贷款允许读写并排斥其他访问。
 
-函数中的代码操作**位置**和**临时值**。位置是可寻址的存储，例如局部变量及其字段或元素投影；临时值是单次赋值指令的结果，不取地址。读取标量位置产生临时值，移动聚合位置则把所有权转移到临时值并使原位置失效。
+函数中的代码操作**位置**和**临时值**。位置是可寻址的存储，例如局部变量及其字段或元素投影；临时值是单次赋值指令的结果，不取地址。读取标量位置产生临时值，移动聚合位置则把所有权转移到临时值并使原位置失效。位置投影支持 `(field PLACE FIELD)`、`(index PLACE N)`、`(variant PLACE VARIANT FIELD)` 与 `(result.ok-place PLACE)`（仅对 `(result T)` 的 ok 载荷投影，需由 `result.is-ok` 控制流保证）。
 
 ### 1.1 值的分类
 
@@ -53,7 +55,7 @@ fn choose<r0, r1 where r0 ⊒ r1>(x: ref r0 T, y: ref r1 U) -> ...
 
 动态区域由 `region.open` 创建，返回一个只能使用一次的区域令牌和该区域的标识。这个区域在 `region.close` 时结束。动态区域是局部区域的子区域，不能比创建它的帧活得更久。只有标记为静态的区域可以长于所有调用，它只能包含不可变数据。
 
-每个引用类型都写明区域。函数签名中返回引用的区域必须是参数区域或静态区域，不能是本函数的帧区域或动态区域。生成 `.uvi` 时，推断得到的区域参数和约束必须完整写出，调用方只按接口验证。
+每个引用类型都写明区域。函数签名中返回引用的区域必须是参数区域或静态区域，不能是本函数的帧区域或动态区域。生成 `.anhi` 时，推断得到的区域参数和约束必须完整写出，调用方只按接口验证。
 
 ### 1.3 失败与效果
 
@@ -84,7 +86,7 @@ Core 的类型是名义类型，没有隐式转换。类型的布局可以依赖
 | 形式 | 含义 | 备注 |
 |---|---|---|
 | `unit`、`bool` | 单元和布尔 | Copy |
-| `iN`、`uN` | 8、16、32、64、128 位有符号和无符号整数 | Copy，位宽固定 |
+| `iN`、`uN` | 8、16、32、64 位有符号和无符号整数 | Copy，位宽固定；保留名 `i128`/`u128` 当前在 parser/checker 报 `E_UNSUPPORTED`（消息 `128-bit integer types (i128/u128) are not supported`） |
 | `f32`、`f64` | IEEE 754 浮点数 | Copy，不因 NaN 或溢出中止 |
 | `(struct S (field T ...))` | 结构体 | 名义类型，字段有名字 |
 | `(enum E (variant (field T ...) ...))` | 枚举和载荷 | 带判别标签，只能访问当前分支载荷 |
@@ -96,7 +98,7 @@ Core 的类型是名义类型，没有隐式转换。类型的布局可以依赖
 | `region_token` | 动态区域的关闭凭据 | View，恰好关闭一次 |
 | `(result T)` | 可失败操作的检查结果 | 内建标签联合，包含 `ok(T)` 和 `err(error)`；不可复制，必须消费一次 |
 | `(fn ...)` | 函数值 | 签名包含区域、效果和不安全分类 |
-| `(extern_fn r sig)` | C ABI 外部函数指针 | 绑定到库区域 `r`，只能在不安全上下文调用；语义见 [C 互操作与动态库](https://github.com/Antruly/AnLangCode/blob/main/docs/C_FFI.md) |
+| `(extern_fn r sig)` | C ABI 外部函数指针 | 绑定到库区域 `r`，只能在不安全上下文调用；语义见 [C 互操作与动态库](https://github.com/Antruly/AnLangCode/blob/a0b301b/docs/C_FFI.md) |
 | `(ptr T)`、`(ptr_mut T)` | 原始指针 | 仅不安全上下文可用 |
 
 `T` 可以为 `unit`。没有空指针类型，也没有语言级 null 值。
@@ -182,6 +184,18 @@ x.*                  堆句柄、共享句柄或引用的解引用位置
 
 检查形式的算术是 `pure`，不会自动带上 `abort`。需要中止的策略由调用者检查错误值后显式分支到 `abort`。
 
+已证明形式（`arith`/`shift`/`unary neg`/`index` 的 `proven` 模式）的静态证明义务由验证器检查；缺少证明时 `check`/`run`/`emit-llvm`/`build`/`native-run` 必须以 `E_ARITH_PROOF_MISSING` 或 `E_BOUNDS_PROOF_MISSING` 拒绝，且不得写出 LLVM IR 或二进制。若已通过验证的程序运行时仍到达证明条件不成立的已证明指令（例如验证器事实不健全或实现缺陷），解释器和 LLVM 后端都必须执行确定性 trap：向 stderr 输出一行 `anl trap: <CODE>: <message>` 并以退出码 `70` 结束，不得静默继续或执行未定义行为。规范消息为：
+
+- `anl trap: E_BOUNDS_PROOF_MISSING: bounds proof failed at runtime`
+- `anl trap: E_ARITH_PROOF_MISSING: arithmetic proof failed at runtime`
+- `anl trap: E_ARITH_PROOF_MISSING: division by zero was not proven away`
+- `anl trap: E_ARITH_PROOF_MISSING: signed division overflow was not proven away`
+- `anl trap: E_ARITH_PROOF_MISSING: shift proof failed at runtime`
+- `anl trap: E_ARITH_PROOF_MISSING: negation proof failed at runtime`
+- `anl trap: E_CONTROL_FLOW: slice bounds out of range`（`slice.from.*` 运行期边界越界、负值或 `START + LEN` 溢出；`START`/`LEN` 亦可为整数临时值）
+
+`wrap`、`sat` 和 `checked` 模式不触发这些 trap，保持原有回绕、饱和和错误结果语义。已证明形式的后端降级保留运行时守卫（有符号 `add`/`sub`/`mul` 的溢出检查、`div`/`rem` 的零与 `MIN / -1` 检查、移位量范围检查、取负的 `MIN` 检查、索引的 `i < len` 检查），守卫失败即进入上述 trap；解释器与原生对拍由 `make proven-trap-test`（`tests/proven_trap_smoke.py`）覆盖。
+
 ### 4.3 存储、移动和释放
 
 | 指令 | 行为 | 规则 |
@@ -225,7 +239,7 @@ x.*                  堆句柄、共享句柄或引用的解引用位置
 | `index.checked P, %i` | 带边界检查取得数组或切片元素引用 | `%i` 在边界内时产生引用，否则产生错误值；不中止；区域和所有权规则与借用一致 |
 | `index.proven P, %i` | 取得元素引用 | 必须携带验证器能确认的 `0 <= i < len` 事实；否则验证失败 |
 
-`index.checked` 失败时是普通错误值，不产生引用。`index.proven` 没有运行时边界检查；相同下标若出现在多个投影中，必须分别证明或共享同一事实。
+`index.checked` 失败时是普通错误值，不产生引用。`index.proven` 同样依赖验证器的 `0 <= i < len(P)` 证明；验证器拒绝缺少证明的程序，解释器和 LLVM 后端保留确定性边界守卫，运行时越界时输出 `anl trap: E_BOUNDS_PROOF_MISSING: bounds proof failed at runtime` 并以退出码 `70` 终止。相同下标若出现在多个投影中，必须分别证明或共享同一事实。
 
 动态区域分配的单元由区域释放，不需要也不允许单独释放。通过 `region.alloc` 得到的引用独占该单元；对其写入和借用遵循普通引用规则。区域关闭后，分配单元和其中的值都不存在。
 
@@ -273,12 +287,12 @@ x.*                  堆句柄、共享句柄或引用的解引用位置
 C ABI 外部调用使用显式的 `call.extern` 指令。指令携带符号或函数指针、C ABI 签名、调用约定、绑定 ID、目标 ABI 配置、声明的效果和非展开契约。它是不安全操作，只能出现在不安全上下文中。
 
 - 实参和返回值只允许 C ABI 类型；AnLang 类型到 C 类型的转换由显式检查或转换指令完成，不进行隐式布局解释。
-- 外部函数的调用者可见效果由 `.uvb` 绑定声明。未声明效果的函数按保守集合处理；绑定作者给出的较窄效果断言是受审计断言，编译器只检查调用者是否遵守，不验证外来实现。
+- 外部函数的调用者可见效果由 `.anlbind` 绑定声明。未声明效果的函数按保守集合处理；绑定作者给出的较窄效果断言是受审计断言，编译器只检查调用者是否遵守，不验证外来实现。
 - 外部调用不得让 C 异常、`longjmp` 或信号跳转穿过 AnLang 栈帧。需要处理这类控制流的库由 C 中间层转换成错误码。
 - 链接时解析的符号属于静态区域。运行时加载的库拥有一个区域，解析得到的 `(extern_fn r sig)` 只在库区域 `r` 存活时可用；关闭库要求不存在存活的函数指针、由库返回的借用或未结束的调用。
 - 外部调用可以违背任何安全假设；安全包装函数是信任边界，验证器只检查包装边界之外的 AnLang 代码，不对包装函数内部保证的正确性背书。
 
-`.uvb` 绑定、目标 ABI 布局、动态加载接口、回调和构建规则见 [C 互操作与动态库](https://github.com/Antruly/AnLangCode/blob/main/docs/C_FFI.md)。
+`.anlbind` 绑定、目标 ABI 布局、动态加载接口、回调和构建规则见 [C 互操作与动态库](https://github.com/Antruly/AnLangCode/blob/a0b301b/docs/C_FFI.md)。
 
 ## 5. 验证规则
 
@@ -320,7 +334,7 @@ C ABI 外部调用使用显式的 `call.extern` 指令。指令携带符号或�
 
 **V11 效果包含。** 每条指令产生的效果和每次调用的声明效果都属于当前函数允许的效果集合。纯函数中不得出现分配、外部 I/O、中止、任务操作或不安全操作。
 
-**V12 调用边界。** 调用必须满足被调接口的类型、区域约束、所有权传递和效果要求。接口没有承诺的借用、初始化和区域关系不能由调用者假定；跨模块检查只依赖 `.uvi`，不读取被调函数体。
+**V12 调用边界。** 调用必须满足被调接口的类型、区域约束、所有权传递和效果要求。接口没有承诺的借用、初始化和区域关系不能由调用者假定；跨模块检查只依赖 `.anhi`，不读取被调函数体。
 
 **V13 非安全指令不得缺少前提。** 除了带不安全标记的操作外，不存在“可能越界但没有检查或证明”的访问、“可能为空但没有检查”的解引用、“可能未初始化但没有检查”的读取或“可能移动两次但没有控制流检查”的移动。验证器必须能指出每条安全指令依赖的事实来源。
 
@@ -420,14 +434,16 @@ E_LIBRARY_CLOSE_LIVE     关闭库时仍有存活函数指针或未结束调用
 
 ## 9. 待冻结事项
 
-这份草案还没有冻结以下细节，验证器实现前必须给出明确选择：
+> 本节只保留原清单摘要，避免双重维护。每项的编号、选项、推荐、状态（`proposed`/`blocking`/`deferred-post-1.0`）、理由与负责槽位统一记录在 [标准决策记录](standard/DECISIONS.md)。
 
-- Core 的正式文本序列化和二进制编码，包括每条指令的字段和错误值表示。
-- 区域约束的具体记法、接口中的导入与泛化规则，以及调用点区域实例化算法。
-- 递归类型、泛型实例和共享载荷“可共享”判据的完整算法。
-- 部分移动在 CFG 合并和循环中的精确定义，以及是否需要支持整体重新初始化。
-- 外部资源线性句柄进入核心类型的表示方式，以及 `linear` 类别如何与标准库类型绑定。
-- 并发扩展中的捕获环境、原子顺序和任务中止语义。
-- 解释器对不安全访问的报告格式；它只能作为调试辅助，不能成为安全保证。
+这份草案还没有冻结以下细节（历史草案措辞为“验证器实现前必须给出明确选择”；现状与状态以 [DECISIONS.md](standard/DECISIONS.md) 为准）：
 
-下一份规范应把上述待冻结项收敛成验证器可直接实现的形式，并为每条 V 规则配套一组正例和反例。
+- Core 的正式文本序列化和二进制编码，包括每条指令的字段和错误值表示（D-001）。
+- 区域约束的具体记法、接口中的导入与泛化规则，以及调用点区域实例化算法（D-002，`blocking`；COMP-01 / #1）。
+- 递归类型、泛型实例和共享载荷“可共享”判据的完整算法（D-003）。
+- 部分移动在 CFG 合并和循环中的精确定义，以及是否需要支持整体重新初始化（D-004）。
+- 外部资源线性句柄进入核心类型的表示方式，以及 `linear` 类别如何与标准库类型绑定（D-005，`blocking`）。
+- 并发扩展中的捕获环境、原子顺序和任务中止语义（D-006，`blocking`；第 8 节阶段 3 任务/图区域整体建议 `deferred-post-1.0`）。
+- 解释器对不安全访问的报告格式；它只能作为调试辅助，不能成为安全保证（D-007）。
+
+下一份规范应把上述待冻结项收敛成验证器可直接实现的形式，并为每条 V 规则配套一组正例和反例；未闭环的 `blocking` 项在 [DECISIONS.md](standard/DECISIONS.md) 中给出负责槽位。

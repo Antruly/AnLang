@@ -1,5 +1,7 @@
 # AnLang Standard Library Design & Style Guide
 
+> **Normative home and sync baseline:** This document is part of the AnLang language documentation; the authoritative copy lives in the `Antruly/AnLang` repository (normative text is intended to converge under `docs/standard/`). It was synced from `Antruly/AnLangCode@a0b301b` (`docs/STDLIB_DESIGN.md`); `AnLangCode/docs` will later become references or implementation notes (**not yet changed**). Sync date: 2026-12-24.
+
 ## Identity first
 
 The AnLang standard library is written **in AnLang, for AnLang**. External
@@ -38,11 +40,25 @@ We do not port or transliterate code. Every module uses anlang-native idioms:
 - Vector helpers (`u8x16`/`u8x32`, `simd.shuffle_u8`, per-byte logical shifts
   `simd.shr_u8`/`simd.shl_u8`) and bulk buffer primitives
   (`vec.copy_within_u32`, `vec.fill_u32`, `bytes.get_u8`/`set_u8`/`copy_within`/
-  `slice_to_string`/`as_string`/`truncate`/`reserve`) stay explicit; the safe
-  forms remain bounded while `simd.load_str16/32_unchecked` documents its
-  caller-checked contract and emits a single unaligned vector load. Target-
-  specific instruction selection is a backend choice controlled by `--cpu`,
-  never a semantics change.
+  `slice_to_string`/`as_string`/`truncate`/`reserve`/`set_len`/`capacity`/`xor_pattern`/
+  `xor_pattern_unchecked`/`copy_from_str`/`load_u64_le`/`store_u64_le`/`load_u32_le`/
+  `store_u32_le`) stay explicit; the safe
+  forms remain bounded while the caller-checked unchecked forms
+  (`simd.load_str16/32_unchecked`, `str.load_u64_le_unchecked`/`str.load_u32_le_unchecked`/
+  `str.load_u16_le_unchecked`/`str.byte_at_unchecked`/`str.slice_unchecked`,
+  `vec.get_u32_unchecked`/`set_u32_unchecked`/`append_u32_unchecked`/`append_u32_4_unchecked`/
+  `append_u32_5_unchecked`, `str.count_digits8_unchecked`/`str.parse_digits8_unchecked`,
+  `bytes.copy_within_unchecked`/`copy_from_str_unchecked`/
+  `load_u64_le_unchecked`/`store_u64_le_unchecked`/`slice_to_string_unchecked`) document their
+  preconditions (violations are UB on the native backend; the interpreter stays memory-safe)
+  and emit direct pointer loads/stores, SWAR digit scan/pack, or `llvm.memmove` without
+  bounds branches or helper calls. SIMD byte arithmetic (`simd.sub_u8`/`simd.add_u8`,
+  surface `simd.sub_u8_16/32`/`simd.add_u8_16/32`) lowers to a splatted `<N x i8>` add/sub
+  (single `vpsubb`/`vpaddb` with AVX2), and `vec.data_addr_u32`/`bytes.data_addr` expose
+  the buffer base address via a single data-pointer load (0 for invalid handles) for use
+  with the unsafe raw pointer operations documented in `RAW_MEMORY.md`. All new Core
+  primitives register the `alloc` effect. Target-specific instruction selection is a
+  backend choice controlled by `--cpu`, never a semantics change.
 - Document algorithmic complexity and allocation behavior for every public API.
 
 ## Planned stdlib areas (see issues #53–#57)

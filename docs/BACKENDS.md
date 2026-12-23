@@ -1,5 +1,7 @@
 # AnLang Backend Provider Selection
 
+> **Normative home and sync baseline:** This document is part of the AnLang language documentation; the authoritative copy lives in the `Antruly/AnLang` repository (normative text is intended to converge under `docs/standard/`). It was synced from `Antruly/AnLangCode@a0b301b` (`docs/BACKENDS.md`); `AnLangCode/docs` will later become references or implementation notes (**not yet changed**). Sync date: 2026-12-24.
+
 AnLang's upper-level standard-library ABI stays fixed; implementations under it are replaceable.
 
 ## Configuration
@@ -10,15 +12,15 @@ Priority: environment variable > `.anlode/backends.conf` > built-in default.
 | Provider | Env var | Default | Available now | Future/replacement |
 |---|---|---|---|---|
 | json | `ANLANG_JSON_BACKEND` | `native` | `native` (pure AnLang SIMD DOM + validate) | community providers |
-| crypto | `ANLANG_CRYPTO_BACKEND` | `openssl` | `openssl` (dlopen libcrypto), `mbedtls` (vendored subset) | community providers |
+| crypto | `ANLANG_CRYPTO_BACKEND` | `openssl` | `openssl` (dlopen libcrypto), `mbedtls` (vendored subset: SHA/HMAC/PBKDF2/CSPRNG/AES-GCM/ChaCha20-Poly1305, plus bundled RFC 8032 Ed25519 / RFC 7748 X25519 on vendored SHA-512) | community providers |
 | regex | `ANLANG_REGEX_BACKEND` | `posix` | `posix` (POSIX ERE) | pcre2/native |
 | zlib | `ANLANG_ZLIB_BACKEND` | `zlib` | `zlib` (system libz) | miniz/community |
 | tls | `ANLANG_TLS_BACKEND` | `openssl` | reserved | `openssl` / `mbedtls` (next) |
 | map | `ANLANG_MAP_BACKEND` | `native` | `native` (`std.map`, open-addressing hash table) | third-party |
 | set | `ANLANG_SET_BACKEND` | `native` | `native` (`std.set`, open-addressing hash table) | third-party |
 | vec | `ANLANG_VEC_BACKEND` | `native` | `native` (`std.vec`) | community |
-| net | `ANLANG_NET_BACKEND` | `posix` | `posix` (`std.net` TCP + poll) | future async/community |
-| async | `ANLANG_ASYNC_BACKEND` | `epoll` (Linux) | `epoll` platform loop | kqueue / IOCP / io_uring providers |
+| net | `ANLANG_NET_BACKEND` | `posix` | `posix` (`std.net` TCP + poll fallback), `anio` (`std.net` TCP delegated to `std.anio_tcp`/`std.anio_op_tcp` when `net=anio` or `async=anio`; `make net-anio-test`); unknown providers fail explicitly with `EINVAL` | future async/community |
+| async | `ANLANG_ASYNC_BACKEND` | `epoll` (Linux) | `epoll` platform loop; optional `io_uring` provider on Linux; optional `anio` provider backed by the vendored pure-AnLang `std.anio` epoll loop/op model (loop/ready/timer registration via `std.net.fd` and `std.async.timer_fd`, `std.sched` op tokens/deadlines; `make async-anio-test`); `kqueue` (BSD/macOS) and IOCP (Windows) runtime primitives behind compile guards, Linux stub-verified with real-platform paths unverified ([design](https://github.com/Antruly/AnLangCode/blob/a0b301b/docs/OS_BACKENDS.md)) | `kqueue` / IOCP `std.async` providers (still return `ENOSYS` when unavailable) |
 | coro | `ANLANG_CORO_BACKEND` | `native` | `native` stackless state runtime | compiler-lowered coroutine providers |
 
 The `std.backend` module exposes `selected(provider)` and `is(provider, name)` so application
@@ -51,11 +53,11 @@ single implementation.
 Concrete engines sit below that abstraction as replaceable provider adapters:
 
 - JSON: pure AnLang SIMD DOM/iterate validator (`native`)
-- crypto/TLS: `openssl` (runtime dlopen) or vendored `mbedtls` subset
+- crypto/TLS: `openssl` (runtime dlopen) or vendored `mbedtls` subset (TLS/X.509 remains OpenSSL-only)
 - regex: POSIX ERE (`posix`)
 - compression: system `zlib`
-- network: POSIX sockets (`posix`)
-- async readiness: platform-native loop (`epoll` on Linux; future `kqueue`, IOCP, `io_uring`)
+- network: POSIX sockets (`posix` default blocking/poll fallback; `anio` delegates `std.net` TCP to the vendored `std.anio_tcp`/`std.anio_op_tcp` op model with stable op tokens/deadlines, keeping UDP/Unix on the runtime path)
+- async readiness: platform-native loop (`epoll` default on Linux; optional `io_uring` provider on Linux; optional `anio` provider implemented in AnLang over the vendored `std.anio` loop with stable handle tokens and `std.sched` op deadlines; `kqueue` (BSD/macOS) and IOCP (Windows) runtime primitives implemented behind compile guards, Linux stub-verified, real-platform paths not verified; `std.async` providers `kqueue`/`iocp` still return `ENOSYS` when unavailable; see [platform backend design](https://github.com/Antruly/AnLangCode/blob/a0b301b/docs/OS_BACKENDS.md) and [anio migration](https://github.com/Antruly/AnLangCode/blob/a0b301b/docs/ASYNC_ANIO_MIGRATION.md))
 - containers: `map`/`set`/`vec` native AnLang implementations, replaceable later
 
 Upper AnLang code only sees the abstraction layer; providers can be swapped via
@@ -66,3 +68,5 @@ sizes, sanitizer/dual-backend tests).
 ## Conformance gate
 
 Run `make provider-test` to execute all provider smoke tests plus malformed-config/unknown-provider fallback checks. CI runs this gate with sanitizer/C17/mcp/sync suites.
+
+Run `make provider-conformance-test` for the async/net/OS conformance, security/fuzz-lite and performance sanity gate (handle lifecycle, level-triggered readiness, EAGAIN/short IO/partial writes, timeouts, multiple loops, cross-thread wakeup, malformed handles/indices/lengths/buffers, fixed-seed differential and bounded micro-workload thresholds). The provider x capability matrix, known gaps and security notes live in [CONFORMANCE.md](https://github.com/Antruly/AnLangCode/blob/a0b301b/docs/CONFORMANCE.md).

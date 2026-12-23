@@ -1,0 +1,108 @@
+# AnLang 语言标准 v1.0 — 规范目录（草案）
+
+- 状态：**draft（未冻结，尚未发布）**
+- 规范归口：`Antruly/AnLang`（本仓库）；规范正文计划收敛至 `docs/standard/`
+- 同步基线：`Antruly/AnLangCode@a0b301b`（`docs/` 下同步文档的来源，见 [§5](#5-同步来源与基线)
+- 决策记录：[docs/standard/DECISIONS.md](standard/DECISIONS.md)
+- 版本、兼容与 RFC 流程：[docs/standard/VERSIONING.md](standard/VERSIONING.md)
+- 上游：#22（Phase 1 / STD-00）、#23（子 issue）
+- 草案日期：2026-12-24
+
+> 本文是 v1.0 的目录页与规范地图，不是已经冻结的标准。当前仍有 `blocking` 决策和大量未实现
+> 能力；未实现能力只能写作 `reserved/rejected` 或 `deferred-post-1.0`，不得在规范正文中写成可用。
+
+## 1. 规范归口与规范性分类
+
+标准正文统一归口到 **`Antruly/AnLang`** 仓库，计划在 `docs/standard/v1.0/NN-*.md` 按章收敛。
+`AnLangCode/docs` 目前仍是大量实现文档和证据的来源；后续在单独槽位降为引用/实现注记。
+**本次没有修改 AnLangCode，也没有声称 AnLangCode 已经改造。**
+
+本仓库 `docs/` 下文档的规范性分类如下：
+
+| 文档 | 当前分类 | 当前状态 | 来源 | 说明 |
+|---|---|---|---|---|
+| [ANL_FORMAT.md](ANL_FORMAT.md) | 规范性草案 | 工作草案 0.1（未冻结） | `AnLangCode@a0b301b` | `.anl` 源语言格式与可用子集 |
+| [CORE_IR.md](CORE_IR.md) | 规范性草案 | 工作草案 0.1（未冻结） | `AnLangCode@a0b301b` | Core IR、语义模型与验证义务；待冻结项见 [DECISIONS.md](standard/DECISIONS.md) |
+| [CORE_TEXT.md](CORE_TEXT.md) | 规范性草案 | 规范草案 1（未冻结） | `AnLangCode@a0b301b` | Core IR 测试文本格式 `.anlir`；二进制编码未冻结（D-001） |
+| [MEMORY.md](MEMORY.md) | 非规范实现注记 | v0.1 | `AnLangCode@a0b301b` | 字符串/运行时内存策略，不是语言操作语义 |
+| [BACKENDS.md](BACKENDS.md) | 非规范实现注记 | 实现事实 | `AnLangCode@a0b301b` | provider 选择与可替换实现；可替换性是标准库契约的一部分 |
+| [STDLIB_DESIGN.md](STDLIB_DESIGN.md) | 非规范设计/风格指南 | 实现事实 | `AnLangCode@a0b301b` | 标准库设计原则；标准库 API 是独立版本化规范（D-020） |
+| [AI_TOOLING.md](AI_TOOLING.md) | 非规范工具说明 | 实现事实 | `AnLangCode@a0b301b` | Skill/MCP/验证入口，不是语言规范 |
+| [STDLIB.md](STDLIB.md) | 独立版本化标准库规范（引用） | 0.2.0 | 本仓库 | 标准正文引用其契约/符合性，不把 69 模块 API 全文并入 1.0 正文（D-020） |
+
+尚未迁入本仓库、仍位于 `AnLangCode@a0b301b/docs/` 的规范来源包括（不限于）：`VALIDATOR.md`、
+`MODULES.md`、`GENERICS.md`、`TRAITS.md`、`TRAITS_GAT.md`、`TRAITS_OBJECTS.md`、`CONCURRENCY.md`、
+`COROUTINES.md`、`C_FFI.md`、`ANLBIND_FORMAT.md`、`TARGET_ABI.md`、`DUAL_ABI.md`、`RAW_MEMORY.md`、
+`DIAGNOSTICS.md`、`LLVM_BACKEND.md`、`CLOSURES.md`、`OS_BACKENDS.md` 等。同步后的文档中指向这些文件的
+相对链接已改为指向
+`https://github.com/Antruly/AnLangCode/blob/a0b301b/docs/<文件>`，待后续槽位迁移后再改回本仓库相对链接。
+
+## 2. v1.0 草案章节结构（建议）
+
+以下为建议章节与缺口；各章在正文落地前保持 `placeholder` 或引用现有草案，不冒充已冻结。
+
+| # | 章节 | 当前来源 | 状态 | 主要缺口 / 关联决策 |
+|---|---|---|---|---|
+| 0 | 规范用语、符合性定义、术语 | 新写 | placeholder | 无 conformance/Tier 定义；`LANGUAGE_COMPLETION` 是实现审计不是规范 |
+| 1 | 词法与源格式（含语法糖收口） | `ANL_FORMAT.md` + `CORE_TEXT.md` | draft | 无形式语法/EBNF；`fmt` 规范格式未定义为标准 |
+| 2 | 类型与 effect | `CORE_IR.md` §1.3/§2 + `ANL_FORMAT.md` | draft | i128 保留拒绝（D-013）；隐式 SIMD/bytes 内建类型；trait/dyn 布局（D-011） |
+| 3 | 所有权 / region / 借用 / 线性资源 | `CORE_IR.md` §1–5 + `VALIDATOR.md`（AnLangCode） | draft | 区域记法（D-002）、部分移动（D-004）、线性句柄（D-005）、buffer 贷款 |
+| 4 | Core IR 与降级表 | `CORE_IR.md` + `CORE_TEXT.md` + 各特性文档 | draft | 文本/二进制编码（D-001）、递归/shared 判据（D-003）、每种语法糖 lowering 表 |
+| 5 | 模块 / 包 / 清单 | `MODULES.md`（AnLangCode）+ `ANL_FORMAT.md` §7 | draft | 64/32/1024 上限（D-012）、锁文件/registry 范围（D-016） |
+| 6 | 泛型 / trait / 对象 / 方法值 | `GENERICS.md` / `TRAITS*.md`（AnLangCode） | draft | 跨模块公开泛型、8E 契约（D-011）、vtable ABI 版本 |
+| 7 | 并发 / 异步 / 协程 | `CONCURRENCY.md` / `COROUTINES.md` / `BACKENDS.md` | draft | 取消/超时、任务语义与阶段 3 模型（D-006）、协程子集（D-010）、平台 provider |
+| 8 | C ABI / FFI / 原生 ABI / raw | `C_FFI.md` / `ANLBIND_FORMAT.md` / `TARGET_ABI.md` / `DUAL_ABI.md` / `RAW_MEMORY.md` | draft | 非 x86-64、回调上限、`.anl.so` 承诺（D-015）、Linux x86-64 子集（D-014） |
+| 9 | 诊断 / CLI / 退出码 | `DIAGNOSTICS.md`（AnLangCode）+ `ANL_FORMAT.md` §0 | draft | CLI 契约集中化、trap 格式、`--json` schema（D-017） |
+| 10 | 标准库契约 | `STDLIB_DESIGN.md` + `STDLIB.md` | draft | provider conformance、独立版本策略、模块计数（D-020） |
+| 11 | 版本 / edition / 兼容 / 弃用 / RFC | [standard/VERSIONING.md](standard/VERSIONING.md) | draft | 本次新增草案，待确认 |
+| 12 | 实现符合性 / 测试套件 / Tier | 新写 + `LANGUAGE_COMPLETION.md` / `RELEASE_READINESS.md`（AnLangCode） | placeholder | 无 Tier 定义、无规范测试套件；依赖平台证据槽位（BA-016/BA-017） |
+
+## 3. 状态与范围约定
+
+- **规范状态**：`draft`（草案，可变更）、`placeholder`（仅有标题/缺口）、`frozen-candidate` / `frozen`
+  （后续 M4 才可能使用）。当前 `STANDARD_1.0.md` 为 `draft`。
+- **决策状态**见 [DECISIONS.md](standard/DECISIONS.md)：`proposed`（已有推荐但未冻结，含需维护者/用户确认的
+  5 项）、`blocking`（未闭环前阻塞对应章节冻结）、`deferred-post-1.0`（明确推迟到 1.0 之后）。
+- **保留与拒绝**：v1.0 允许把尚未实现的能力写为 `reserved/rejected`（D-019），例如闭包（D-008）、
+  可变全局（D-009）、i128/u128（D-013）；不得写成已接受语法或可用功能。
+- **`.anl.so`**：按 本轮评估方向列为实验性扩展，不纳入 1.0 发布承诺（D-015，状态 `proposed`）。
+- **模块上限**：标准写最小保证并把 64/32/1024 当前上限列为实现限制，若后续 `COMP-02` 移除硬上限再更新（D-012）。
+- **标准库**：独立版本化的标准库规范；标准正文引用其契约与符合性，不冻结 `STDLIB.md` 全文（D-020）。
+
+## 4. 已知矛盾、基线与待办
+
+- **i128/u128（已在本仓库修正）**：同步基线中 `ANL_FORMAT.md` §1 原以 `E_UNSUPPORTED` 拒绝，但 §7 当时仍写
+  “仅能被解析/检查接受”。本次已将 §7 改为统一的 parser/checker 拒绝语义（见 `ANL_FORMAT.md` §7 与 D-013）。
+  其他文档中“已拒绝”的表述与之一致。
+- **方法值阶段状态（已在本仓库修正）**：`ANL_FORMAT.md` 原有两处写“`(method ...)` 在阶段 8D 实现前拒绝”，
+  与文档后文、`STDLIB.md` 以及方案报告记载的“阶段 8D 已实现”矛盾；本次改为阶段 8D 已实现，ABI/跨模块
+  契约仍待 8E 与 LANG-04（D-011）。`AI_TOOLING.md` 中阶段 8C 门禁对该旧拒绝文本的描述属于历史门禁记录，未改动。
+- **模块数不一致（未在 AnLangCode 修正，待后续槽位）**：本仓库 `lib/std/*.anl` 实测 **69** 个模块；
+  `README.md`、`README.zh-CN.md` 与 `docs/STDLIB.md` 写 69；但 `AnLangCode@a0b301b` 的
+  `docs/RELEASE_READINESS.md` 第 26 行仍写 **68** 个模块。本槽位未同步/修改该文件，记录实际值与待办，
+  不虚构已修正；后续由 AnLangCode 文档槽位对齐。
+- **CI 状态不一致（未验证，不声称通过）**：本仓库 `README.md` / `README.zh-CN.md` 描述 CI 分两条门禁
+  （文档/布局检查与编译器+标准库测试）；但 `AnLangCode@a0b301b` 的 `docs/RELEASE_READINESS.md` 记录
+  `Antruly/AnLang` 的 ubuntu docs job failed、macOS/Windows job 不存在，且 `CI-ANLANG-*` 多为 failed
+  （`BA-016`）。本槽位**没有重跑 CI**，也不把 README 的流程描述当作绿色结果；实际状态待 `BA-016`
+  刷新真实 runner 证据后再更新规范与 README。
+- **同步基线 pin 未核对**：`AnLangCode` 子模块 pin 为 `d12027d`，本仓库 `main` 基线为 `565836e`，本槽位
+  同步来源为 `AnLangCode@a0b301b`；未核对 `565836e` 是否为 `d12027d` 的祖先，记为 `D-021`（`blocking`，
+  负责槽位：标准归口/子模块维护）。
+- **文档迁移不完整**：仅同步了 brief 列出的 7 份文档；其余实现/规范文档仍留在 `AnLangCode/docs`，
+  需后续槽位迁移并把同名双副本降为引用；当前未加跨仓库 drift 检查。
+
+## 5. 同步来源与基线
+
+本仓库本次同步的文档来自 `Antruly/AnLangCode` 只读快照的当前 main：`a0b301b`
+（`a0b301ba077fe772acff99491a5c809188c939ca`）的 `docs/`：
+
+- `ANL_FORMAT.md`、`CORE_IR.md`、`CORE_TEXT.md`、`MEMORY.md`、`AI_TOOLING.md`、`BACKENDS.md`、
+  `STDLIB_DESIGN.md`。
+
+每份同步文档顶部已加入“规范归口与同步基线”注记：规范正文归口 `Antruly/AnLang`，同步自
+`AnLangCode@a0b301b`，`AnLangCode/docs` 后续改为引用/实现注记（**尚未改造**）。`STDLIB.md` 与
+`AnLangCode@a0b301b/docs/STDLIB.md` 在本次基线中逐字节一致，未重写。
+
+后续槽位需要完成：把 `AnLangCode/docs` 改为引用/实现注记并加 drift 检查；迁移其余规范文档；
+将本章节大纲落成 `docs/standard/v1.0/NN-*.md` 正文；按 D-021 核对子模块 pin。
