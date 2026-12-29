@@ -39,7 +39,7 @@
 
 ## 2. v1.0 草案章节结构（建议）
 
-以下为建议章节与缺口；各章在正文落地前保持 `placeholder` 或引用现有草案，不冒充已冻结。M3a 已落地第 1、2、9 章草案（见下表链接），其余章节仍按现有来源引用或保持 `placeholder`。
+以下为建议章节与缺口；各章在正文落地前保持 `placeholder` 或引用现有草案，不冒充已冻结。M3a/M3b 已落地第 1、2、3、4、9 章草案（见下表链接），其余章节仍按现有来源引用或保持 `placeholder`。
 
 | # | 章节 | 当前来源 | 状态 | 主要缺口 / 关联决策 |
 |---|---|---|---|---|
@@ -47,7 +47,7 @@
 | 1 | [词法与源格式](standard/v1.0/01-syntax.md)（含语法糖收口） | `ANL_FORMAT.md` + `CORE_TEXT.md` + 新写 | draft（M3a 草案） | 无形式语法/EBNF；`fmt` 规范格式未定义为标准；闭包 S1 仅实验证据未入标准（D-008） |
 | 2 | [类型与 effect](standard/v1.0/02-types-effects.md) | `CORE_IR.md` §1.3/§2 + `ANL_FORMAT.md` + 新写 | draft（M3a 草案） | i128 保留拒绝（D-013）；隐式 SIMD/bytes 内建类型；trait/dyn 布局（D-011）；线性句柄（D-005）；`string` 类型缺口 |
 | 3 | [所有权 / region / 借用 / 线性资源](standard/v1.0/03-ownership-regions.md) | `CORE_IR.md` §1–5 + `VALIDATOR.md`（`AnLangCode@becce23`）+ 新写 | draft（M3b 草案） | 区域记法/实例化算法（D-002 `blocking`）、部分移动 CFG/重初始化（D-004 `proposed`）、线性句柄（D-005 `blocking`）、buffer 贷款、并发任务/图区域（D-006 `blocking`） |
-| 4 | Core IR 与降级表 | `CORE_IR.md` + `CORE_TEXT.md` + 各特性文档 | draft | 文本/二进制编码（D-001）、递归/shared 判据（D-003）、每种语法糖 lowering 表 |
+| 4 | [Core IR 与降级表](standard/v1.0/04-core-ir-validation.md) | `CORE_IR.md` + `CORE_TEXT.md` + `VALIDATOR.md`（`AnLangCode@becce23`）+ 新写 | draft（M3b 草案） | 文本/二进制编码（D-001 `proposed`）、递归/shared 判据（D-003 `proposed`）、区域记法/实例化算法（D-002 `blocking`）、部分移动（D-004 `proposed`）、线性句柄（D-005 `blocking`）、并发任务/图区域（D-006 `blocking`）、trap/诊断附录（D-017 `proposed`）、EBNF 缺口 |
 | 5 | 模块 / 包 / 清单 | `MODULES.md`（AnLangCode）+ `ANL_FORMAT.md` §7 | draft | 64/32/1024 上限（D-012）、锁文件/registry 范围（D-016） |
 | 6 | 泛型 / trait / 对象 / 方法值 | `GENERICS.md` / `TRAITS*.md`（AnLangCode） | draft | 跨模块公开泛型、8E 契约（D-011）、vtable ABI 版本 |
 | 7 | 并发 / 异步 / 协程 | `CONCURRENCY.md` / `COROUTINES.md` / `BACKENDS.md` | draft | 取消/超时、任务语义与阶段 3 模型（D-006）、协程子集（D-010）、平台 provider |
@@ -96,6 +96,8 @@
   `E_INDEX_UNPROVEN` 为无发射点保留码）；差异与待办见 [09-diagnostics-cli.md](standard/v1.0/09-diagnostics-cli.md)。
 - **M3a 草案证据基线**：第 1、2、9 章的实现/测试证据引用 `AnLangCode@c1fe183` 快照，与同步文档基线
   `AnLangCode@a0b301b` 不同；未在本槽位重跑 AnLangCode 测试，待 D-021 核对。
+- **M3b 草案证据基线**：第 3、4 章的实现/测试证据引用 `AnLangCode@becce23` 快照，与同步文档基线
+  `AnLangCode@a0b301b` 不同；未在本槽位重跑/构建 AnLangCode 测试，待 D-021 核对。
 
 ## 5. 同步来源与基线
 
