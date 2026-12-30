@@ -58,7 +58,7 @@ Tier 是**符合性声明目标**，不是当前已通过的事实；任何 Tier
 |---|---|---|---|
 | **S1 语言前端与静态语义** | 第 1–6、9 章：`.anl`/`.anlir` 解析与降级、类型/effect、所有权/region/借用、trait/泛型/方法值、模块/接口、诊断码与负例 | 正例/负例均双后端；诊断码与结构稳定；确定性 `.anlir`/接口输出；已知拒绝项稳定拒绝 | `LANGUAGE_COMPLETION.md` 能力矩阵；AnLangCode 的 `make test`、`language-completion-test`、`traits*`/`generics*`、`region-parity-test`、`slice-bounds-test`、`i128-test`、`diagnostics-catalog-test` 等（快照引用，未在本槽位重跑） |
 | **S2 后端一致性与内存安全** | 解释器 vs LLVM 原生逐行输出、确定性 IR、trap 确定性、sanitizer 无报错 | 双后端对拍；ASan/LSan/UBSan；固定种子/确定性输出 | AnLangCode `make consistency-test`、`make sanitize`、各 smoke 的 ASan/LSan 预载与 sanitized 编译器检查；快照 `RELEASE_READINESS.md`：`CI-CODE-SANITIZERS` `passed`，`CI-ANLANG-SANITIZERS` `failed` |
-| **S3 标准库** | 第 10 章契约：69 模块存在与 `STDLIB.md` 覆盖、公开 API/effects/错误边界、双后端行为、安全/负例、provider 边界、unsafe 原语前提 | 每模块 smoke（解释器+原生）、sanitizer、契约/证据仪表盘一致性、文档覆盖检查 | 本仓库 CI docs job 校验 `lib/std/*.anl` 与 `STDLIB.md` 覆盖及文档链接；AnLangCode `make stdlib-evidence-test`、`docs/evidence/STDLIB_EVIDENCE.md`（69 模块，Linux x86_64；存在未验证项与口径冲突，见 §5） |
+| **S3 标准库** | 第 10 章契约：70 模块存在与 `STDLIB.md` 覆盖、公开 API/effects/错误边界、双后端行为、安全/负例、provider 边界、unsafe 原语前提 | 每模块 smoke（解释器+原生）、sanitizer、契约/证据仪表盘一致性、文档覆盖检查 | 本仓库 CI docs job 校验 `lib/std/*.anl` 与 `STDLIB.md` 覆盖及文档链接；AnLangCode `make stdlib-evidence-test`、`docs/evidence/STDLIB_EVIDENCE.md`（`6b8f2fa` 历史快照 69 模块，当前实现 70；Linux x86_64；存在未验证项与口径冲突，见 §5） |
 | **S4 provider 一致性/安全** | `std.backend` 选择优先级、显式失败（`EINVAL`/`ENOSYS`、禁止静默回退）、句柄生命周期、取消/超时、就绪语义、短 IO、安全负例与 fuzz-lite 差分 | 能力矩阵逐格状态；ASan/LSan；固定种子差分；显式 skip 记录 | [CONFORMANCE.md](https://github.com/Antruly/AnLangCode/blob/6b8f2fa/docs/CONFORMANCE.md) 矩阵；AnLangCode `make provider-test`、`make provider-conformance-test`、`make async-anio-test`、`make net-anio-test` 等（Linux 本地证据，未在本槽位重跑） |
 | **S5 FFI / C ABI / 原生 ABI** | D-014 的 Linux x86-64 SysV 子集：按值聚合/联合体/嵌套、变参、回调上限（最多 16 个参数）、负例拒绝（函数值/trait 对象不得跨越 C ABI 签名）；离线 `bindgen` 首切片（标量/`void`/单层指针含 `void*`/C 字符串；拒绝 struct/union/enum/typedef/回调/数组/变参）；`.anlbind`/`.anl.so` 仅记录实验边界 | 正例双后端、ABI 布局/调用一致性、负例诊断、跨语言回调用例、bindgen 生成与拒绝路径 | AnLangCode `ffi-test`、`ffi-aggregate-test`、`ffi-multi-callback-test`、`ffi-union-varargs-test`、`bindgen-test`、`c-abi-test`、`dual-abi` 相关门禁（快照证据；非 Linux x86-64 未验证） |
 | **S6 性能与资源 sanity** | 非语义正确性的性能门禁：provider 病态回归 sanity、确定性校验和；标准库/协议性能基线单独报告 | 固定大小工作负载、精确 checksum、宽松真回归阈值、超时失败；基准结果与未达项如实保留 | AnLangCode `provider-perf_smoke.py`（3 s 级病态回归上限，非 microbenchmark SLA）；本仓库 [STDLIB_BENCHMARKS.md](../../STDLIB_BENCHMARKS.md)（2026-12-23，非最终 main 统一验收，含 `fail`/`partial`） |
@@ -75,7 +75,7 @@ Tier 是**符合性声明目标**，不是当前已通过的事实；任何 Tier
 
 ### 4.2 标准库
 
-- 验证 S3：69 模块均存在于 `lib/std/*.anl` 且被 `STDLIB.md` 覆盖；模块公开 API/effects/错误边界符合第 10 章；每个模块有双后端测试与安全/负例（或明确记录未证明项）；文档与实现通过 AnLangCode `make sync-test`（新增模块/函数须同时带测试、`STDLIB.md` 条目与契约变化时的设计文档）。
+- 验证 S3：70 模块均存在于 `lib/std/*.anl` 且被 `STDLIB.md` 覆盖；模块公开 API/effects/错误边界符合第 10 章；每个模块有双后端测试与安全/负例（或明确记录未证明项）；文档与实现通过 AnLangCode `make sync-test`（新增模块/函数须同时带测试、`STDLIB.md` 条目与契约变化时的设计文档）。
 - 提供者与 unsafe 边界：provider 选择/能力矩阵验证按 S4；标准库安全 API 与 `*_unchecked`/rawptr 的 `unsafe` 边界分别有测试；`std.anio*`/QUIC/WebSocket 等准入待 D-020/D-019 决定（见 [第 10 章](10-stdlib-contract.md) §7）。
 - 证据仪表盘（`STDLIB_EVIDENCE.md`）的 fresh/logged 标记、真实 commit 列与未证明项必须如实；历史 marker 不能冒充本轮 fresh PASS。
 
@@ -103,8 +103,8 @@ Tier 是**符合性声明目标**，不是当前已通过的事实；任何 Tier
 |---|---|---|
 | CI 矩阵（`RELEASE_READINESS.md`，状态日期 2026-12-23） | `CI-CODE-UBUNTU`、`CI-CODE-MACOS`、`CI-CODE-WINDOWS`、`CI-ANLANG-UBUNTU`、`CI-ANLANG-MACOS`、`CI-ANLANG-WINDOWS`、`CI-ANLANG-SANITIZERS` 均为 `failed`；`CI-CODE-SANITIZERS` 为 `passed`；仅 Ubuntu runner 存在，macOS/Windows job 不存在 | `BA-016` 修复并刷新真实 runner 证据；不得用本地模拟日志替代 |
 | Windows 当前基线 | `WIN-VERIFY-001` 为 `unverified`：当前 rebase 基线未在 Windows 10 VM 复跑，宿主缺 MinGW-w64；打包脚本/历史 VM 证据（`PKG-003`、`EVD-WIN-001`）为 `passed` | `BA-017` 补齐当前基线 VM 复跑证据 |
-| 标准库证据仪表盘（`STDLIB_EVIDENCE.md` 快照） | 69 模块、Linux x86_64、`anlang` 基线 `d12027d`；CI 远端在生成时未运行；§7 将 trait objects 8D/8E 记为“进行中/未实现”，但 `STDLIB.md` 记 8D/8E 已实现并有门禁（口径冲突）；2026-12-22 `make tls-handshake-test` 本地失败已记入 backlog | 刷新仪表盘并统一 trait objects 口径；不得声称全绿 |
-| 模块计数口径 | 本仓库 `lib/std/*.anl`=69、`STDLIB.md`=69、`STDLIB_EVIDENCE.md`=69；`RELEASE_READINESS.md` 仍写 68 模块 | 发布前在 AnLangCode 文档槽位对齐 |
+| 标准库证据仪表盘（`STDLIB_EVIDENCE.md` 历史快照） | `6b8f2fa` 快照记录 69 模块（当前实现 70）、Linux x86_64、`anlang` 基线 `d12027d`；CI 远端在生成时未运行；§7 将 trait objects 8D/8E 记为“进行中/未实现”，但 `STDLIB.md` 记 8D/8E 已实现并有门禁（口径冲突）；2026-12-22 `make tls-handshake-test` 本地失败已记入 backlog | 刷新仪表盘并统一 trait objects 口径；不得声称全绿 |
+| 模块计数口径 | 本仓库 `lib/std/*.anl`=70、`STDLIB.md`=70（`b9bac68` 新增 `std.strvec`）；历史快照 `STDLIB_EVIDENCE.md`=69、`RELEASE_READINESS.md`=68 | 发布前在 AnLangCode 文档槽位对齐 |
 | 平台 provider 真实路径 | `kqueue`/macOS/BSD 真实路径、IOCP/Windows 真实路径未验证；Linux 仅 `ENOSYS` 桩与 compile guard；`std.async` `kqueue`/`iocp` provider 返回 `ENOSYS` | 无目标平台 runner 前保持 `UNVERIFIED`/`EXPECTED ENOSYS` |
 | 安全加固已知缺口 | `CONFORMANCE.md` §3：原生后端直接传入任意伪造正数 `bytes.*` 句柄不是受支持输入，仍是 hardening gap（`std.os` 零拷贝边界与解释器已校验） | 保持文档如实记录，后续硬化并加测试 |
 | 语言 open issues 与缺口 | `LANGUAGE_COMPLETION.md` 记录 #1/#2/#4/#109 OPEN；Windows MinGW 交叉链接 skip；kqueue/BSD 未验证；blocking/proposed 决策未闭环（[VERSIONING.md](../VERSIONING.md) §5 当前状态） | 纳入 #22 硬门禁与对应负责槽位，闭环后再更新本章 |
@@ -117,7 +117,7 @@ Tier 是**符合性声明目标**，不是当前已通过的事实；任何 Tier
 
 1. 所有 `blocking` 决策清零或明确转 `deferred-post-1.0` 并在标准正文标注；需确认的 `proposed` 项（D-012、D-015、D-018、D-019、D-020）获维护者/用户确认。
 2. 第 0–12 章正文落地，未实现能力仅以 `reserved/rejected` 或 `deferred-post-1.0` 出现；Tier 定义与规范测试套件冻结为可机器校验清单。
-3. 真实 runner 证据补齐（尤其 `BA-016`/`BA-017` 与 AnLang 仓库 CI），并修正模块计数 68/69 等口径差异；同步基线 pin 按 D-021 核对。
+3. 真实 runner 证据补齐（尤其 `BA-016`/`BA-017` 与 AnLang 仓库 CI），并修正模块计数 68/69 历史口径差异（当前实现 70）；同步基线 pin 按 D-021 核对。
 4. 本仓库 `docs/` 链接检查、`git diff --check` 与涉及实现/标准库时的 AnLangCode `make sync-test` 及 #22 要求门禁通过，并记录实际命令与结果；未运行的检查标 `not verified`。
 
 **当前结论**：本章为 draft；尚无已冻结的符合性测试套件，也无任何平台被宣告达成 Tier 1。现有快照审计存在 `failed`/`unverified` 项，**不得声称全部通过**。

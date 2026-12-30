@@ -28,7 +28,7 @@
 | [BACKENDS.md](BACKENDS.md) | 非规范实现注记 | 实现事实 | `AnLangCode@a0b301b` | provider 选择与可替换实现；可替换性是标准库契约的一部分 |
 | [STDLIB_DESIGN.md](STDLIB_DESIGN.md) | 非规范设计/风格指南 | 实现事实 | `AnLangCode@a0b301b` | 标准库设计原则；标准库 API 是独立版本化规范（D-020） |
 | [AI_TOOLING.md](AI_TOOLING.md) | 非规范工具说明 | 实现事实 | `AnLangCode@a0b301b` | Skill/MCP/验证入口，不是语言规范 |
-| [STDLIB.md](STDLIB.md) | 独立版本化标准库规范（引用） | 0.2.0 | 本仓库 | 标准正文引用其契约/符合性，不把 69 模块 API 全文并入 1.0 正文（D-020） |
+| [STDLIB.md](STDLIB.md) | 独立版本化标准库规范（引用） | 0.2.0 | 本仓库 | 标准正文引用其契约/符合性，不把 70 模块 API 全文并入 1.0 正文（D-020） |
 
 尚未迁入本仓库、仍位于 `AnLangCode@a0b301b/docs/` 的规范来源包括（不限于）：`VALIDATOR.md`、
 `MODULES.md`、`GENERICS.md`、`TRAITS.md`、`TRAITS_GAT.md`、`TRAITS_OBJECTS.md`、`CONCURRENCY.md`、
@@ -53,7 +53,7 @@
 | 7 | [并发 / 异步 / 协程](standard/v1.0/07-concurrency.md) | `CONCURRENCY.md` / `COROUTINES.md` / `BACKENDS.md` + 新写 | draft（M3d 草案） | 取消/超时、任务语义与阶段 3 模型（D-006 `blocking`）、协程子集（D-010 `proposed`）、平台 provider、`sync.raw_*` 文档口径差异 |
 | 8 | [C ABI / FFI / 原生 ABI / raw](standard/v1.0/08-ffi-abi.md) | `C_FFI.md` / `ANLBIND_FORMAT.md` / `TARGET_ABI.md` / `DUAL_ABI.md` / `RAW_MEMORY.md` + 新写 | draft（M3d 草案） | 非 x86-64、回调上限、`.anl.so` 承诺（D-015 `proposed`）、Linux x86-64 子集（D-014 `blocking`）、bindgen 离线首切片（标量/单层指针/void*/C 字符串）与文档口径差异 |
 | 9 | [诊断 / CLI / 退出码](standard/v1.0/09-diagnostics-cli.md) | `DIAGNOSTICS.md`（AnLangCode）+ `ANL_FORMAT.md` §0 + 新写 | draft（M3a 草案） | CLI 契约集中化、trap 格式、`--json` schema（D-017）；`DIAGNOSTICS.md` 33 码 vs `CORE_IR.md` §6 22 码未同步 |
-| 10 | [标准库契约](standard/v1.0/10-stdlib-contract.md) | `STDLIB.md` + `STDLIB_DESIGN.md` + `BACKENDS.md` + 新写 | draft（M3e 草案） | provider conformance、独立版本策略、模块准入与待决策（D-020/D-019）、线性句柄（D-005）、模块计数 68/69 |
+| 10 | [标准库契约](standard/v1.0/10-stdlib-contract.md) | `STDLIB.md` + `STDLIB_DESIGN.md` + `BACKENDS.md` + 新写 | draft（M3e 草案） | provider conformance、独立版本策略、模块准入与待决策（D-020/D-019）、线性句柄（D-005）、模块计数 70（历史口径 68/69 待对齐） |
 | 11 | 版本 / edition / 兼容 / 弃用 / RFC | [standard/VERSIONING.md](standard/VERSIONING.md) | draft | 本次新增草案，待确认 |
 | 12 | [实现符合性 / 测试套件 / Tier](standard/v1.0/12-conformance-suite.md) | 新写 + `LANGUAGE_COMPLETION.md` / `RELEASE_READINESS.md` / `CONFORMANCE.md`（`AnLangCode@6b8f2fa`） | draft（M3e 草案） | Tier 定义未冻结、无冻结规范测试套件；CI/平台证据为 `failed`/`unverified`（BA-016/BA-017）、D-021 基线 |
 
@@ -77,10 +77,11 @@
 - **方法值阶段状态（已在本仓库修正）**：`ANL_FORMAT.md` 原有两处写“`(method ...)` 在阶段 8D 实现前拒绝”，
   与文档后文、`STDLIB.md` 以及方案报告记载的“阶段 8D 已实现”矛盾；本次改为阶段 8D 已实现，ABI/跨模块
   契约仍待 8E 与 LANG-04（D-011）。`AI_TOOLING.md` 中阶段 8C 门禁对该旧拒绝文本的描述属于历史门禁记录，未改动。
-- **模块数不一致（未在 AnLangCode 修正，待后续槽位）**：本仓库 `lib/std/*.anl` 实测 **69** 个模块；
-  `README.md`、`README.zh-CN.md` 与 `docs/STDLIB.md` 写 69；但 `AnLangCode@a0b301b` 的
-  `docs/RELEASE_READINESS.md` 第 26 行仍写 **68** 个模块。本槽位未同步/修改该文件，记录实际值与待办，
-  不虚构已修正；后续由 AnLangCode 文档槽位对齐。
+- **模块计数（已按 `b9bac68` 更新为 70）**：本仓库 `lib/std/*.anl` 实测 **70** 个模块（`b9bac68` 新增
+  `std.strvec`，计数 69→70）；`README.md`、`README.zh-CN.md` 与 `docs/STDLIB.md` 写 70。历史快照
+  `AnLangCode@a0b301b` 的 `docs/RELEASE_READINESS.md` 第 26 行仍写 **68** 个模块，`STDLIB_EVIDENCE.md`
+  快照写 69；本槽位未核对/修改 `AnLangCode@332a0ef` 对应文件，记录实际值与待办，后续由 AnLangCode
+  文档槽位对齐。
 - **CI 状态不一致（未验证，不声称通过）**：本仓库 `README.md` / `README.zh-CN.md` 描述 CI 分两条门禁
   （文档/布局检查与编译器+标准库测试）；但 `AnLangCode@a0b301b` 的 `docs/RELEASE_READINESS.md` 记录
   `Antruly/AnLang` 的 ubuntu docs job failed、macOS/Windows job 不存在，且 `CI-ANLANG-*` 多为 failed
@@ -100,12 +101,14 @@
   `AnLangCode@a0b301b` 不同；未在本槽位重跑/构建 AnLangCode 测试，待 D-021 核对。
 - **M3d 草案证据基线**：第 7、8 章的实现/测试证据引用 `AnLangCode@c0ec17c` 快照，与同步文档基线
   `AnLangCode@a0b301b` 不同；未在本槽位重跑/构建 AnLangCode 测试，待 D-021 核对。
-- **M3e 草案证据基线**：第 10、12 章引用 `AnLangCode@6b8f2fa` 只读快照的审计/符合性文档，与同步文档基线
-  `AnLangCode@a0b301b` 不同；未在本槽位重跑 AnLangCode 测试或 CI，所有实现/测试状态为引用证据（`not verified`），待 D-021 核对。
+- **M3e 草案证据基线**：第 12 章引用 `AnLangCode@6b8f2fa` 只读快照的审计/符合性文档；第 10 章 M4a 已更新为
+  `AnLangCode@332a0ef`（子模块 `b9bac68`）的 stdlib API 事实，仍与同步文档基线 `AnLangCode@a0b301b` 不同；未在本槽位重跑
+  AnLangCode 测试或 CI，所有实现/测试状态为引用证据（`not verified`），待 D-021 核对。
 - **目录/状态一致性审计（M3f，2026-12-30）**：对 `STANDARD_1.0.md`、`DECISIONS.md`、`VERSIONING.md` 与 `v1.0/*.md` 做最小审计——685 个本地相对链接全部可解析（0 失败）；各章均为 `status: draft` 且与总览一致；正文引用的 D-001–D-021 均存在于 `DECISIONS.md`；`blocking`（D-002/D-005/D-006/D-008/D-011/D-014/D-016/D-021）与需确认的 5 项 `proposed`（D-012/D-015/D-018/D-019/D-020）在 `VERSIONING.md` §5 与 `DECISIONS.md` 口径一致；模块计数 68/69、诊断码 33 vs 22、CI `failed`/`unverified` 均按“未修正/未验证”记录，未发现互相矛盾的通过声明。新增第 0 章后已将第 12 章适用章节范围由“第 1–10 章/第 1–12 章”最小修正为“第 0–10 章/第 0–12 章”；其余语义决策项只记录、未改写。
 - **M4-sync 可变全局事实同步（2026-12-30）**：按 `AnLangCode@ce7f822` 同步：1.x 明确拒绝顶层/函数内 `(var ...)`/`(global ...)`/`(static ...)`/`(mutable ...)`（`E_UNSUPPORTED`，消息 `mutable global declarations are not supported in AnLang 1.x`），`(const ...)` 仍为编译期内联常量，unsafe FFI `extern.global.*` 边界保留；D-009 仍为 `proposed`（未冻结）。未在本槽位重跑 AnLangCode 测试，证据为引用（**not verified**）。
 - **M4-sync 闭包事实同步（2026-12-30）**：第 1–4、7、8、9 章按 `AnLangCode@ce7f822` 同步：实验闭包已实现 S1/S2/S3a/S3b-a/S3c 最小切片（Copy/拥有/共享借用/可变借用/有捕获 unsafe），S3b 剩余子集与 S4（泛型/trait/协程/FFI/C ABI/公开 `.anh`/动态 ABI 互操作等）未实现，无捕获 unsafe 稳定拒绝；D-008 仍为 `blocking`，v1 仍 `reserved/rejected`，不把全部闭包写成完成。未在本槽位重跑 AnLangCode 测试，证据为引用（**not verified**）。
 - **M4-sync bindgen 范围同步（2026-12-30）**：第 8 章按 `AnLangCode@c0ec17c` 同步离线 `anlangc bindgen`（C 头→`.anlbind`）首切片：支持标量、`void` 返回、标量/`const` 单层指针（含 `void *`、`const char *` C 字符串）、固定宽度整数别名与 `size_t`/`ssize_t`/`ptrdiff_t`；拒绝 `struct`/`union`/`enum`/`typedef`/回调/数组/变参/指针到指针/`_Atomic`/`volatile`/`restrict`/`long double`/全局/函数定义/`static`/`inline`（`E_UNSUPPORTED`）。未在本槽位重跑 `make bindgen-test`，证据为引用（**not verified**）。
+- **M4a 标准库 API 事实同步（2026-12-31）**：第 10 章及相关模块计数按 `AnLangCode@332a0ef`（`anlang` 子模块 `b9bac68`）同步：新增 `std.strvec` owned-string 动态数组（69→70）、`std.regex` 的 `compile_result`/`match_span`/`matches_span` 与 errno 错误结果、`std.zlib` 的 `zlib_result` API；`std.regex`/`std.zlib` provider 选择 fail-closed（保留名/未知名字不回退）。未在本槽位重跑 AnLangCode 测试，证据为引用（**not verified**）。
 
 ## 5. 同步来源与基线
 

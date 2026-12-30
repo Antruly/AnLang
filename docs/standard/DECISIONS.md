@@ -290,8 +290,8 @@
 ### D-020 标准库边界与版本化
 
 - **状态**：`proposed`（**需确认**：方案报告 §6 第 5 项；本轮评估方向：标准库为独立版本化规范，标准正文引用契约与符合性）
-- **主题**：`STDLIB.md` 的 69 模块 API 是否纳入标准正文，以及标准库的版本/符合性边界。
-- **现状**：`STDLIB.md`（69 模块 API）、[STDLIB_DESIGN.md](../STDLIB_DESIGN.md)、`VERSION`（当前 `0.2.0`）与 `CHANGELOG.md` 描述标准库；`AnLangCode@a0b301b` 的 `RELEASE_READINESS.md` 仍写 68 个模块，与 `README.md`/`STDLIB.md` 的 69 不一致（见 [STANDARD_1.0.md](../STANDARD_1.0.md) §4）；标准库版本目前与编译器版本对齐为 0.2.0。
+- **主题**：`STDLIB.md` 的 70 模块 API 是否纳入标准正文，以及标准库的版本/符合性边界。
+- **现状**：`STDLIB.md`（70 模块 API，随 `b9bac68` 新增 `std.strvec`）、[STDLIB_DESIGN.md](../STDLIB_DESIGN.md)、`VERSION`（当前 `0.2.0`）与 `CHANGELOG.md` 描述标准库；`AnLangCode@332a0ef`（`anlang` 子模块 `b9bac68`）已合入 `std.strvec`/`std.regex`/`std.zlib` 更新；历史快照 `AnLangCode@a0b301b` 的 `RELEASE_READINESS.md` 仍写 68 个模块，与 `README.md`/`STDLIB.md` 的 70 不一致（见 [STANDARD_1.0.md](../STANDARD_1.0.md) §4）；标准库版本目前与编译器版本对齐为 0.2.0。
 - **选项**：
   - (a) 标准库作为独立版本化规范，语言标准正文只引用其契约与符合性；
   - (b) 把 `STDLIB.md` 全文纳入语言标准正文并冻结；
