@@ -39,7 +39,7 @@
 
 ## 2. v1.0 草案章节结构（建议）
 
-以下为建议章节与缺口；各章在正文落地前保持 `placeholder` 或引用现有草案，不冒充已冻结。M3a/M3b/M3c 已落地第 1–6、9 章草案（见下表链接），其余章节仍按现有来源引用或保持 `placeholder`。
+以下为建议章节与缺口；各章在正文落地前保持 `placeholder` 或引用现有草案，不冒充已冻结。M3a/M3b/M3c/M3d 已落地第 1–9 章草案（见下表链接），其余章节仍按现有来源引用或保持 `placeholder`。
 
 | # | 章节 | 当前来源 | 状态 | 主要缺口 / 关联决策 |
 |---|---|---|---|---|
@@ -50,8 +50,8 @@
 | 4 | [Core IR 与降级表](standard/v1.0/04-core-ir-validation.md) | `CORE_IR.md` + `CORE_TEXT.md` + `VALIDATOR.md`（`AnLangCode@becce23`）+ 新写 | draft（M3b 草案） | 文本/二进制编码（D-001 `proposed`）、递归/shared 判据（D-003 `proposed`）、区域记法/实例化算法（D-002 `blocking`）、部分移动（D-004 `proposed`）、线性句柄（D-005 `blocking`）、并发任务/图区域（D-006 `blocking`）、trap/诊断附录（D-017 `proposed`）、EBNF 缺口 |
 | 5 | [模块 / 包 / 清单](standard/v1.0/05-modules-packages.md) | `MODULES.md`（AnLangCode）+ `ANL_FORMAT.md` §7 + 新写 | draft（M3c 草案） | 64/32/1024 上限（D-012）、锁文件/registry 范围（D-016）、重导出未定义 |
 | 6 | [泛型 / trait / 对象 / 方法值](standard/v1.0/06-generics-traits.md) | `GENERICS.md` / `TRAITS*.md`（AnLangCode）+ 新写 | draft（M3c 草案） | 跨模块公开泛型、8E 口径/契约（D-011）、vtable ABI 内部边界、实例键（D-003） |
-| 7 | 并发 / 异步 / 协程 | `CONCURRENCY.md` / `COROUTINES.md` / `BACKENDS.md` | draft | 取消/超时、任务语义与阶段 3 模型（D-006）、协程子集（D-010）、平台 provider |
-| 8 | C ABI / FFI / 原生 ABI / raw | `C_FFI.md` / `ANLBIND_FORMAT.md` / `TARGET_ABI.md` / `DUAL_ABI.md` / `RAW_MEMORY.md` | draft | 非 x86-64、回调上限、`.anl.so` 承诺（D-015）、Linux x86-64 子集（D-014） |
+| 7 | [并发 / 异步 / 协程](standard/v1.0/07-concurrency.md) | `CONCURRENCY.md` / `COROUTINES.md` / `BACKENDS.md` + 新写 | draft（M3d 草案） | 取消/超时、任务语义与阶段 3 模型（D-006 `blocking`）、协程子集（D-010 `proposed`）、平台 provider、`sync.raw_*` 文档口径差异 |
+| 8 | [C ABI / FFI / 原生 ABI / raw](standard/v1.0/08-ffi-abi.md) | `C_FFI.md` / `ANLBIND_FORMAT.md` / `TARGET_ABI.md` / `DUAL_ABI.md` / `RAW_MEMORY.md` + 新写 | draft（M3d 草案） | 非 x86-64、回调上限、`.anl.so` 承诺（D-015 `proposed`）、Linux x86-64 子集（D-014 `blocking`）、bindgen 受限范围与文档口径差异 |
 | 9 | [诊断 / CLI / 退出码](standard/v1.0/09-diagnostics-cli.md) | `DIAGNOSTICS.md`（AnLangCode）+ `ANL_FORMAT.md` §0 + 新写 | draft（M3a 草案） | CLI 契约集中化、trap 格式、`--json` schema（D-017）；`DIAGNOSTICS.md` 33 码 vs `CORE_IR.md` §6 22 码未同步 |
 | 10 | 标准库契约 | `STDLIB_DESIGN.md` + `STDLIB.md` | draft | provider conformance、独立版本策略、模块计数（D-020） |
 | 11 | 版本 / edition / 兼容 / 弃用 / RFC | [standard/VERSIONING.md](standard/VERSIONING.md) | draft | 本次新增草案，待确认 |
@@ -97,6 +97,8 @@
 - **M3a 草案证据基线**：第 1、2、9 章的实现/测试证据引用 `AnLangCode@c1fe183` 快照，与同步文档基线
   `AnLangCode@a0b301b` 不同；未在本槽位重跑 AnLangCode 测试，待 D-021 核对。
 - **M3b 草案证据基线**：第 3、4 章的实现/测试证据引用 `AnLangCode@becce23` 快照，与同步文档基线
+  `AnLangCode@a0b301b` 不同；未在本槽位重跑/构建 AnLangCode 测试，待 D-021 核对。
+- **M3d 草案证据基线**：第 7、8 章的实现/测试证据引用 `AnLangCode@c0ec17c` 快照，与同步文档基线
   `AnLangCode@a0b301b` 不同；未在本槽位重跑/构建 AnLangCode 测试，待 D-021 核对。
 
 ## 5. 同步来源与基线
