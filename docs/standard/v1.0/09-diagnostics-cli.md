@@ -35,7 +35,7 @@
 | `E_TYPE_MISMATCH` | 类型 | `ANL`/`TYPE` | 实参/返回值/操作数类型、数量或函数值签名不一致 | check | 否 |
 | `E_TYPE_INVALID` | 类型 | `ANL`/`TYPE` | 类型位置语法非法、空/错位泛型参数、函数类型在 C ABI、S1 闭包畸形形态等 | check | 否 |
 | `E_PLACE_INVALID` | 类型 | `TYPE` | 需要可寻址位置的指令收到常量/临时值/非结构体位置，或常量下标越界 | check | 否 |
-| `E_UNSUPPORTED` | 保留/不支持 | `TYPE`/`V3`/`FFI` | 保留或未实现语法/类型（如 `i128`/`u128`、泛型 trait 方法、顶层 `where`、不支持的 FFI 形式、S1 未实现闭包捕获模式等） | check | 否 |
+| `E_UNSUPPORTED` | 保留/不支持 | `TYPE`/`V3`/`FFI` | 保留或未实现语法/类型（如 `i128`/`u128`、泛型 trait 方法、顶层 `where`、不支持的 FFI 形式、可变全局 `var/global/static/mutable`、S1 未实现闭包捕获模式等） | check | 否 |
 | `E_INIT_READ` | 所有权 | `V1`/`V2` | 读取未初始化局部、读取已移动局部或重复消费已消费所有权临时值 | check | 是 |
 | `E_PARTIAL_MOVE` | 所有权 | `V1` | 部分移动/部分初始化后整体移动或使用聚合 | check | 是 |
 | `E_STORE_INITIALIZED` | 所有权 | `V3` | 未释放/未移动旧值就写入已初始化局部或子位置 | check | 是 |

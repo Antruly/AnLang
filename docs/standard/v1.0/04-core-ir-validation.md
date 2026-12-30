@@ -136,7 +136,7 @@ Core IR 是类型化 HIR 消除语法糖后的目标，也是后端唯一需要�
 |---|---|---|---|
 | `i128`/`u128` | 保留名并拒绝 | 任意类型位置在 `.anl` 前端、Core parser/checker 统一 `E_UNSUPPORTED`，不进入解释器/LLVM | D-013 `proposed`；第 2 章 §1.1 |
 | 闭包 `(closure ...)` | `reserved/rejected`（v1 只定义静态 `fnref`） | 快照 S1 接受模块内无捕获/Copy 捕获闭包（实验）；S2–S4 未实现并稳定拒绝；历史 `lambda`/捕获形态拒绝 | D-008 `blocking`；第 1 章 §6 |
-| 可变全局 | 禁止 | 顶层只接受 `type`/`fn`/不可变 `const`/`coro`（及 `trait`/`impl`） | D-009 `proposed` |
+| 可变全局 | 禁止；1.x 明确拒绝 | 顶层/函数内 `(var ...)`/`(global ...)`/`(static ...)`/`(mutable ...)` 在前端、导入重写与 Core `.anlir` 指令位置统一 `E_UNSUPPORTED`（消息 `mutable global declarations are not supported in AnLang 1.x`）；`(const ...)` 编译期内联；C 全局仅经 unsafe FFI `extern.global.*` | D-009 `proposed`；`AnLangCode@ce7f822` [ANL_FORMAT.md](https://github.com/Antruly/AnLangCode/blob/ce7f822/docs/ANL_FORMAT.md) §1、§6.1 |
 | 顶层 `where`、泛型 trait 方法、遗留 `(super ...)` | 不支持 | `E_UNSUPPORTED` | [ANL_FORMAT.md](../../ANL_FORMAT.md) §2.2 |
 | `defer` 不支持形态 | 仅 `unit` 语句形态 | 嵌套 `return`/`yield`/`defer` `E_UNSUPPORTED`；非 `unit`/参数错误 `E_TYPE_INVALID`；使用已移动句柄 `E_INIT_READ` | [ANL_FORMAT.md](../../ANL_FORMAT.md) §4.1 |
 | 原始指针/向量非法位置 | 受限 | 受限位置/类型 `E_TYPE_INVALID`/`E_TYPE_MISMATCH`；非 unsafe 操作 `E_UNSAFE_CONTEXT` | [RAW_MEMORY.md](https://github.com/Antruly/AnLangCode/blob/becce23/docs/RAW_MEMORY.md) §2；[CORE_TEXT.md](../../CORE_TEXT.md) §2.1 |
@@ -194,7 +194,7 @@ Core 不设隐式陷阱：可能越界、溢出或除零的操作有检查形式
 
 ## 9. 实现与测试证据
 
-以下路径均位于 `Antruly/AnLangCode@becce23`（只读静态引用；本槽位**未构建、未运行**这些测试，结果 **not verified**）。
+以下路径均位于 `Antruly/AnLangCode@becce23`（只读静态引用；本槽位**未构建、未运行**这些测试，结果 **not verified**）；标注 `AnLangCode@ce7f822` 的行内链接属于 M4-sync 同步证据（同样未在本槽位重跑）。
 
 | 范围 | 实现入口 | 测试/夹具 |
 |---|---|---|

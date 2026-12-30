@@ -64,7 +64,7 @@
 - **决策状态**见 [DECISIONS.md](standard/DECISIONS.md)：`proposed`（已有推荐但未冻结，含需维护者/用户确认的
   5 项）、`blocking`（未闭环前阻塞对应章节冻结）、`deferred-post-1.0`（明确推迟到 1.0 之后）。
 - **保留与拒绝**：v1.0 允许把尚未实现的能力写为 `reserved/rejected`（D-019），例如闭包（D-008）、
-  可变全局（D-009）、i128/u128（D-013）；不得写成已接受语法或可用功能。
+  可变全局（D-009；1.x 明确拒绝顶层/函数内 `var/global/static/mutable`，`E_UNSUPPORTED`）、i128/u128（D-013）；不得写成已接受语法或可用功能。
 - **`.anl.so`**：按 本轮评估方向列为实验性扩展，不纳入 1.0 发布承诺（D-015，状态 `proposed`）。
 - **模块上限**：标准写最小保证并把 64/32/1024 当前上限列为实现限制，若后续 `COMP-02` 移除硬上限再更新（D-012）。
 - **标准库**：独立版本化的标准库规范；标准正文引用其契约与符合性，不冻结 `STDLIB.md` 全文（D-020）。
@@ -103,6 +103,7 @@
 - **M3e 草案证据基线**：第 10、12 章引用 `AnLangCode@6b8f2fa` 只读快照的审计/符合性文档，与同步文档基线
   `AnLangCode@a0b301b` 不同；未在本槽位重跑 AnLangCode 测试或 CI，所有实现/测试状态为引用证据（`not verified`），待 D-021 核对。
 - **目录/状态一致性审计（M3f，2026-12-30）**：对 `STANDARD_1.0.md`、`DECISIONS.md`、`VERSIONING.md` 与 `v1.0/*.md` 做最小审计——685 个本地相对链接全部可解析（0 失败）；各章均为 `status: draft` 且与总览一致；正文引用的 D-001–D-021 均存在于 `DECISIONS.md`；`blocking`（D-002/D-005/D-006/D-008/D-011/D-014/D-016/D-021）与需确认的 5 项 `proposed`（D-012/D-015/D-018/D-019/D-020）在 `VERSIONING.md` §5 与 `DECISIONS.md` 口径一致；模块计数 68/69、诊断码 33 vs 22、CI `failed`/`unverified` 均按“未修正/未验证”记录，未发现互相矛盾的通过声明。新增第 0 章后已将第 12 章适用章节范围由“第 1–10 章/第 1–12 章”最小修正为“第 0–10 章/第 0–12 章”；其余语义决策项只记录、未改写。
+- **M4-sync 可变全局事实同步（2026-12-30）**：按 `AnLangCode@ce7f822` 同步：1.x 明确拒绝顶层/函数内 `(var ...)`/`(global ...)`/`(static ...)`/`(mutable ...)`（`E_UNSUPPORTED`，消息 `mutable global declarations are not supported in AnLang 1.x`），`(const ...)` 仍为编译期内联常量，unsafe FFI `extern.global.*` 边界保留；D-009 仍为 `proposed`（未冻结）。未在本槽位重跑 AnLangCode 测试，证据为引用（**not verified**）。
 
 ## 5. 同步来源与基线
 

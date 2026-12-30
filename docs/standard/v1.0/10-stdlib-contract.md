@@ -18,7 +18,7 @@
 - **独立版本化规范（D-020 `proposed`，需确认）**：`STDLIB.md` 中的 69 模块 API 全文不并入 v1.0 语言标准正文；语言标准第 10 章只定义标准库契约、符合性边界与版本/兼容原则，API 细节与逐模块变化由标准库规范按自身版本承载（[DECISIONS.md](../DECISIONS.md) D-020；[VERSIONING.md](../VERSIONING.md) §1.3）。
 - **规范分工**：语言标准定义 `.anl`/Core 语法与类型、effect、所有权/验证规则、诊断码与 `unsafe` 边界；标准库规范定义 `std.*` 模块的公开名称、签名、effects、返回值/错误语义与资源释放协议。标准库建立在语言安全子集之上，不重新定义语言核心语义。
 - **模块事实（本仓库 2026-12-30 核对）**：`lib/std/*.anl` 实测 **69** 个模块；`STDLIB.md` 覆盖全部模块并记录 API（[README.md](../../../README.md) 与 [STDLIB.md](../../STDLIB.md) 同口径）。本章不枚举清单；模块计数差异与待对齐项见 §7。
-- **命名空间与导入限制**：标准库模块使用 `std.<area>` 模块 ID；声明 `std.*` 模块 ID 的模块只能经 `std/` 路径显式导入、`include` 或依赖路径进入，`std/` 不是任意模块的默认搜索根（[ANL_FORMAT.md](../../ANL_FORMAT.md) §7；[05-modules-packages.md](05-modules-packages.md) §3）。标准库模块同样遵守顶层无可变全局变量（D-009）与模块可见性规则。
+- **命名空间与导入限制**：标准库模块使用 `std.<area>` 模块 ID；声明 `std.*` 模块 ID 的模块只能经 `std/` 路径显式导入、`include` 或依赖路径进入，`std/` 不是任意模块的默认搜索根（[ANL_FORMAT.md](../../ANL_FORMAT.md) §7；[05-modules-packages.md](05-modules-packages.md) §3）。标准库模块同样遵守 1.x 禁止可变全局的规则（顶层/函数内 `var`/`global`/`static`/`mutable` 报 `E_UNSUPPORTED`，`(const ...)` 仅作编译期内联，C 全局仅经 unsafe FFI `extern.global.*`；`AnLangCode@ce7f822`、D-009 `proposed`）与模块可见性规则。
 - **不被语言核心证明的资源**：v1 不新增 `linear` 核心类型类别（D-005 `blocking`）；文件、锁、套接字、缓冲句柄等外部资源由标准库/FFI 协议与运行时检查约束，不能被表述为“Core 已证明所有 std 句柄线性安全”（[03-ownership-regions.md](03-ownership-regions.md) §6）。
 
 ## 2. 公开 API 与契约层

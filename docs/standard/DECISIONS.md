@@ -150,7 +150,7 @@
 
 - **状态**：`proposed`
 - **主题**：是否允许可变全局变量以及顶层声明集合。
-- **现状**：仅不可变 `(const ...)` 已实现；[ANL_FORMAT.md](../ANL_FORMAT.md) §1 规定顶层只允许 `type`、`fn`、不可变 `const` 与 `coro`，明确不支持可变全局变量；`LANG-02` 是后续可变全局提案槽位（尚未实现）。
+- **现状**：仅不可变 `(const ...)` 已实现（编译期求值后内联，不产生运行期全局）；`AnLangCode@ce7f822` 已把 1.x 对可变全局的拒绝落到实现：顶层与函数/基本块指令位置的 `(var ...)`、`(global ...)`、`(static ...)`、`(mutable ...)` 在前端、导入重写与 Core `.anlir` parser 统一以 `E_UNSUPPORTED`（消息 `mutable global declarations are not supported in AnLang 1.x`）拒绝；C 全局仅经 unsafe FFI `extern.global.get`/`extern.global.set` 边界访问（[AnLangCode@ce7f822 ANL_FORMAT.md](https://github.com/Antruly/AnLangCode/blob/ce7f822/docs/ANL_FORMAT.md) §1、§1.1、§6.1；`tests/top_level_const_smoke.py`）。`LANG-02` 仍是后续可变全局提案槽位（1.x 不提供）。
 - **选项**：
   - (a) v1 明确没有可变全局变量，顶层只 `type/fn/const/coro`；
   - (b) `LANG-02` 实现后纳入；

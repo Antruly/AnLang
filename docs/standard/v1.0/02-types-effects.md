@@ -156,6 +156,7 @@ Core IR 的类型是**名义类型**，没有隐式转换；布局可以依赖�
 
 - 返回前自动为未消费的非 Copy 顶层局部变量和参数插入 `drop`；Copy 类型无需显式释放（[ANL_FORMAT.md](../../ANL_FORMAT.md) §0）。
 - 变量是不可变绑定；非 Copy 变量读取即移动，`set` 先移动/释放旧值再写入，`drop` 消费变量，`match` 恰好消费 scrutinee 一次；`defer` 在声明点捕获/移动操作数，退出点按 LIFO 执行清理（[ANL_FORMAT.md](../../ANL_FORMAT.md) §3、§3.1、§4、§4.1）。
+- **无可变全局**：1.x 明确拒绝顶层与函数内 `(var ...)`/`(global ...)`/`(static ...)`/`(mutable ...)`（`E_UNSUPPORTED`，`[ANL]`，消息 `mutable global declarations are not supported in AnLang 1.x`）；`(const NAME TYPE EXPR)` 仍是编译期求值后内联的常量，不产生运行期全局；C 全局仅经 unsafe FFI 绑定 `extern.global.get`/`extern.global.set` 访问（依据：`AnLangCode@ce7f822` [ANL_FORMAT.md](https://github.com/Antruly/AnLangCode/blob/ce7f822/docs/ANL_FORMAT.md) §1、§1.1、§6.1；D-009 `proposed`）。
 - `(deref R)` 读取 Copy 引用内容；对非 Copy 聚合从 `(ref-mut ...)` 按 move 移出，共享/不可变引用移动报错；移出后原位置失效（[ANL_FORMAT.md](../../ANL_FORMAT.md) §6.1）。
 - 字符串在协程字符串槽位中按线性 move 规则使用：`let`/`set`/`yield`/`return`/`try`/调用实参读取即移动，再次使用报 `E_INIT_READ`；`str.*`/`print*` 与 `str.concat` 参数按借用（[ANL_FORMAT.md](../../ANL_FORMAT.md) §3.2）。这与 §0.1“字符串字面量作为值仍不是一等类型”及 §3.1 对 Copy 字段的表述之间缺少统一字符串类型规范，列为已知缺口。
 
@@ -195,7 +196,7 @@ Core IR 的类型是**名义类型**，没有隐式转换；布局可以依赖�
 
 ## 7. 实现与测试证据
 
-以下路径位于 `Antruly/AnLangCode@c1fe183`（只读证据，未在本槽位重跑）。
+以下路径位于 `Antruly/AnLangCode@c1fe183`（只读证据，未在本槽位重跑）；标注 `AnLangCode@ce7f822` 的行内链接属于 M4-sync 同步证据（同样未在本槽位重跑）。
 
 | 范围 | 实现入口 | 测试/用例 |
 |---|---|---|

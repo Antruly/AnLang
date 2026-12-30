@@ -17,7 +17,7 @@
 | 项目 | 规范条款摘要 | 依据 |
 |---|---|---|
 | 模块头 | 每个 `.anl` 文件是单个 `(anl 1 ...)`，`(module <qname>)` 必需且唯一；模块 ID 为点分隔名字（如 `example.mathlib`、`std.string`） | [ANL_FORMAT.md](../../ANL_FORMAT.md) §1、§7；[01-syntax.md](01-syntax.md) §2 |
-| 顶层允许项 | 类型、函数、只读 `const`、`coro`（以及 §2.2 的 `trait`/`impl`）；**不包含可变全局变量**（D-009） | [ANL_FORMAT.md](../../ANL_FORMAT.md) §1、§1.1；[DECISIONS.md](../DECISIONS.md) D-009 |
+| 顶层允许项 | 类型、函数、只读 `const`、`coro`（以及 §2.2 的 `trait`/`impl`）；**不包含可变全局变量**（D-009）：`(var ...)`/`(global ...)`/`(static ...)`/`(mutable ...)` 在顶层与函数内均以 `E_UNSUPPORTED` 拒绝；`(const ...)` 为编译期内联常量，C 全局仅经 unsafe FFI `extern.global.*` 边界访问 | `AnLangCode@ce7f822` [ANL_FORMAT.md](https://github.com/Antruly/AnLangCode/blob/ce7f822/docs/ANL_FORMAT.md) §1、§1.1、§6.1；[DECISIONS.md](../DECISIONS.md) D-009 |
 | 命名空间隔离 | 各模块的顶层类型、函数与常量在合并后的 Core 中按模块名加前缀隔离；模块内引用自动改写；不同模块可声明同名符号而不冲突 | [ANL_FORMAT.md](../../ANL_FORMAT.md) §7；[CORE_IR.md](../../CORE_IR.md) §1 |
 | 限定访问 | 导入模块后默认通过 `<目标模块名>.<符号名>` 访问目标模块的公开类型与函数（如 `example.mathlib.sum`）；不可用裸名访问未导入符号 | [ANL_FORMAT.md](../../ANL_FORMAT.md) §7；[01-syntax.md](01-syntax.md) §2 |
 | 循环导入 | 模块导入图出现环时报错，不进行部分合并 | [ANL_FORMAT.md](../../ANL_FORMAT.md) §7 |
@@ -97,7 +97,7 @@ D-012（`proposed`，需确认）尚未冻结。标准方向是写**最小支持
 
 ## 8. 实现与测试证据
 
-以下路径位于 `Antruly/AnLangCode@c1fe183`（只读证据，未在本槽位重跑）。
+以下路径位于 `Antruly/AnLangCode@c1fe183`（只读证据，未在本槽位重跑）；标注 `AnLangCode@ce7f822` 的行内链接属于 M4-sync 同步证据（同样未在本槽位重跑）。
 
 | 范围 | 实现/文档 | 测试 |
 |---|---|---|

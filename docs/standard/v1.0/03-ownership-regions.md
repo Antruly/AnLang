@@ -30,6 +30,7 @@ Core 在**位置**（局部槽及字段/常量下标/解引用投影）与**临�
 - 除上表 Copy 类型外，结构体、枚举和数组即使所有字段都是 Copy，也不隐式获得 Copy 行为；需要复制时逐字段复制并重新构造（[CORE_IR.md](../../CORE_IR.md) §1.1）。
 - 共享引用/共享切片可复制，复制不会建立新的写入权利；共享句柄 `(shared T)` 不含在 Copy 内，必须经 `shared.clone` 显式增加引用计数（[CORE_IR.md](../../CORE_IR.md) §1.1、V2）。
 - 显式中止路径（`abort`）直接离开当前任务，不要求完成正常路径的释放义务；运行时回收该任务拥有的区域存储，外部资源关闭不属于语言内存安全条件（[CORE_IR.md](../../CORE_IR.md) §1.1；[VALIDATOR.md](https://github.com/Antruly/AnLangCode/blob/becce23/docs/VALIDATOR.md) §8）。
+- **无可变全局存储**：v1 不提供可变全局/顶层可变存储；1.x 对顶层与函数内 `(var ...)`/`(global ...)`/`(static ...)`/`(mutable ...)` 以 `E_UNSUPPORTED` 拒绝，`(const ...)` 仅作编译期内联常量，C 全局只能经 unsafe FFI `extern.global.get`/`extern.global.set` 绑定访问（依据：`AnLangCode@ce7f822` [ANL_FORMAT.md](https://github.com/Antruly/AnLangCode/blob/ce7f822/docs/ANL_FORMAT.md) §1、§6.1；D-009 `proposed`）。可变全局会绕过局部所有权/贷款生命周期，留待 1.x 之后新提案定义同步、初始化顺序与可见性。
 
 ## 2. 移动、部分移动、初始化与释放（V1–V4）
 
@@ -136,7 +137,7 @@ Core 在**位置**（局部槽及字段/常量下标/解引用投影）与**临�
 
 ## 9. 实现与测试证据
 
-以下路径均位于 `Antruly/AnLangCode@becce23`（只读静态引用；本槽位**未构建、未运行**这些测试，结果 **not verified**）。
+以下路径均位于 `Antruly/AnLangCode@becce23`（只读静态引用；本槽位**未构建、未运行**这些测试，结果 **not verified**）；标注 `AnLangCode@ce7f822` 的行内链接属于 M4-sync 同步证据（同样未在本槽位重跑）。
 
 | 范围 | 实现入口 | 测试/夹具 |
 |---|---|---|

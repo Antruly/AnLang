@@ -43,7 +43,7 @@
 | 可见性 | 函数/类型/常量名后接受 `(pub)`（默认）或 `(private)`，[ANL_FORMAT.md](../../ANL_FORMAT.md) §7 | `(private)` 声明仅模块内可见，不能导入或限定访问 |
 | 导入 | `(import "a.anl" [(only ...)])`，[ANL_FORMAT.md](../../ANL_FORMAT.md) §7 | 独立命名空间 `<module-id>.<symbol>`；`(only sym (orig alias))` 引入非限定名并支持重命名；循环导入报错 |
 | 清单模式 | 入口 `.anl` 向上找到 `anlang.toml` 时按清单路径优先级解析；无清单时用相对导入目录 + `ANLANG_INCLUDE_PATH`，[ANL_FORMAT.md](../../ANL_FORMAT.md) §7 | 清单模式忽略 `ANLANG_INCLUDE_PATH`；`std/` 限显式/`include`/依赖路径；越界或符号链接逃逸报 `E_TYPE_INVALID [MANIFEST]`；全部未命中报 `IO [IMPORT]`；D-016（`blocking`） |
-| 可变全局 | **禁止**：v1 明确无可变全局，顶层只含不可变 `const`、`type`、`fn`、`coro`（及 §2.2 的 `trait`/`impl`） | D-009（`proposed`） |
+| 可变全局 | **1.x 明确拒绝**：顶层只含不可变 `(const ...)`、`type`、`fn`、`coro`（及 §2.2 的 `trait`/`impl`）；`(var ...)`/`(global ...)`/`(static ...)`/`(mutable ...)` 在顶层与函数/基本块指令位置均按保留关键字以 `E_UNSUPPORTED` 拒绝（`[ANL]`，消息 `mutable global declarations are not supported in AnLang 1.x`）；`(const ...)` 仍为编译期内联常量，C 全局仅经 unsafe FFI `extern.global.get`/`extern.global.set` 边界访问 | D-009（`proposed`）；`AnLangCode@ce7f822` [ANL_FORMAT.md](https://github.com/Antruly/AnLangCode/blob/ce7f822/docs/ANL_FORMAT.md) §1、§1.1、§6.1 |
 
 模块规模的实现上限（最多 64 模块、每模块 32 导入、1024 导出符号）当前只在 `src/text/anl_imports.c` 等实现中硬编码；标准方向是写“最小支持保证”并把当前数值列为实现限制，待 D-012（`proposed`，需确认）与 COMP-02 收敛。
 
@@ -153,7 +153,7 @@
 | 闭包（v1 标准） | **reserved/rejected**（D-008 `blocking`）；v1 标准只定义静态 `fnref` 函数值，见第 2 章 | 实现快照 S1 已接受模块内安全、无捕获或 Copy 捕获闭包（**实验实现，未纳入 v1 标准写法**）：无捕获闭包规范化为 Copy `(fn ...)` 并与 `fnref` 互操作；Copy 捕获写成裸 `NAME`，产生独立线性非 Copy 闭包类型，构造需 `alloc`，可显式 `drop`，仅在模块内部参数/返回/聚合/`if` 中逃逸 | [ANL_FORMAT.md](../../ANL_FORMAT.md) §2.1；[CLOSURES.md](https://github.com/Antruly/AnLangCode/blob/c1fe183/docs/CLOSURES.md) §2–§3、§10.1、§11；D-008 |
 | 闭包 S2 及后续 | 全部未纳入 v1 标准 | S2（非 Copy 拥有捕获与可变状态）、S3（借用/区域/unsafe）、S4（互操作与契约收敛）尚未实现；`(move NAME)`/`(borrow NAME)`/`(borrow-mut NAME)`、`(safety unsafe)`、可变捕获/`capture.set`、区域/泛型/trait/协程/FFI/公开 `.anh` 闭包形态当前稳定拒绝 `E_UNSUPPORTED`/`E_TYPE_INVALID`/`E_TYPE_MISMATCH`；历史拒绝形态 `(lambda ...)`、`(fn ...)` 表达式、`(capture x)`、`(fnref NAME (captures ...))` 仍拒绝 | [CLOSURES.md](https://github.com/Antruly/AnLangCode/blob/c1fe183/docs/CLOSURES.md) §10.1、§11；[DIAGNOSTICS.md](https://github.com/Antruly/AnLangCode/blob/c1fe183/docs/DIAGNOSTICS.md) `E_TYPE_INVALID`/`E_UNSUPPORTED`/`E_EFFECT_MISMATCH` |
 | 畸形闭包 | v1 标准不定义闭包语法 | `E_TYPE_INVALID`（如缺 captures、非 Copy 裸捕获 `non-Copy capture requires explicit (move NAME), (borrow NAME) or (borrow-mut NAME)`、修改/释放 Copy 捕获、C ABI 闭包类型） | 同上 |
-| 可变全局变量 | v1 禁止 | 顶层只接受 `type`/`fn`/不可变 `const`/`coro`（及 §2.2 `trait`/`impl`） | D-009；[ANL_FORMAT.md](../../ANL_FORMAT.md) §1 |
+| 可变全局变量 | v1 禁止；1.x 明确拒绝 | `(var ...)`/`(global ...)`/`(static ...)`/`(mutable ...)` 在 `.anl` 顶层、函数内与 Core `.anlir` 指令位置统一 `E_UNSUPPORTED`（消息 `mutable global declarations are not supported in AnLang 1.x`）；`(const ...)` 编译期求值后内联、不产生运行期全局；C 全局仅经 `extern.global.get`/`extern.global.set` 在 `unsafe`/FFI 上下文访问 | D-009（`proposed`）；`AnLangCode@ce7f822` [ANL_FORMAT.md](https://github.com/Antruly/AnLangCode/blob/ce7f822/docs/ANL_FORMAT.md) §1、§1.1、§6.1；[tests/top_level_const_smoke.py](https://github.com/Antruly/AnLangCode/blob/ce7f822/tests/top_level_const_smoke.py) |
 | 顶层 `where` | 不支持 | `E_UNSUPPORTED` | [ANL_FORMAT.md](../../ANL_FORMAT.md) §2.2 |
 | trait 泛型方法 / 遗留 `(super ...)` | 不支持/遗留形态 | `E_UNSUPPORTED` | [ANL_FORMAT.md](../../ANL_FORMAT.md) §2.2；`tests/traits_super_smoke.py` |
 | `(dyn Trait)` 非法形态 | 仅接受单可见 trait | 裸/空/多 trait 报 `E_TYPE_INVALID`；未知 trait 报 `E_UNKNOWN_NAME`；非对象安全报 `E_TRAIT_OBJECT`；C ABI 位置报 `E_TYPE_INVALID` | [ANL_FORMAT.md](../../ANL_FORMAT.md) §2.3；D-011 |
@@ -175,7 +175,7 @@
 |---|---|---|---|
 | 闭包是否进入 v1 | D-008 | `blocking` | 本章 §6 将闭包写作 reserved/rejected；S1 实现仅作实验证据，不得写成 v1 可用 |
 | 协程子集与上限 | D-010 | `proposed` | §3.5 记当前子集；扩展需按版本流程 |
-| 可变全局 | D-009 | `proposed` | §2 明确禁止 |
+| 可变全局 | D-009 | `proposed` | §2/§6 明确禁止 `var/global/static/mutable`（`E_UNSUPPORTED`，ce7f822）；`(const ...)` 仍为编译期内联；FFI `extern.global` 边界保留；标准状态仍为 proposed，不冻结 |
 | trait object/方法值公开 ABI | D-011 | `blocking` | §3.6 只冻结语言语义边界，公开 ABI 仍内部 |
 | 模块/包解析与清单 | D-016 | `blocking` | §2 模块规则以当前 manifest 实现为据，lockfile/registry 不在 v1 |
 | 模块上限 | D-012 | `proposed`（需确认） | §2 写最小保证方向，当前数值列为实现限制 |
@@ -193,7 +193,7 @@
 
 ## 8. 实现与测试证据
 
-以下路径均位于 `Antruly/AnLangCode@c1fe183`（只读证据，不代表本仓库已运行这些测试）。
+以下路径均位于 `Antruly/AnLangCode@c1fe183`（只读证据，不代表本仓库已运行这些测试）；标注 `AnLangCode@ce7f822` 的行内链接属于 M4-sync 同步证据（同样未在本槽位重跑）。
 
 | 范围 | 实现入口 | 测试/用例 |
 |---|---|---|
