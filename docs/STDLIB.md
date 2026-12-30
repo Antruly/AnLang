@@ -1053,22 +1053,30 @@ DOM 读 API：
 
 ## `std.regex`
 
-基于 POSIX 扩展正则（`regex.h`）的安全封装，不暴露 `regex_t` 指针：
+基于 POSIX 扩展正则（`regex.h`）的安全封装，不暴露 `regex_t` 指针；失败通过 errno 与结果枚举显式表达，provider 选择 fail-closed（`ANLANG_REGEX_BACKEND` 默认 `posix`；保留/未实现的 `pcre2`/`native` 返回 `ENOSYS`，未知名字返回 `EINVAL`，不回退；Windows 上 `posix` 返回 `ENOSYS`）：
 
-- `compile(pattern) -> i64`：编译正则并返回不透明句柄，非法模式返回 `0`；
-- `match(h, text) -> bool`：判断文本是否匹配；
+- 类型 `regex_compile_result`：`ok` 携带 `handle i64`，`err` 携带 `code i64`（errno：非法模式/未知 provider 为 `EINVAL`，平台/provider 不可用为 `ENOSYS`，分配失败为 `ENOMEM`）；
+- 类型 `regex_match_result`：`found` 携带字节偏移 `start u64`/`end u64`（半开区间），`no_match` 表示无匹配，`err` 携带 `code i64`（无效/伪造句柄 `EBADF`、非法参数 `EINVAL`、平台/provider 不可用 `ENOSYS` 等）；
+- `compile(pattern) -> i64`：编译正则并返回不透明句柄，非法模式/不可用 provider 返回 `0` 并设置 errno；
+- `compile_result(pattern) -> regex_compile_result`：返回 `ok(handle)` 或 `err(code)`（`effects alloc io`）；
+- `match(h, text) -> bool`：判断文本是否匹配（错误路径保留 errno）；
+- `match_span(h, text) -> regex_match_result`：返回首个匹配的字节起止区间、`no_match` 或 `err(code)`（`effects alloc io`）；
 - `matches(pattern, text) -> bool`：一次性编译/匹配/释放；
+- `matches_span(pattern, text) -> regex_match_result`：一次性编译/匹配/释放并返回区间结果（`effects alloc io`）；
 - `free(h)`：释放句柄。
 
 ## `std.zlib`
 
-基于系统 zlib 的安全封装，带显式输出上限，避免解压炸弹：
+基于系统 zlib 的安全封装，带显式输出上限，避免解压炸弹；失败通过 errno 与结果枚举显式表达，provider 选择 fail-closed（`ANLANG_ZLIB_BACKEND` 默认 `zlib`；保留/未实现的 `miniz` 返回 `ENOSYS`，未知名字返回 `EINVAL`，不回退）。legacy 字符串 API 失败仍返回 fallback/空串，同时设置 errno（非法参数/损坏压缩流 `EINVAL`、超过 `max_out` 为 `EFBIG`、分配失败 `ENOMEM`、provider 不可用 `ENOSYS`/`EINVAL`、其他运行时错误 `EIO`），成功时 errno 为 0：
 
-- `compress(data, level) -> string`：zlib 压缩；失败返回空串；
+- 类型 `zlib_result`：`ok` 携带 `value string`，`err` 携带 `code i64`；
+- `compress(data, level) -> string`：zlib 压缩（默认 level `-1`）；失败返回空串；
 - `compress_or(data, level, fallback) -> string`：失败返回 fallback；
+- `compress_result(data, level) -> zlib_result`：返回 `ok(bytes)` 或 `err(errno)`（`effects alloc io`）；
 - `decompress(data, max_out) -> string`：解压并在超过 `max_out` 时失败，返回空串；
 - `decompress_or(data, max_out, fallback) -> string`：失败/超限返回 fallback；
-- `gzip_compress(data, level)` / `_or`、`gzip_decompress(data, max_out)` / `_or`：gzip 格式压缩/解压，同样带 max_out 上限和 fallback。
+- `decompress_result(data, max_out) -> zlib_result`：返回 `ok(bytes)`（合法空输出与失败通过枚举区分）或 `err(EINVAL/EFBIG/ENOSYS/...)`（`effects alloc io`）；
+- `gzip_compress(data, level)` / `_or` / `gzip_compress_result(data, level)`、`gzip_decompress(data, max_out)` / `_or` / `gzip_decompress_result(data, max_out)`：gzip 格式压缩/解压，同样带 max_out 上限、fallback 与结果枚举。
 
 ## `std.crypto`
 
@@ -1106,7 +1114,7 @@ DOM 读 API：
 `ANLANG_ZLIB_BACKEND`、`ANLANG_TLS_BACKEND`、`ANLANG_MAP_BACKEND`、
 `ANLANG_SET_BACKEND`、`ANLANG_VEC_BACKEND`、`ANLANG_NET_BACKEND`、
 `ANLANG_ASYNC_BACKEND`、`ANLANG_CORO_BACKEND`；也可用 `ANLANG_BACKENDS_FILE` 指定配置文件。
-所有 provider 键遵循显式失败契约：未知名字返回 `EINVAL`，已知但未实现/平台不支持返回 `ENOSYS`，禁止静默回退；`std.tls` 选择保留名 `mbedtls` 或未知名字的 fail-closed 语义见下文 `std.tls`；完整 provider × 能力矩阵（已验证子集、明确拒绝项、post-1.0）见 [OS_BACKENDS.md](https://github.com/Antruly/AnLangCode/blob/main/docs/OS_BACKENDS.md) 与 [CONFORMANCE.md](https://github.com/Antruly/AnLangCode/blob/main/docs/CONFORMANCE.md)。
+所有 provider 键遵循显式失败契约：未知名字返回 `EINVAL`，已知但未实现/平台不支持返回 `ENOSYS`，禁止静默回退（`std.regex` 的 `pcre2`/`native` 与 `std.zlib` 的 `miniz` 为保留未实现名字）；`std.tls` 选择保留名 `mbedtls` 或未知名字的 fail-closed 语义见下文 `std.tls`；完整 provider × 能力矩阵（已验证子集、明确拒绝项、post-1.0）见 [OS_BACKENDS.md](https://github.com/Antruly/AnLangCode/blob/main/docs/OS_BACKENDS.md) 与 [CONFORMANCE.md](https://github.com/Antruly/AnLangCode/blob/main/docs/CONFORMANCE.md)。
 
 示例：`json` provider 现为纯 AnLang 实现（`native`，默认）；早期 `yyjson` 后端已移除，`ANLANG_JSON_BACKEND` 仍保留用于 provider 选择接口。容器类后端默认 `native`（当前 std.map/std.set/std.vec），未来可通过相同配置替换为社区/第三方实现，同时保持上层 API 与安全语义不变。
 

@@ -1,8 +1,14 @@
 (anl 1
   (module std.zlib)
 
+  (import "os.anl" (only (errno os_errno)))
+
+  (type enum zlib_result
+    (variant ok (field value string))
+    (variant err (field code i64)))
+
   (fn compress_or
-    (doc "zlib-compress bytes; fallback returned on runtime error")
+    (doc "zlib-compress bytes; fallback returned on runtime error (errno holds EINVAL/ENOSYS/ENOMEM/EIO)")
     (params (data string) (level i64) (fallback string)) (ret string) (effects alloc)
     (return (zlib.compress_or data level fallback)))
 
@@ -11,8 +17,18 @@
     (params (data string) (level i64)) (ret string) (effects alloc)
     (return (zlib.compress_or data level "")))
 
+  (fn compress_result
+    (doc "zlib-compress bytes returning zlib_result (ok compressed bytes or err errno; provider mismatch EINVAL/ENOSYS)")
+    (params (data string) (level i64)) (ret zlib_result) (effects alloc io)
+    (let out (zlib.compress_or data level ""))
+    (let e (call os_errno))
+    (if (ne e (const i64 0))
+      (do (return (make zlib_result err (field code e))))
+      (do))
+    (return (make zlib_result ok (field value out))))
+
   (fn decompress_or
-    (doc "zlib-decompress bytes with max output bound; fallback on error/overflow")
+    (doc "zlib-decompress bytes with max output bound; fallback on error/overflow (errno EINVAL/EFBIG/ENOSYS)")
     (params (data string) (max_out u64) (fallback string)) (ret string) (effects alloc)
     (return (zlib.decompress_or data max_out fallback)))
 
@@ -21,14 +37,35 @@
     (params (data string) (max_out u64)) (ret string) (effects alloc)
     (return (zlib.decompress_or data max_out "")))
 
+  (fn decompress_result
+    (doc "zlib-decompress bytes returning zlib_result (ok bytes including empty, or err errno: EINVAL malformed/max_out, EFBIG output exceeds max_out, ENOSYS provider)")
+    (params (data string) (max_out u64)) (ret zlib_result) (effects alloc io)
+    (let out (zlib.decompress_or data max_out ""))
+    (let e (call os_errno))
+    (if (ne e (const i64 0))
+      (do (return (make zlib_result err (field code e))))
+      (do))
+    (return (make zlib_result ok (field value out))))
+
   (fn gzip_compress_or
     (doc "gzip-compress bytes; fallback on runtime error")
     (params (data string) (level i64) (fallback string)) (ret string) (effects alloc)
     (return (zlib.gzip_compress_or data level fallback)))
 
   (fn gzip_compress
+    (doc "gzip-compress bytes (empty string on failure)")
     (params (data string) (level i64)) (ret string) (effects alloc)
     (return (zlib.gzip_compress_or data level "")))
+
+  (fn gzip_compress_result
+    (doc "gzip-compress bytes returning zlib_result (ok compressed bytes or err errno)")
+    (params (data string) (level i64)) (ret zlib_result) (effects alloc io)
+    (let out (zlib.gzip_compress_or data level ""))
+    (let e (call os_errno))
+    (if (ne e (const i64 0))
+      (do (return (make zlib_result err (field code e))))
+      (do))
+    (return (make zlib_result ok (field value out))))
 
   (fn gzip_decompress_or
     (doc "gzip-decompress bytes with max_out bound; fallback on error/overflow")
@@ -36,7 +73,18 @@
     (return (zlib.gzip_decompress_or data max_out fallback)))
 
   (fn gzip_decompress
+    (doc "gzip-decompress bytes with max_out bound (empty string on failure)")
     (params (data string) (max_out u64)) (ret string) (effects alloc)
     (return (zlib.gzip_decompress_or data max_out "")))
+
+  (fn gzip_decompress_result
+    (doc "gzip-decompress bytes returning zlib_result (ok bytes including empty, or err errno: EINVAL/EFBIG/ENOSYS)")
+    (params (data string) (max_out u64)) (ret zlib_result) (effects alloc io)
+    (let out (zlib.gzip_decompress_or data max_out ""))
+    (let e (call os_errno))
+    (if (ne e (const i64 0))
+      (do (return (make zlib_result err (field code e))))
+      (do))
+    (return (make zlib_result ok (field value out))))
 
 )

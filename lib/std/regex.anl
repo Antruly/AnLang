@@ -1,15 +1,61 @@
 (anl 1
   (module std.regex)
 
+  (import "os.anl" (only (errno os_errno)))
+
+  (type enum regex_compile_result
+    (variant ok (field handle i64))
+    (variant err (field code i64)))
+
+  (type enum regex_match_result
+    (variant found (field start u64) (field end u64))
+    (variant no_match)
+    (variant err (field code i64)))
+
   (fn compile
-    (doc "compile an extended POSIX regex; returns 0 on invalid pattern")
+    (doc "compile an extended POSIX regex; returns 0 on invalid pattern (errno EINVAL/ENOSYS/EINVAL provider failure)")
     (params (pattern string)) (ret i64) (effects alloc)
     (return (regex.compile pattern)))
+
+  (fn compile_result
+    (doc "compile an extended POSIX regex returning regex_compile_result (ok handle or err errno: EINVAL invalid pattern/unknown provider, ENOSYS unsupported platform/provider, ENOMEM)")
+    (params (pattern string)) (ret regex_compile_result) (effects alloc io)
+    (let h (regex.compile pattern))
+    (if (ne h (const i64 0))
+      (do (return (make regex_compile_result ok (field handle h))))
+      (do))
+    (let e (call os_errno))
+    (if (eq e (const i64 0)) (do (set e (const i64 5))) (do))
+    (return (make regex_compile_result err (field code e))))
 
   (fn match
     (doc "test whether text matches compiled pattern")
     (params (h i64) (text string)) (ret bool) (effects alloc)
     (return (regex.match h text)))
+
+  (fn match_span
+    (doc "match text against compiled regex returning regex_match_result (found byte start/end, no_match, or err errno: EBADF invalid handle, EINVAL/ENOSYS)")
+    (params (h i64) (text string)) (ret regex_match_result) (effects alloc io)
+    (let s (regex.match_span h text (const i64 0)))
+    (if (eq s (const i64 -1))
+      (do (return (make regex_match_result no_match)))
+      (do))
+    (if (lt s (const i64 0))
+      (do
+        (let e (call os_errno))
+        (if (eq e (const i64 0)) (do (set e (const i64 5))) (do))
+        (return (make regex_match_result err (field code e))))
+      (do))
+    (let en (regex.match_span h text (const i64 1)))
+    (if (lt en (const i64 0))
+      (do
+        (let e2 (call os_errno))
+        (if (eq e2 (const i64 0)) (do (set e2 (const i64 5))) (do))
+        (return (make regex_match_result err (field code e2))))
+      (do))
+    (return (make regex_match_result found
+              (field start (cast wrap u64 s))
+              (field end (cast wrap u64 en)))))
 
   (fn matches
     (doc "one-shot regex search: compile, match, free")
@@ -19,6 +65,20 @@
     (let ok (regex.match h text))
     (regex.free h)
     (return ok))
+
+  (fn matches_span
+    (doc "one-shot regex search returning regex_match_result (found byte start/end, no_match, or err errno)")
+    (params (pattern string) (text string)) (ret regex_match_result) (effects alloc io)
+    (let c (regex.compile pattern))
+    (if (eq c (const i64 0))
+      (do
+        (let e (call os_errno))
+        (if (eq e (const i64 0)) (do (set e (const i64 5))) (do))
+        (return (make regex_match_result err (field code e))))
+      (do))
+    (let r (call match_span c text))
+    (regex.free c)
+    (return r))
 
   (fn free
     (doc "release a compiled regex handle")
