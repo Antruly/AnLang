@@ -39,11 +39,11 @@
 
 ## 2. v1.0 草案章节结构（建议）
 
-以下为建议章节与缺口；各章在正文落地前保持 `placeholder` 或引用现有草案，不冒充已冻结。M3a/M3b/M3c/M3d/M3e 已落地第 1–10、12 章草案（见下表链接），其余章节仍按现有来源引用或保持 `placeholder`。
+以下为建议章节与缺口；各章在正文落地前保持 `placeholder` 或引用现有草案，不冒充已冻结。M3a/M3b/M3c/M3d/M3e/M3f 已落地第 0–10、12 章草案（见下表链接），第 11 章由 [VERSIONING.md](standard/VERSIONING.md) 承载；无剩余 `placeholder` 章节。
 
 | # | 章节 | 当前来源 | 状态 | 主要缺口 / 关联决策 |
 |---|---|---|---|---|
-| 0 | 规范用语、符合性定义、术语 | 新写 | placeholder | 规范用语/术语仍 placeholder；符合性/Tier 定义见[第 12 章](standard/v1.0/12-conformance-suite.md)草案（未冻结） |
+| 0 | [规范用语、符合性与术语](standard/v1.0/00-conformance.md) | 新写 | draft（M3f 草案） | 规范用语、术语索引、符合性/Tier 与版本摘要已落地；不含各章正文，Tier 定义与测试套件仍未冻结（见第 12 章）；D-019/D-021 未闭环 |
 | 1 | [词法与源格式](standard/v1.0/01-syntax.md)（含语法糖收口） | `ANL_FORMAT.md` + `CORE_TEXT.md` + 新写 | draft（M3a 草案） | 无形式语法/EBNF；`fmt` 规范格式未定义为标准；闭包 S1 仅实验证据未入标准（D-008） |
 | 2 | [类型与 effect](standard/v1.0/02-types-effects.md) | `CORE_IR.md` §1.3/§2 + `ANL_FORMAT.md` + 新写 | draft（M3a 草案） | i128 保留拒绝（D-013）；隐式 SIMD/bytes 内建类型；trait/dyn 布局（D-011）；线性句柄（D-005）；`string` 类型缺口 |
 | 3 | [所有权 / region / 借用 / 线性资源](standard/v1.0/03-ownership-regions.md) | `CORE_IR.md` §1–5 + `VALIDATOR.md`（`AnLangCode@becce23`）+ 新写 | draft（M3b 草案） | 区域记法/实例化算法（D-002 `blocking`）、部分移动 CFG/重初始化（D-004 `proposed`）、线性句柄（D-005 `blocking`）、buffer 贷款、并发任务/图区域（D-006 `blocking`） |
