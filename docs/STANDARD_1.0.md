@@ -51,7 +51,7 @@
 | 5 | [模块 / 包 / 清单](standard/v1.0/05-modules-packages.md) | `MODULES.md`（AnLangCode）+ `ANL_FORMAT.md` §7 + 新写 | draft（M3c 草案） | 64/32/1024 上限（D-012）、锁文件/registry 范围（D-016）、重导出未定义 |
 | 6 | [泛型 / trait / 对象 / 方法值](standard/v1.0/06-generics-traits.md) | `GENERICS.md` / `TRAITS*.md`（AnLangCode）+ 新写 | draft（M3c 草案） | 跨模块公开泛型、8E 口径/契约（D-011）、vtable ABI 内部边界、实例键（D-003） |
 | 7 | [并发 / 异步 / 协程](standard/v1.0/07-concurrency.md) | `CONCURRENCY.md` / `COROUTINES.md` / `BACKENDS.md` + 新写 | draft（M3d 草案） | 取消/超时、任务语义与阶段 3 模型（D-006 `blocking`）、协程子集（D-010 `proposed`）、平台 provider、`sync.raw_*` 文档口径差异 |
-| 8 | [C ABI / FFI / 原生 ABI / raw](standard/v1.0/08-ffi-abi.md) | `C_FFI.md` / `ANLBIND_FORMAT.md` / `TARGET_ABI.md` / `DUAL_ABI.md` / `RAW_MEMORY.md` + 新写 | draft（M3d 草案） | 非 x86-64、回调上限、`.anl.so` 承诺（D-015 `proposed`）、Linux x86-64 子集（D-014 `blocking`）、bindgen 受限范围与文档口径差异 |
+| 8 | [C ABI / FFI / 原生 ABI / raw](standard/v1.0/08-ffi-abi.md) | `C_FFI.md` / `ANLBIND_FORMAT.md` / `TARGET_ABI.md` / `DUAL_ABI.md` / `RAW_MEMORY.md` + 新写 | draft（M3d 草案） | 非 x86-64、回调上限、`.anl.so` 承诺（D-015 `proposed`）、Linux x86-64 子集（D-014 `blocking`）、bindgen 离线首切片（标量/单层指针/void*/C 字符串）与文档口径差异 |
 | 9 | [诊断 / CLI / 退出码](standard/v1.0/09-diagnostics-cli.md) | `DIAGNOSTICS.md`（AnLangCode）+ `ANL_FORMAT.md` §0 + 新写 | draft（M3a 草案） | CLI 契约集中化、trap 格式、`--json` schema（D-017）；`DIAGNOSTICS.md` 33 码 vs `CORE_IR.md` §6 22 码未同步 |
 | 10 | [标准库契约](standard/v1.0/10-stdlib-contract.md) | `STDLIB.md` + `STDLIB_DESIGN.md` + `BACKENDS.md` + 新写 | draft（M3e 草案） | provider conformance、独立版本策略、模块准入与待决策（D-020/D-019）、线性句柄（D-005）、模块计数 68/69 |
 | 11 | 版本 / edition / 兼容 / 弃用 / RFC | [standard/VERSIONING.md](standard/VERSIONING.md) | draft | 本次新增草案，待确认 |
@@ -105,6 +105,7 @@
 - **目录/状态一致性审计（M3f，2026-12-30）**：对 `STANDARD_1.0.md`、`DECISIONS.md`、`VERSIONING.md` 与 `v1.0/*.md` 做最小审计——685 个本地相对链接全部可解析（0 失败）；各章均为 `status: draft` 且与总览一致；正文引用的 D-001–D-021 均存在于 `DECISIONS.md`；`blocking`（D-002/D-005/D-006/D-008/D-011/D-014/D-016/D-021）与需确认的 5 项 `proposed`（D-012/D-015/D-018/D-019/D-020）在 `VERSIONING.md` §5 与 `DECISIONS.md` 口径一致；模块计数 68/69、诊断码 33 vs 22、CI `failed`/`unverified` 均按“未修正/未验证”记录，未发现互相矛盾的通过声明。新增第 0 章后已将第 12 章适用章节范围由“第 1–10 章/第 1–12 章”最小修正为“第 0–10 章/第 0–12 章”；其余语义决策项只记录、未改写。
 - **M4-sync 可变全局事实同步（2026-12-30）**：按 `AnLangCode@ce7f822` 同步：1.x 明确拒绝顶层/函数内 `(var ...)`/`(global ...)`/`(static ...)`/`(mutable ...)`（`E_UNSUPPORTED`，消息 `mutable global declarations are not supported in AnLang 1.x`），`(const ...)` 仍为编译期内联常量，unsafe FFI `extern.global.*` 边界保留；D-009 仍为 `proposed`（未冻结）。未在本槽位重跑 AnLangCode 测试，证据为引用（**not verified**）。
 - **M4-sync 闭包事实同步（2026-12-30）**：第 1–4、7、8、9 章按 `AnLangCode@ce7f822` 同步：实验闭包已实现 S1/S2/S3a/S3b-a/S3c 最小切片（Copy/拥有/共享借用/可变借用/有捕获 unsafe），S3b 剩余子集与 S4（泛型/trait/协程/FFI/C ABI/公开 `.anh`/动态 ABI 互操作等）未实现，无捕获 unsafe 稳定拒绝；D-008 仍为 `blocking`，v1 仍 `reserved/rejected`，不把全部闭包写成完成。未在本槽位重跑 AnLangCode 测试，证据为引用（**not verified**）。
+- **M4-sync bindgen 范围同步（2026-12-30）**：第 8 章按 `AnLangCode@c0ec17c` 同步离线 `anlangc bindgen`（C 头→`.anlbind`）首切片：支持标量、`void` 返回、标量/`const` 单层指针（含 `void *`、`const char *` C 字符串）、固定宽度整数别名与 `size_t`/`ssize_t`/`ptrdiff_t`；拒绝 `struct`/`union`/`enum`/`typedef`/回调/数组/变参/指针到指针/`_Atomic`/`volatile`/`restrict`/`long double`/全局/函数定义/`static`/`inline`（`E_UNSUPPORTED`）。未在本槽位重跑 `make bindgen-test`，证据为引用（**not verified**）。
 
 ## 5. 同步来源与基线
 

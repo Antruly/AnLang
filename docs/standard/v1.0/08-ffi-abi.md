@@ -52,10 +52,10 @@ C 类型必须在 `.anlbind` 中显式映射，不能从 AnLang 整数宽度猜�
 
 - **`.anlbind` 文件格式 v1**：UTF-8 单个 S 表达式 `(anlbind 1 (id ...) (target ...) (c-abi ...) (library ...) [types] [functions] [globals])`；一个文件描述一个目标平台和一个 C ABI 配置，跨目标须各写一份。字段顺序不影响语义，声明按 ID 排序，规范化编码与带域分隔 SHA-256 哈希标识绑定；绑定语义变化使哈希变化并触发包装重新检查。`types` 支持 `opaque`/`struct`/`union`/`enum` 与可选 `layout-check`；类型表达式支持 `ptr`/`ptr-const`/`array`/`fnptr` 与 `c-void`（仅指针目标或返回）；函数声明要求 `symbol`、`params`、`ret`、`effects`（`pure`/效果子集/`unknown`）、`unwind none` 与 `call-conv c`（唯一支持的约定）；全局声明含类型与 `mutable` 提示；验证覆盖语法/唯一性、目标与配置匹配、命名类型完整、布局匹配、签名/效果/约定与全局类型。安全包装函数是普通 `.anl` 源码，不写入 `.anlbind`；原始绑定接口不以安全函数形式进入 `.anh`。
 - **目标 ABI 描述 v1**：工具链内置、经审查的目标描述，不是项目源文件；字段含 `target`、`c-abi`、`object-format`、`dynamic-loader`、`endian`、`pointer`、`symbol-prefix`、`scalars`、`aliases`、`layout-version 1`、`stack-align`；布局算法规定标量/指针/枚举/数组/结构体/联合体/编译期递归非法；`(target, c-abi)` 唯一键；项目不能提供自定义描述改变布局或调用规则，描述与编译器内置参数/LLVM 数据布局不一致时拒绝加载，哈希固定进绑定结果与 `.anlo` 元数据。
-- **`bindgen` 当前范围（受限首切片）**：`anlangc bindgen` 只接受**标量、`void`、单层指针与 C 字符串原型**；跳过注释与预处理指令，不做宏展开；生成 `(effects unknown)` 并按绑定 ID 排序函数声明，复用既有 `.anlbind` 解析/消费路径、不定义新 ABI。**明确拒绝** `struct`/`union`/`enum`/`typedef`/函数指针回调/数组/变参等未支持形式，报 `E_UNSUPPORTED`；完整 C 头文件转换（布局与 `layout-check`、回调、数组、typedef、宏/`#include`、C 中间层生成）尚未实现。
+- **`bindgen` 当前范围（离线 C 头→`.anlbind` 首切片）**：`anlangc bindgen header.h --id ...` 不调用 C 预处理器或 C 编译器；接受普通外部函数原型（`extern` 可选）、**标量、`void` 返回、标量/`const` 单层指针（含 `void *`、`const char *` C 字符串）、固定宽度整数别名与 `size_t`/`ssize_t`/`ptrdiff_t`**；跳过注释与 `#` 预处理指令，不展开宏；生成 `(effects unknown)`（保守映射 `io | alloc | abort | task`）并按绑定 ID 排序函数声明，`link-name` 可选，复用既有 `.anlbind` 解析/消费路径、不定义新 ABI。**明确拒绝** `struct`/`union`/`enum`、`typedef`、函数指针/回调、数组、变参、`_Atomic`/`volatile`/`restrict`/`long double`、指针到指针、全局变量、函数定义、`static`/`inline`，报 `E_UNSUPPORTED`；函数 C 符号名须为 `.anlbind` 绑定 ID 形状的小写标识符，重复声明、非法参数或空函数集报 `E_FFI_ABI`。完整 C 头文件转换（布局与 `layout-check`、回调、数组、typedef、宏/`#include`、C 中间层生成）尚未实现。
 - **文档口径差异（未解决）**：[ANLBIND_FORMAT.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/ANLBIND_FORMAT.md) §4 仍写变参函数与按值聚合「尚不支持/须报告」，[RAW_MEMORY.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/RAW_MEMORY.md) §8.3 仍写仅开放普通单层 `repr(C)` 聚合；而 [C_FFI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/C_FFI.md) §3 记录联合体/嵌套聚合/变参/回调已在 x86-64 System V 落地。本章按当前实现事实写能力矩阵并保留该差异为待同步项（D-014），不把任一文档的过时限制当作最终冻结条款。
 
-依据：[ANLBIND_FORMAT.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/ANLBIND_FORMAT.md) §1–§7；[TARGET_ABI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/TARGET_ABI.md) §1–§7；[C_FFI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/C_FFI.md) §2、§3、§9。
+依据：[ANLBIND_FORMAT.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/ANLBIND_FORMAT.md) §1–§7；[TARGET_ABI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/TARGET_ABI.md) §1–§7；[C_FFI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/C_FFI.md) §2、§2.1、§3、§9；[`tests/bindgen_smoke.py`](https://github.com/Antruly/AnLangCode/blob/c0ec17c/tests/bindgen_smoke.py)。
 
 ## 4. 静态原生 ABI：`.anh` / `.anlo` / `.anla`
 
@@ -102,7 +102,7 @@ C 类型必须在 `.anlbind` 中显式映射，不能从 AnLang 整数宽度猜�
 |---|---|---|
 | C ABI 类型映射/`.anlbind` v1/目标 ABI 描述 v1 格式 | 格式草案已冻结文档化；实现与测试覆盖 Linux x86-64 System V | 可作冻结候选；调用边界仍受 D-014 `blocking` 约束，需 ABI-01 契约哈希/布局版本与真实平台证据 |
 | FFI 聚合/回调/全局/跨平台范围 | D-014 `blocking` | 只写 Linux x86-64 System V 已验证子集与明确能力矩阵；非 SysV/其他平台不承诺 |
-| `bindgen` 完整头文件转换 | 未实现（仅标量/单层指针/`void`/C 字符串首切片） | `struct`/`union`/`enum`/`typedef`/回调/数组/变参转换均拒绝；不得写成可用 |
+| `bindgen` 完整头文件转换 | 未实现（离线首切片：标量/`void`/单层指针含 `void*`/C 字符串；`AnLangCode@c0ec17c`） | `struct`/`union`/`enum`/`typedef`/回调/数组/变参等转换均报 `E_UNSUPPORTED`；不得写成可用 |
 | 文档口径一致性 | `.anlbind`/`RAW_MEMORY` 旧限制文本与 `C_FFI` 实现事实不一致（§3） | 待后续槽位同步；冻结前由 D-014/ABI-01 收敛能力矩阵 |
 | `.anh`/`.anlo`/`.anla` 静态原生 ABI | native ABI v1 垂直切片已落地（Linux ELF64） | 可作原型冻结候选；待 `DUAL_ABI.md` 迁移与 D-021 基线对齐 |
 | `.anl.so` 动态原生 ABI | D-015 `proposed`（需确认），实验扩展 | 不纳入 1.0 承诺；不得写成稳定公开 ABI |
@@ -115,7 +115,7 @@ C 类型必须在 `.anlbind` 中显式映射，不能从 AnLang 整数宽度猜�
 |---|---|---|
 | `C_FFI.md`/`ANLBIND_FORMAT.md`/`TARGET_ABI.md`/`DUAL_ABI.md`/`RAW_MEMORY.md` 迁移 | 仍位于 `AnLangCode/docs`；本仓库只引用 URL（第 2 章已有 RAW_MEMORY 证据链接） | 后续槽位迁入并降为引用/实现注记 |
 | 非 x86-64 平台 | Windows/macOS/其他架构 C ABI 与原生 ABI 未验证或未实现；Windows x64 聚合/变参 ABI 差异、macOS Mach-O 未验证 | 不宣称覆盖；待 BA-016/BA-017 与 ABI-01 补齐证据 |
-| `bindgen` 剩余能力 | 结构体/联合体/枚举布局与 `layout-check`、回调、数组、typedef、宏/`#include`、C 中间层生成未实现 | 明确拒绝，不得写成可用 |
+| `bindgen` 剩余能力 | 结构体/联合体/枚举布局与 `layout-check`、回调、数组、typedef、指针到指针、`_Atomic`/`volatile`/`restrict`/`long double`、变参/全局/函数定义、宏/`#include`、C 中间层生成未实现 | 明确拒绝（`E_UNSUPPORTED`），不得写成可用；未在本槽位重跑 `make bindgen-test`（**not verified**） |
 | 变参/聚合文档漂移 | `ANLBIND_FORMAT.md` §4、`RAW_MEMORY.md` §8.3 与 `C_FFI.md` 实现状态不一致 | 与 D-014/ABI-01 对齐后更新 §2 能力矩阵 |
 | 动态库加载/复现与回调生命周期 | `.anlr` 路径/哈希记录、受限变参属性、回调上下文所有权/注销接口、跨线程回调重入支持未完整 | 属于后续设计/实现缺口；安全包装层继续承担责任 |
 | 验证 | 本槽位未构建/运行 AnLangCode 测试；仅做静态文档与相对链接检查 | 所有实现/测试行为标为引用证据，**not verified**（D-021） |

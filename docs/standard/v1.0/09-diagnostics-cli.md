@@ -100,6 +100,7 @@
 | `build <file> ...` | 调用 clang 构建可执行文件/C ABI 动态库/静态库/实验 `.anl.so` | 见下方选项；`--shared` 与 `--static` 互斥退出码 2 |
 | `native-run <file> [program-args...]` | 编译并执行原生程序 | 退出码传播子进程状态（正常为子进程退出码，信号为 `128+signal`） |
 | `ffi-check`/`ffi-run`/`ffi-emit-llvm <abi> <binding.anlbind> <file> [manifest.anldep]` | FFI 绑定检查/执行/IR 输出 | 检查阶段失败非零退出且不生成产物 |
+| `bindgen <header.h> --id ID ...` | 离线 C 头→`.anlbind` 受限首切片 | 仅标量/`void`/单层指针（含 `void*`、`const char*` C 字符串）等；拒绝 struct/union/enum/typedef/回调/数组/变参等报 `E_UNSUPPORTED`，重复/非法声明或空函数集报 `E_FFI_ABI`；不调用 C 预处理器/编译器（`AnLangCode@c0ec17c`） |
 | `fmt <file> [out]` / `fmt -w <file>` | 规范 S 表达式格式化 | 注释会被去掉；格式本身未标准化 |
 | `summary <file> [symbol]` | 输出模块/类型/函数 JSON 摘要 | 可按符号过滤 |
 | `deps <file>` / `manifest <file>` | 输出依赖 JSON / 清单与解析映射 JSON | 清单查询失败仅 stderr 诊断、不输出部分 JSON |
@@ -190,7 +191,7 @@
 
 ## 6. 实现与测试证据
 
-以下路径位于 `Antruly/AnLangCode@c1fe183`（只读证据，未在本槽位重跑）；标注 `AnLangCode@ce7f822` 的行内链接属于 M4-sync 同步证据（同样未在本槽位重跑）。
+以下路径位于 `Antruly/AnLangCode@c1fe183`（只读证据，未在本槽位重跑）；标注 `AnLangCode@ce7f822`/`c0ec17c` 的行内链接属于 M4-sync 同步证据（同样未在本槽位重跑）。
 
 | 范围 | 实现/文档 | 测试 |
 |---|---|---|

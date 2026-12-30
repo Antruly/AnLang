@@ -215,7 +215,7 @@
 
 - **状态**：`blocking`
 - **主题**：C FFI 按值聚合、回调、全局变量及跨平台 ABI 的 v1 范围。
-- **现状**：x86-64 SysV 已验证（结构体/联合体/嵌套聚合按值与返回、变参调用；最多 16 个回调参数）；超过 16 个回调参数、聚合/嵌套函数指针回调签名等显式拒绝；非 SysV/其他平台未定；`C_FFI.md` §9、`DUAL_ABI.md` §1（AnLangCode@a0b301b）明确 x86-64 SysV/Linux ELF64 边界与 `.anl.so` 垂直切片/无签名。
+- **现状**：x86-64 SysV 已验证（结构体/联合体/嵌套聚合按值与返回、变参调用；最多 16 个回调参数）；超过 16 个回调参数、聚合/嵌套函数指针回调签名等显式拒绝；非 SysV/其他平台未定；`AnLangCode@c0ec17c` 记录离线 `anlangc bindgen` 首切片（C 头→`.anlbind`：标量/`void`/单层指针含 `void*`/C 字符串；拒绝 struct/union/enum/typedef/回调/数组/变参等，`C_FFI.md` §2.1）；`C_FFI.md` §9、`DUAL_ABI.md` §1 明确 x86-64 SysV/Linux ELF64 边界与 `.anl.so` 垂直切片/无签名。
 - **选项**：
   - (a) v1 只规范 Linux x86-64 C ABI 子集并给出明确能力矩阵；
   - (b) v1 承诺全平台完整 ABI；
