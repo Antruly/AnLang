@@ -44,7 +44,7 @@
 | # | 章节 | 当前来源 | 状态 | 主要缺口 / 关联决策 |
 |---|---|---|---|---|
 | 0 | [规范用语、符合性与术语](standard/v1.0/00-conformance.md) | 新写 | draft（M3f 草案） | 规范用语、术语索引、符合性/Tier 与版本摘要已落地；不含各章正文，Tier 定义与测试套件仍未冻结（见第 12 章）；D-019/D-021 未闭环 |
-| 1 | [词法与源格式](standard/v1.0/01-syntax.md)（含语法糖收口） | `ANL_FORMAT.md` + `CORE_TEXT.md` + 新写 | draft（M3a 草案） | 无形式语法/EBNF；`fmt` 规范格式未定义为标准；闭包 S1 仅实验证据未入标准（D-008） |
+| 1 | [词法与源格式](standard/v1.0/01-syntax.md)（含语法糖收口） | `ANL_FORMAT.md` + `CORE_TEXT.md` + 新写 | draft（M3a 草案） | 无形式语法/EBNF；`fmt` 规范格式未定义为标准；闭包 S1/S2/S3a/S3b-a/S3c 仅实验证据未入标准，S3b 剩余/S4 未实现（D-008） |
 | 2 | [类型与 effect](standard/v1.0/02-types-effects.md) | `CORE_IR.md` §1.3/§2 + `ANL_FORMAT.md` + 新写 | draft（M3a 草案） | i128 保留拒绝（D-013）；隐式 SIMD/bytes 内建类型；trait/dyn 布局（D-011）；线性句柄（D-005）；`string` 类型缺口 |
 | 3 | [所有权 / region / 借用 / 线性资源](standard/v1.0/03-ownership-regions.md) | `CORE_IR.md` §1–5 + `VALIDATOR.md`（`AnLangCode@becce23`）+ 新写 | draft（M3b 草案） | 区域记法/实例化算法（D-002 `blocking`）、部分移动 CFG/重初始化（D-004 `proposed`）、线性句柄（D-005 `blocking`）、buffer 贷款、并发任务/图区域（D-006 `blocking`） |
 | 4 | [Core IR 与降级表](standard/v1.0/04-core-ir-validation.md) | `CORE_IR.md` + `CORE_TEXT.md` + `VALIDATOR.md`（`AnLangCode@becce23`）+ 新写 | draft（M3b 草案） | 文本/二进制编码（D-001 `proposed`）、递归/shared 判据（D-003 `proposed`）、区域记法/实例化算法（D-002 `blocking`）、部分移动（D-004 `proposed`）、线性句柄（D-005 `blocking`）、并发任务/图区域（D-006 `blocking`）、trap/诊断附录（D-017 `proposed`）、EBNF 缺口 |
@@ -63,7 +63,7 @@
   （后续 M4 才可能使用）。当前 `STANDARD_1.0.md` 为 `draft`。
 - **决策状态**见 [DECISIONS.md](standard/DECISIONS.md)：`proposed`（已有推荐但未冻结，含需维护者/用户确认的
   5 项）、`blocking`（未闭环前阻塞对应章节冻结）、`deferred-post-1.0`（明确推迟到 1.0 之后）。
-- **保留与拒绝**：v1.0 允许把尚未实现的能力写为 `reserved/rejected`（D-019），例如闭包（D-008）、
+- **保留与拒绝**：v1.0 允许把尚未实现的能力写为 `reserved/rejected`（D-019），例如闭包完整能力（D-008；当前实现仅 S1/S2/S3a/S3b-a/S3c 实验子集，S3b 剩余/S4 未实现）、
   可变全局（D-009；1.x 明确拒绝顶层/函数内 `var/global/static/mutable`，`E_UNSUPPORTED`）、i128/u128（D-013）；不得写成已接受语法或可用功能。
 - **`.anl.so`**：按 本轮评估方向列为实验性扩展，不纳入 1.0 发布承诺（D-015，状态 `proposed`）。
 - **模块上限**：标准写最小保证并把 64/32/1024 当前上限列为实现限制，若后续 `COMP-02` 移除硬上限再更新（D-012）。
@@ -104,6 +104,7 @@
   `AnLangCode@a0b301b` 不同；未在本槽位重跑 AnLangCode 测试或 CI，所有实现/测试状态为引用证据（`not verified`），待 D-021 核对。
 - **目录/状态一致性审计（M3f，2026-12-30）**：对 `STANDARD_1.0.md`、`DECISIONS.md`、`VERSIONING.md` 与 `v1.0/*.md` 做最小审计——685 个本地相对链接全部可解析（0 失败）；各章均为 `status: draft` 且与总览一致；正文引用的 D-001–D-021 均存在于 `DECISIONS.md`；`blocking`（D-002/D-005/D-006/D-008/D-011/D-014/D-016/D-021）与需确认的 5 项 `proposed`（D-012/D-015/D-018/D-019/D-020）在 `VERSIONING.md` §5 与 `DECISIONS.md` 口径一致；模块计数 68/69、诊断码 33 vs 22、CI `failed`/`unverified` 均按“未修正/未验证”记录，未发现互相矛盾的通过声明。新增第 0 章后已将第 12 章适用章节范围由“第 1–10 章/第 1–12 章”最小修正为“第 0–10 章/第 0–12 章”；其余语义决策项只记录、未改写。
 - **M4-sync 可变全局事实同步（2026-12-30）**：按 `AnLangCode@ce7f822` 同步：1.x 明确拒绝顶层/函数内 `(var ...)`/`(global ...)`/`(static ...)`/`(mutable ...)`（`E_UNSUPPORTED`，消息 `mutable global declarations are not supported in AnLang 1.x`），`(const ...)` 仍为编译期内联常量，unsafe FFI `extern.global.*` 边界保留；D-009 仍为 `proposed`（未冻结）。未在本槽位重跑 AnLangCode 测试，证据为引用（**not verified**）。
+- **M4-sync 闭包事实同步（2026-12-30）**：第 1–4、7、8、9 章按 `AnLangCode@ce7f822` 同步：实验闭包已实现 S1/S2/S3a/S3b-a/S3c 最小切片（Copy/拥有/共享借用/可变借用/有捕获 unsafe），S3b 剩余子集与 S4（泛型/trait/协程/FFI/C ABI/公开 `.anh`/动态 ABI 互操作等）未实现，无捕获 unsafe 稳定拒绝；D-008 仍为 `blocking`，v1 仍 `reserved/rejected`，不把全部闭包写成完成。未在本槽位重跑 AnLangCode 测试，证据为引用（**not verified**）。
 
 ## 5. 同步来源与基线
 

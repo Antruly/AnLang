@@ -137,7 +137,7 @@
 
 - **状态**：`blocking`
 - **主题**：闭包/捕获语法与语义是否进入 v1.0。
-- **现状**：`CLOSURES.md`（AnLangCode@a0b301b）已有设计与分阶段路线图，但当前编译器在阶段 0 稳定拒绝 `(closure ...)`/捕获形态（见 [ANL_FORMAT.md](../ANL_FORMAT.md) §7）；尚未实现。
+- **现状**：`CLOSURES.md`（`AnLangCode@ce7f822`）记录已实现 S1 Copy 捕获、S2 拥有捕获/可变状态、S3a 共享借用捕获、S3b-a 可变借用捕获与 S3c unsafe 闭包最小切片（模块内实验实现，含 `(move NAME)`/`(borrow NAME)`/`(borrow-mut NAME)`/有捕获 `(safety unsafe)`）；S3b 其余子集与 S4（泛型/trait/协程/FFI/C ABI/公开 `.anh`/动态 ABI 互操作与契约收敛）尚未实现，无捕获 `(safety unsafe)` 闭包稳定拒绝。部分实现落地不构成完整闭包或 v1 承诺，标准仍按推荐 b 标 `reserved/rejected`，本条继续 `blocking` 直至 S3b 剩余/S4 与纳入版本决策闭合。
 - **选项**：
   - (a) v1 写入闭包规范并等待实现；
   - (b) v1 标 `reserved/rejected`，1.x 再纳入；
@@ -278,7 +278,7 @@
 
 - **状态**：`proposed`（**需确认**：方案报告 §6 第 2 项；本轮评估方向：允许 v1.0 对尚未实现项写为 reserved/rejected，不得把未实现功能写成可用）
 - **主题**：v1.0 标准能否以及如何描述尚未实现的能力。
-- **现状**：当前已有稳定拒绝行为（如 `i128`/`u128`、闭包 `(closure ...)` 阶段 0 拒绝），但“v1 标准文本可将其标为 reserved/rejected”的政策尚未在标准中正式记录。
+- **现状**：当前已有稳定拒绝行为（如 `i128`/`u128`、无捕获 `(safety unsafe)` 闭包与 S3b/S4 未实现闭包形态），实验闭包 S1/S2/S3a/S3b-a/S3c 子集已接受但未纳入 v1 标准；但“v1 标准文本可将其标为 reserved/rejected”的政策尚未在标准中正式记录。
 - **选项**：
   - (a) 允许 v1 对未实现项写为 `reserved/rejected`，禁止写成可用；
   - (b) v1 只写已实现能力，未实现项完全不出现；

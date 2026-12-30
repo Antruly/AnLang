@@ -29,7 +29,7 @@
 | 项目 | 规范条款摘要 | 依据 |
 |---|---|---|
 | 可跨线程值 | Copy 标量；无捕获静态函数值；`i64` 同步/线程句柄（可经 `u64` 往返）；`(shared T)`（共享本身不提供原子性，且不得含原始指针）；只读 `string`（进程级字符串 arena）；原始指针仅表示地址，其存活与并发互斥由调用者 unsafe 契约负责 | [CONCURRENCY.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/CONCURRENCY.md) §2.1 |
-| 禁止跨线程 | `own T`、区域引用/借用/切片与绑定区域的贷款、栈/帧来源原始指针、含 `own`/引用/区域标记的非 Copy 聚合；语言无闭包捕获，`spawn` 唯一输入为值传递 `u64` | [CONCURRENCY.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/CONCURRENCY.md) §2.2 |
+| 禁止跨线程 | `own T`、区域引用/借用/切片与绑定区域的贷款、栈/帧来源原始指针、含 `own`/引用/区域标记的非 Copy 聚合；v1 标准无闭包捕获，当前实验闭包 S1/S2/S3a/S3b-a/S3c（含 `(move ...)`/`(borrow ...)`/`(borrow-mut ...)`/有捕获 `(safety unsafe)`）不可跨线程发送或用作 `thread.spawn` 工作函数（`E_TYPE_MISMATCH`/`E_UNSUPPORTED`），`spawn` 唯一输入为值传递 `u64` | [CONCURRENCY.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/CONCURRENCY.md) §2.2；[CLOSURES.md](https://github.com/Antruly/AnLangCode/blob/ce7f822/docs/CLOSURES.md) §5.6、§7.6；D-008 `blocking` |
 | 生命周期 | 每个成功 `spawn` 的句柄必须恰好 `join` 一次；线程句柄表有界（当前实现默认 256 个存活句柄），耗尽或创建失败返回 0；主线程返回前须 join 全部工作线程，字符串 arena 清理不得与存活线程并发；不自动 join 后台线程 | [CONCURRENCY.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/CONCURRENCY.md) §2.3、§7 |
 | 无效/失效句柄 | 0、越界、已释放、世代不匹配句柄按确定值失败：原子 load/add/sub/cas 与 `join` 返回 0，store 与锁/条件变量操作返回 `false`，不崩溃、不触碰已释放对象；非拥有者 unlock 或解锁未加锁锁返回 `false` | [CONCURRENCY.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/CONCURRENCY.md) §7、§8；[ANL_FORMAT.md](../../ANL_FORMAT.md) §6.4 |
 | 失败边界 | 工作函数内 `abort`、运行时陷阱或未捕获错误以非零状态终止整个进程，不进行线程局部恢复或锁清理；原生后端无数据竞争静态证明，非原子并发读写同一位置属数据竞争 UB | [CONCURRENCY.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/CONCURRENCY.md) §2.3、§2.5、§7 |

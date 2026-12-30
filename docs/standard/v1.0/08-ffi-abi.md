@@ -83,8 +83,9 @@ C 类型必须在 `.anlbind` 中显式映射，不能从 AnLang 整数宽度猜�
 - `(repr c)`/`(repr c packed)` 结构体布局、`(sizeof TYPE)`/`(alignof TYPE)`/`(offsetof TYPE FIELD)` 编译期内建采用目标 ABI 描述 `layout-version 1`；`repr(C)` 字段限于 Copy 标量（不含 128 位）、原始指针、固定数组与嵌套 `repr(C)` 结构体；填充字节不可比较/读取；packed 字段按字节组装/拆分，未对齐自然访问属 UB。
 - FFI 调用边界：`call.extern`/`call.fnptr` 仅不安全上下文；绑定参数/返回值的效果必须由调用者覆盖；布尔从 C 进入安全代码前须验证为 0/1；`string` 不隐式转指针，需在包装层保证地址稳定与长度/编码；C 分配内存只由库声明的释放函数回收，不交给 AnLang 分配器。
 - `(export c)` 导出：签名限 C ABI 类型，函数值与 `(dyn Trait)` 拒绝（`E_TYPE_INVALID`）；接受或返回原始指针的导出必须 `(safety unsafe)`；导出函数不得向 C 调用者展开 AnLang 栈或传播语言级失败，回调 thunk 不得跨 C 边界抛出/传播失败，可能由任意线程调用，生命周期/注销/并发由包装层与绑定契约负责。
+- 闭包与 C ABI 隔离（实验闭包 S1/S2/S3a/S3b-a/S3c，S4 互操作未实现）：闭包值/类型不得出现在 `(export c)`、extern 声明、`.anlbind`、`lib.symbol`、`call.fnptr`/`export.fnptr` 或原生 `.anh`/`.anl.so` 公开 ABI（`E_TYPE_INVALID` 消息 `closure type is not allowed in C ABI signatures` 或接口导出 `E_UNSUPPORTED`）；安全闭包 rawptr 参数/返回/捕获报 `E_TYPE_INVALID`，C 回调仍经 `(export c)` 包装函数 + `(export.fnptr ...)`，闭包不能直接转 C 函数指针。依据：[CLOSURES.md](https://github.com/Antruly/AnLangCode/blob/ce7f822/docs/CLOSURES.md) §6.2、§7.6；D-008 `blocking`。
 
-依据：[RAW_MEMORY.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/RAW_MEMORY.md) §2、§3、§8、§9；[C_FFI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/C_FFI.md) §5、§6；[ANL_FORMAT.md](../../ANL_FORMAT.md) §2.3、§6.1、§6.3。
+依据：[RAW_MEMORY.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/RAW_MEMORY.md) §2、§3、§8、§9；[C_FFI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/C_FFI.md) §5、§6；[ANL_FORMAT.md](../../ANL_FORMAT.md) §2.3、§6.1、§6.3；[CLOSURES.md](https://github.com/Antruly/AnLangCode/blob/ce7f822/docs/CLOSURES.md) §7.6（M4-sync，未重跑）。
 
 ## 7. 原生工具链契约与平台边界
 
