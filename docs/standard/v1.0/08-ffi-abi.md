@@ -1,0 +1,134 @@
+# 第 8 章 C ABI、FFI 与原生 ABI（草案）
+
+- status: draft
+- 规范状态：draft（未冻结，可变更；D-014 `blocking`，D-015 `proposed`（需确认），D-021 `blocking`）
+- 日期：2026-12-30
+- 上游：Antruly/AnLang#22（Phase 1 / STD-00）、#23（STD-00 M3d）
+- 规范来源：[ANL_FORMAT.md](../../ANL_FORMAT.md) §2.3、§6.1、§6.3、§7、[RAW_MEMORY.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/RAW_MEMORY.md)、[C_FFI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/C_FFI.md)、[ANLBIND_FORMAT.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/ANLBIND_FORMAT.md)、[TARGET_ABI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/TARGET_ABI.md)、[DUAL_ABI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/DUAL_ABI.md)、[STDLIB.md](../../STDLIB.md)（AnLangCode 实现/设计文档，待迁移）
+- 决策与版本：[DECISIONS.md](../DECISIONS.md) D-005、D-011、D-014、D-015、D-019、D-021；[VERSIONING.md](../VERSIONING.md)
+- 实现/测试证据快照：`Antruly/AnLangCode@c0ec17c`（只读证据，未在本槽位重跑 AnLangCode 测试；与同步文档基线 `a0b301b` 的差异见 D-021）
+
+> **规范性范围**：C ABI/FFI 安全边界与三层模型、C 类型映射与 Linux x86-64 System V 已验证能力矩阵、`.anlbind` v1 与目标 ABI 描述 v1 的格式/校验契约、`bindgen` 当前受限范围、`.anh`/`.anlo`/`.anla` 静态原生 ABI（native ABI v1）、`.anl.so` 动态库仅作实验扩展、原始指针/`repr(C)`/`export c` 边界、原生工具链契约与未验证平台边界。
+>
+> **非规范性范围**：实现阶段编号（C-1–C-6、阶段 2/3 等）与路线图、测试命令与运行结果、消息文本（除稳定诊断码/拒绝契约外）、完整 C 头文件转 `.anlbind`/C 中间层设计、签名与供应链计划、未验证平台的 ABI 细节。
+
+## 1. 安全边界与三层模型
+
+- 调用 C 代码永远是不安全操作；`.anlbind` 与编译器只检查声明、布局、类型转换与调用约定，不能验证动态库实际二进制是否匹配签名或遵守契约。进程内加载的原生库拥有整个进程权限；内存安全只覆盖安全 AnLang 代码与正确实现的安全包装函数，不覆盖外来代码本身。
+- 三层边界：(1) **绑定声明**精确描述目标平台的 C ABI 类型、符号、调用约定与效果断言；(2) **不安全调用** `call.extern`、`call.fnptr`、`lib.*`、`export.fnptr` 等只能出现在不安全上下文中；(3) **安全包装函数**以不安全代码实现、对外暴露安全签名，负责空指针/长度/范围/编码/所有权/错误码/线程/回调生命周期，并作为受审计的信任边界记录。
+- 支持范围限定为 **C ABI**（链接 `.so`/`.dll`/`.dylib` 与运行时显式加载）；C++、Objective-C、C# 等对象 ABI 不在范围内，需要时先提供稳定 C 接口或中间层。效果声明 `(effects pure)`/`(effects unknown)`/组合是绑定作者的受审查断言，编译器只检查调用者效果覆盖绑定声明（`E_EFFECT_MISMATCH`/V16），不验证 C 内部行为。
+
+依据：[C_FFI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/C_FFI.md) §1、§6、§9；[RAW_MEMORY.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/RAW_MEMORY.md) §9；[ANL_FORMAT.md](../../ANL_FORMAT.md) §6.1。
+
+## 2. C 类型映射与能力矩阵
+
+C 类型必须在 `.anlbind` 中显式映射，不能从 AnLang 整数宽度猜测；整数/浮点与 C 类型间无隐式转换，跨边界缩小、浮点转整数与无符号转换使用检查形式，失败不得静默截断。
+
+| C 侧 | 绑定类型 | 规则 |
+|---|---|---|
+| `void` 返回/指针目标 | `c-void` | 进入 Core 映射为 `unit`；作为指针目标表示不透明类型 |
+| `char`/`signed char`/`unsigned char` | `c-char`/`c-schar`/`c-uchar` | 不默认按文本处理；`c-char` 符号性由目标描述给出 |
+| `short`/`int`/`long`/`long long` 及无符号 | `c-short`/`c-int`/`c-long`/`c-llong` 等 | 宽度与对齐由目标 ABI 描述决定 |
+| `intN_t`/`uintN_t` | `c-int8`…`c-uint64` | 经目标描述别名解析，目标支持时才可用；超过 64 位拒绝 |
+| `size_t`/`ssize_t`/`ptrdiff_t` | `c-size`/`c-ssize`/`c-ptrdiff` | 大小等于指针大小，不等同固定宽度整数 |
+| `float`/`double`/`_Bool` | `c-float`/`c-double`/`c-bool` | IEEE 754；`_Bool` 进入安全代码前须验证为 0/1；`long double` 不支持 |
+| `T *`/`const T *` | `(ptr T)`/`(ptr-const T)` | 对应语言 `(rawptr-mut T)`/`(rawptr T)`，可含 null，解引用仅在不安全上下文 |
+| 函数指针 | `(fnptr (params ...) (ret ...))` | 默认 C 调用约定、固定参数；与 AnLang `(fn ...)` 函数值严格分离、无隐式转换 |
+| 结构体/联合体/枚举/固定数组 | `(struct ...)`/`(union ...)`/`(enum ...)`/`(array T N)` | 布局按目标 ABI 描述计算，可写 `layout-check`；数组仅作字段、不自动衰变为指针；位域不直接映射 |
+
+**能力矩阵（按 D-014 推荐方向，唯一已验证基线为 Linux x86-64 System V / ELF64；尚未冻结）**：
+
+| 能力 | 当前规范状态 | 依据/边界 |
+|---|---|---|
+| 标量、指针、`void`、C 字符串（指针+长度契约） | 已验证子集；`i128`/`u128` 在解析/检查期拒绝，绑定中超过 64 位整数字段/参数/返回值拒绝 | [C_FFI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/C_FFI.md) §3；[ANL_FORMAT.md](../../ANL_FORMAT.md) §7；D-013、D-014 |
+| 按值聚合、联合体、嵌套聚合、浮点混合参数/返回 | 按 x86-64 System V 八字节分类：`<=16` 字节按 INTEGER/SSE coercion 进寄存器，寄存器不足落栈；`>16` 字节与 MEMORY 类走栈/`sret`/`byval`；联合体成员在偏移 0 合并类别；解释器与 LLVM 后端逐行对拍 | [C_FFI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/C_FFI.md) §3、§9；[TARGET_ABI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/TARGET_ABI.md) §4–§5 |
+| 变参调用 | 绑定可声明变参；调用点固定参数按签名检查，额外实参按 C 默认提升（`bool`/窄整数→`int`，`float`→`double`），允许标量/指针/按值聚合/导出 C 回调，并设置 `%al` 为 SSE 寄存器使用数 | [C_FFI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/C_FFI.md) §3、§9 |
+| 函数指针回调 | 单次调用最多 16 个回调参数（含变参回调实参）；常用回调签名最多 6 个整型/指针/布尔参数或最多 3 个含浮点参数，返回标量/指针/`void`；C 可在同次调用多次回调，回调仅在调用期间同步有效 | [C_FFI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/C_FFI.md) §3、§9 |
+| 全局变量 | 整数/布尔/浮点/指针及标量字段聚合（`<=4096` 字节）；访问只产生原始地址/指针，解引用与写入仍为 unsafe | [C_FFI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/C_FFI.md) §3；[ANLBIND_FORMAT.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/ANLBIND_FORMAT.md) §5 |
+| 明确拒绝/上限 | 超过 16 个回调参数（含变参回调）、聚合/嵌套函数指针回调签名、无法分类的聚合字节布局、位域、`long double`、向量/复数/`_Atomic`、灵活/零长数组、`packed`/显式对齐属性、函数值与 trait 对象跨 C ABI、`repr(C)` 联合体/位域/枚举作为语言 `repr(C)` 字段 | [C_FFI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/C_FFI.md) §3、§9；[ANLBIND_FORMAT.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/ANLBIND_FORMAT.md) §3；[RAW_MEMORY.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/RAW_MEMORY.md) §8.3；[ANL_FORMAT.md](../../ANL_FORMAT.md) §2.3、§7 |
+| 其他平台/架构 | **未验证**：非 x86-64 System V 的聚合/变参分类、Windows x64 ABI、macOS、其他架构均未在标准中承诺；`TARGET_ABI.md` 虽列出 `win64-x64-v1`/`aapcs64-v1`/`apple-arm64-v1` 配置名，当前验证与规范只到 Linux x86-64 System V 子集 | [C_FFI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/C_FFI.md) §9；[TARGET_ABI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/TARGET_ABI.md) §5；D-014 `blocking` |
+
+## 3. `.anlbind` v1、目标 ABI 描述与 `bindgen` 当前范围
+
+- **`.anlbind` 文件格式 v1**：UTF-8 单个 S 表达式 `(anlbind 1 (id ...) (target ...) (c-abi ...) (library ...) [types] [functions] [globals])`；一个文件描述一个目标平台和一个 C ABI 配置，跨目标须各写一份。字段顺序不影响语义，声明按 ID 排序，规范化编码与带域分隔 SHA-256 哈希标识绑定；绑定语义变化使哈希变化并触发包装重新检查。`types` 支持 `opaque`/`struct`/`union`/`enum` 与可选 `layout-check`；类型表达式支持 `ptr`/`ptr-const`/`array`/`fnptr` 与 `c-void`（仅指针目标或返回）；函数声明要求 `symbol`、`params`、`ret`、`effects`（`pure`/效果子集/`unknown`）、`unwind none` 与 `call-conv c`（唯一支持的约定）；全局声明含类型与 `mutable` 提示；验证覆盖语法/唯一性、目标与配置匹配、命名类型完整、布局匹配、签名/效果/约定与全局类型。安全包装函数是普通 `.anl` 源码，不写入 `.anlbind`；原始绑定接口不以安全函数形式进入 `.anh`。
+- **目标 ABI 描述 v1**：工具链内置、经审查的目标描述，不是项目源文件；字段含 `target`、`c-abi`、`object-format`、`dynamic-loader`、`endian`、`pointer`、`symbol-prefix`、`scalars`、`aliases`、`layout-version 1`、`stack-align`；布局算法规定标量/指针/枚举/数组/结构体/联合体/编译期递归非法；`(target, c-abi)` 唯一键；项目不能提供自定义描述改变布局或调用规则，描述与编译器内置参数/LLVM 数据布局不一致时拒绝加载，哈希固定进绑定结果与 `.anlo` 元数据。
+- **`bindgen` 当前范围（受限首切片）**：`anlangc bindgen` 只接受**标量、`void`、单层指针与 C 字符串原型**；跳过注释与预处理指令，不做宏展开；生成 `(effects unknown)` 并按绑定 ID 排序函数声明，复用既有 `.anlbind` 解析/消费路径、不定义新 ABI。**明确拒绝** `struct`/`union`/`enum`/`typedef`/函数指针回调/数组/变参等未支持形式，报 `E_UNSUPPORTED`；完整 C 头文件转换（布局与 `layout-check`、回调、数组、typedef、宏/`#include`、C 中间层生成）尚未实现。
+- **文档口径差异（未解决）**：[ANLBIND_FORMAT.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/ANLBIND_FORMAT.md) §4 仍写变参函数与按值聚合「尚不支持/须报告」，[RAW_MEMORY.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/RAW_MEMORY.md) §8.3 仍写仅开放普通单层 `repr(C)` 聚合；而 [C_FFI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/C_FFI.md) §3 记录联合体/嵌套聚合/变参/回调已在 x86-64 System V 落地。本章按当前实现事实写能力矩阵并保留该差异为待同步项（D-014），不把任一文档的过时限制当作最终冻结条款。
+
+依据：[ANLBIND_FORMAT.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/ANLBIND_FORMAT.md) §1–§7；[TARGET_ABI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/TARGET_ABI.md) §1–§7；[C_FFI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/C_FFI.md) §2、§3、§9。
+
+## 4. 静态原生 ABI：`.anh` / `.anlo` / `.anla`
+
+| 产物/机制 | 规范条款摘要 | 依据/诊断 |
+|---|---|---|
+| 原生 `.anh` | 顶层 `(anh 1 (module ...) (abi (version 1) (layout-version 1) (target "x86_64-pc-linux-gnu") (compiler-version ...) (contract-hash ...) (codegen-hash ...)) (types ...) (functions ...) [consts ...])`；只含公开、非泛型、非 `main` 声明（`(private)` 不导出），可选公开常量段按名称排序；无公开声明变化时旧 `.anh` 字节不变 | [DUAL_ABI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/DUAL_ABI.md) §2.1 |
+| 契约/代码生成哈希 | `contract-hash` 对去掉 `(abi ...)` 行后的规范接口正文（含可选 `consts`）计算 SHA-256；函数体变化不改变契约哈希；v1 无公开泛型模板，`codegen-hash` 固定为空输入摘要 | [DUAL_ABI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/DUAL_ABI.md) §2.1 |
+| `.anlo` 与 `.anlmeta` | ELF64 可重定位对象（`-fPIC`），公开函数按模块命名空间导出（`demo__abi__point_sum`），`(export c)` 同时生成 C 别名，私有/`main`/内部 helper 不导出；内嵌 `anlmeta 1` 键值元数据（module/abi/layout/target/compiler/contract/codegen/export 列表）；链接前有界读取并校验元数据、哈希与导出集合 | [DUAL_ABI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/DUAL_ABI.md) §2.2 |
+| `.anla` 归档 | `anlangc anla create/list/extract` 生成标准 `ar` 归档，固定三成员顺序 `module.anlo`、`module.anh`、`anla.manifest`，固定 `mtime=0`/`uid=0`/`gid=0`/`mode=100644` 与单 `\n` 填充；清单记录格式/版本、模块/ABI/布局/目标/编译器/契约/代码生成哈希及前两成员尺寸与 SHA-256；`list`/`extract` 先完整校验（拒绝非归档、截断、额外/重复/乱序成员、路径穿越、校验和不符、`.anh` 与 `.anlo` 不一致），失败不写出成员；`--json` 输出字段顺序固定，稳定退出码 `0`/`1`/`2`/`3`/`4` | [DUAL_ABI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/DUAL_ABI.md) §2.5 |
+| 查找与消费 | 相对 `.anh` 所在目录按 `<stem>.anlo`、`lib<stem>.anla`、`lib<stem>.anlo`、`lib<stem>.anl.so`、`<stem>.anl.so` 查找（静态优先），未命中再查 `ANLANG_LIB_PATH`；元数据不匹配/未找到以退出码 1 失败且不写产物或更新缓存；解释器 `run` 明确诊断不支持原生导入，`build`/`native-run` 走 LLVM 后端 | [DUAL_ABI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/DUAL_ABI.md) §2、§3 |
+| 原生 ABI v1 限制 | 仅支持 `x86_64-pc-linux-gnu` ELF64；原生模块可导入纯 `.anl` stdlib/源码模块（编译期内联自包含、导入符号不导出），但拒绝 `.anh` 原生接口导入、协程、公开泛型、公开 trait/impl 与 trait 对象签名；跨模块泛型/模板原生导出未实现；Windows 原生 ABI/Windows `anlo` 目标元数据与 macOS 未实现 | [DUAL_ABI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/DUAL_ABI.md) §1、§2.4、§2.7、§3；[06-generics-traits.md](06-generics-traits.md) §3 |
+| 信任边界 | 元数据/哈希/守卫符号只证明声明与产物一致，不证明机器码内存安全；预编译二进制是信任边界，`.anl.so`/`.anlo`/`.anla` 可执行任意机器码，哈希绑定不是签名或沙箱 | [DUAL_ABI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/DUAL_ABI.md) §3 |
+
+## 5. 动态 `.anl.so`：实验扩展（D-015）
+
+- `anlangc build --anl-shared` 生成 Linux ELF64 x86-64 PIC 动态库：公开函数按 `<module>__<name>` 导出，`(export c)` 同时导出 C 别名，私有/`main`/内部 helper 不进入导出集；内嵌 `.anlmeta`、SONAME 与伴随 `.anh`（默认由输出名派生或 `--anh` 覆盖）；以 `DT_NEEDED libanlangrt.so.1` 与 `RUNPATH=$ORIGIN` 依赖独立共享运行时。
+- 加载期校验内嵌元数据与 ABI 守卫符号 `anl_abi_v1_l1_<contract>_<codegen>`；显式类型化加载器 `lib.open`/`lib.symbol`/`lib.close` 校验 `.anlmeta` 与守卫符号，`lib.symbol` 仅支持标量整数/布尔/浮点参数与返回（`unit` 仅返回），句柄为不透明单调递增 `int64`，拒绝伪造/过期/重复关闭与卸载后调用（验证器 `E_LIBRARY_CLOSE_LIVE` + 运行时 `anl_module_require_active`）。
+- **D-015 立场（`proposed`，需确认）**：`.anl.so` 仅作**实验性扩展，不纳入 1.0 发布承诺**；缺少签名、版本化、公开泛型/协程等完整 ABI 与跨平台证据。不得把 `.anl.so` 的当前垂直切片写成稳定 1.0 接口，也不得把内部符号/布局当公开 ABI。
+
+依据：[DUAL_ABI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/DUAL_ABI.md) §2.4、§2.6、§3、§5；[DECISIONS.md](../DECISIONS.md) D-015。
+
+## 6. 原始指针、`repr(C)` 与导出边界
+
+- 原始指针 `(rawptr T)`/`(rawptr-mut T)` 是 Copy、可空、无所有权的值，仅不安全上下文可操作；`(rawptr-mut T)` 可单向弱化为 `(rawptr T)`，不支持目标类型重解释、指针算术运算符或安全代码整数↔指针转换；不得出现在安全函数签名、普通结构体字段、枚举载荷、`(shared T)`、引用/切片元素中。完整类型/位置/诊断规则见第 2 章与 [RAW_MEMORY.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/RAW_MEMORY.md) §2、§9。
+- `(repr c)`/`(repr c packed)` 结构体布局、`(sizeof TYPE)`/`(alignof TYPE)`/`(offsetof TYPE FIELD)` 编译期内建采用目标 ABI 描述 `layout-version 1`；`repr(C)` 字段限于 Copy 标量（不含 128 位）、原始指针、固定数组与嵌套 `repr(C)` 结构体；填充字节不可比较/读取；packed 字段按字节组装/拆分，未对齐自然访问属 UB。
+- FFI 调用边界：`call.extern`/`call.fnptr` 仅不安全上下文；绑定参数/返回值的效果必须由调用者覆盖；布尔从 C 进入安全代码前须验证为 0/1；`string` 不隐式转指针，需在包装层保证地址稳定与长度/编码；C 分配内存只由库声明的释放函数回收，不交给 AnLang 分配器。
+- `(export c)` 导出：签名限 C ABI 类型，函数值与 `(dyn Trait)` 拒绝（`E_TYPE_INVALID`）；接受或返回原始指针的导出必须 `(safety unsafe)`；导出函数不得向 C 调用者展开 AnLang 栈或传播语言级失败，回调 thunk 不得跨 C 边界抛出/传播失败，可能由任意线程调用，生命周期/注销/并发由包装层与绑定契约负责。
+
+依据：[RAW_MEMORY.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/RAW_MEMORY.md) §2、§3、§8、§9；[C_FFI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/C_FFI.md) §5、§6；[ANL_FORMAT.md](../../ANL_FORMAT.md) §2.3、§6.1、§6.3。
+
+## 7. 原生工具链契约与平台边界
+
+- **工具链依赖**：调用 C 动态库的项目依赖所选本地库与操作系统动态加载器；核心工具链不要求安装 C 编译器或 C 头文件，绑定与包装代码是项目自身依赖；AnLang 工具链不自动搜索、下载或打包第三方 C 库。`.anldep` 记录 `.anlbind`、链接名、库路径/白名单与效果环境，`lib.open` 只接受白名单匹配名称；默认禁止裸文件名导致当前工作目录搜索；`.anlr` 记录实际加载路径/哈希以区分构建依赖与运行副本（可复现策略仍待完善）。
+- **目标与交叉编译**：绑定按目标分别记录，不能用 Linux 绑定推断 Windows 的 `long` 大小或结构体调用方式；交叉编译需目标 ABI 描述与导入库/桩，真实共享库必须存在于目标运行环境；目标 ABI 描述只接受内置受审查描述且其哈希固定进 `.anlbind`/`.anlo` 产物。
+- **已验证平台**：C ABI 与原生 ABI v1 的规范基线为 `x86_64-pc-linux-gnu` ELF64（C ABI 的 x86-64 System V）。Windows C ABI（`--target windows --shared` PE32+ DLL 路径）仅见编译器目标切片/文档记录，Windows 宿主真实链接与 DLL 消费、原生 ABI、macOS Mach-O 与其他架构均**未验证**；`--target windows anlo` 的 `.anh`/`.anlmeta` 目标元数据仍固定 Linux，不作为受支持原生 ABI 目标。
+- **供应链边界**：当前已有可复现构建清单、ABI 守卫符号与哈希绑定，但没有签名/密钥信任链；预编译二进制信任边界不变。
+
+依据：[C_FFI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/C_FFI.md) §7、§9；[TARGET_ABI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/TARGET_ABI.md) §1、§2、§5、§7；[DUAL_ABI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/DUAL_ABI.md) §1、§3、§5。
+
+## 8. v1.0 冻结项与 blocking
+
+| 事项 | 当前状态 | 对本章影响 |
+|---|---|---|
+| C ABI 类型映射/`.anlbind` v1/目标 ABI 描述 v1 格式 | 格式草案已冻结文档化；实现与测试覆盖 Linux x86-64 System V | 可作冻结候选；调用边界仍受 D-014 `blocking` 约束，需 ABI-01 契约哈希/布局版本与真实平台证据 |
+| FFI 聚合/回调/全局/跨平台范围 | D-014 `blocking` | 只写 Linux x86-64 System V 已验证子集与明确能力矩阵；非 SysV/其他平台不承诺 |
+| `bindgen` 完整头文件转换 | 未实现（仅标量/单层指针/`void`/C 字符串首切片） | `struct`/`union`/`enum`/`typedef`/回调/数组/变参转换均拒绝；不得写成可用 |
+| 文档口径一致性 | `.anlbind`/`RAW_MEMORY` 旧限制文本与 `C_FFI` 实现事实不一致（§3） | 待后续槽位同步；冻结前由 D-014/ABI-01 收敛能力矩阵 |
+| `.anh`/`.anlo`/`.anla` 静态原生 ABI | native ABI v1 垂直切片已落地（Linux ELF64） | 可作原型冻结候选；待 `DUAL_ABI.md` 迁移与 D-021 基线对齐 |
+| `.anl.so` 动态原生 ABI | D-015 `proposed`（需确认），实验扩展 | 不纳入 1.0 承诺；不得写成稳定公开 ABI |
+| trait 对象/函数值跨 C 原生 ABI | 明确拒绝 | 保持拒绝；`(dyn Trait)` 不出现在 C ABI 签名 |
+| 规范权威/同步基线 | D-021 `blocking` | 证据快照 `c0ec17c` 与同步基线 `a0b301b` 未对齐 |
+
+## 9. 未同步/未验证项
+
+| 项目 | 当前状态 | 影响/待办 |
+|---|---|---|
+| `C_FFI.md`/`ANLBIND_FORMAT.md`/`TARGET_ABI.md`/`DUAL_ABI.md`/`RAW_MEMORY.md` 迁移 | 仍位于 `AnLangCode/docs`；本仓库只引用 URL（第 2 章已有 RAW_MEMORY 证据链接） | 后续槽位迁入并降为引用/实现注记 |
+| 非 x86-64 平台 | Windows/macOS/其他架构 C ABI 与原生 ABI 未验证或未实现；Windows x64 聚合/变参 ABI 差异、macOS Mach-O 未验证 | 不宣称覆盖；待 BA-016/BA-017 与 ABI-01 补齐证据 |
+| `bindgen` 剩余能力 | 结构体/联合体/枚举布局与 `layout-check`、回调、数组、typedef、宏/`#include`、C 中间层生成未实现 | 明确拒绝，不得写成可用 |
+| 变参/聚合文档漂移 | `ANLBIND_FORMAT.md` §4、`RAW_MEMORY.md` §8.3 与 `C_FFI.md` 实现状态不一致 | 与 D-014/ABI-01 对齐后更新 §2 能力矩阵 |
+| 动态库加载/复现与回调生命周期 | `.anlr` 路径/哈希记录、受限变参属性、回调上下文所有权/注销接口、跨线程回调重入支持未完整 | 属于后续设计/实现缺口；安全包装层继续承担责任 |
+| 验证 | 本槽位未构建/运行 AnLangCode 测试；仅做静态文档与相对链接检查 | 所有实现/测试行为标为引用证据，**not verified**（D-021） |
+
+## 10. 实现与测试证据
+
+以下路径位于 `Antruly/AnLangCode@c0ec17c`（只读证据，未在本槽位重跑）。
+
+| 范围 | 实现/文档 | 测试/门禁 |
+|---|---|---|
+| C ABI / FFI 调用与绑定解析 | `src/ffi/ffi.c`、`src/ffi/anldep.c`、`src/text/frontend.c`、`src/validate/check.c`；[`docs/C_FFI.md`](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/C_FFI.md)、[`docs/ANLBIND_FORMAT.md`](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/ANLBIND_FORMAT.md) | [`tests/ffi_smoke.py`](https://github.com/Antruly/AnLangCode/blob/c0ec17c/tests/ffi_smoke.py)、[`tests/ffi_aggregate_smoke.py`](https://github.com/Antruly/AnLangCode/blob/c0ec17c/tests/ffi_aggregate_smoke.py)、[`tests/ffi_union_varargs_smoke.py`](https://github.com/Antruly/AnLangCode/blob/c0ec17c/tests/ffi_union_varargs_smoke.py)、[`tests/ffi-multi-callback_smoke.py`](https://github.com/Antruly/AnLangCode/blob/c0ec17c/tests/ffi-multi-callback_smoke.py)、[`tests/variadic_callbacks_smoke.py`](https://github.com/Antruly/AnLangCode/blob/c0ec17c/tests/variadic_callbacks_smoke.py) |
+| `bindgen` 受限头文件转换 | `src/ffi/bindgen.c`；[C_FFI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/C_FFI.md) §9 | [`tests/bindgen_smoke.py`](https://github.com/Antruly/AnLangCode/blob/c0ec17c/tests/bindgen_smoke.py) |
+| 原始指针/`repr(C)` 边界 | `src/layout.c`、`src/validate/validate.c`、`src/eval/eval.c`、`src/backend/llvm.c`；[`docs/RAW_MEMORY.md`](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/RAW_MEMORY.md) | [`tests/rawptr_smoke.py`](https://github.com/Antruly/AnLangCode/blob/c0ec17c/tests/rawptr_smoke.py)、[`tests/rawptr_layout_smoke.py`](https://github.com/Antruly/AnLangCode/blob/c0ec17c/tests/rawptr_layout_smoke.py)、[`tests/rawptr_ops_smoke.py`](https://github.com/Antruly/AnLangCode/blob/c0ec17c/tests/rawptr_ops_smoke.py)、[`tests/rawptr_eval_smoke.py`](https://github.com/Antruly/AnLangCode/blob/c0ec17c/tests/rawptr_eval_smoke.py)、[`tests/rawptr_llvm_smoke.py`](https://github.com/Antruly/AnLangCode/blob/c0ec17c/tests/rawptr_llvm_smoke.py)、[`tests/bytes_raw_smoke.py`](https://github.com/Antruly/AnLangCode/blob/c0ec17c/tests/bytes_raw_smoke.py) |
+| 静态原生 ABI `.anh`/`.anlo`/`.anla` | [DUAL_ABI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/DUAL_ABI.md) §2.1–§2.3、§2.5、§2.7 | [`tests/dual_abi_smoke.py`](https://github.com/Antruly/AnLangCode/blob/c0ec17c/tests/dual_abi_smoke.py)、[`tests/anla_cli_smoke.py`](https://github.com/Antruly/AnLangCode/blob/c0ec17c/tests/anla_cli_smoke.py)、[`tests/native_module_import_smoke.py`](https://github.com/Antruly/AnLangCode/blob/c0ec17c/tests/native_module_import_smoke.py) |
+| `.anl.so` 实验扩展与显式加载器 | `runtime/anl_module_runtime.c`；[DUAL_ABI.md](https://github.com/Antruly/AnLangCode/blob/c0ec17c/docs/DUAL_ABI.md) §2.4、§2.6 | [`tests/dual_abi_dynamic_smoke.py`](https://github.com/Antruly/AnLangCode/blob/c0ec17c/tests/dual_abi_dynamic_smoke.py)、[`tests/native_module_runtime_smoke.py`](https://github.com/Antruly/AnLangCode/blob/c0ec17c/tests/native_module_runtime_smoke.py) |
+
+**证据口径**：本章只引用已确认存在于 `c0ec17c` 的测试路径；具体运行结果、平台矩阵与剩余缺口待 D-021 基线对齐后由后续槽位核对。
