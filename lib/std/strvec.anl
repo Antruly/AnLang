@@ -1,0 +1,364 @@
+(anl 1
+  (module std.strvec)
+
+  ; std.strvec: pure-AnLang owned-string dynamic array backed by two bytes
+  ; buffers. The external handle is an i64 bytes handle whose 64-byte header
+  ; holds magic@0, version@8, len@16, cap@24, data_handle@32 and reserved
+  ; zero words at offsets 40/48/56. The slot table starts at offset 64 with
+  ; 16 bytes per slot (offset@0, length@8, little-endian u64) and is sized
+  ; to cap slots. String bytes are copied into a separate owned bytes data
+  ; buffer (stored as data_handle) and never alias caller strings or views.
+  ; Because AnLang string values are Copy, push/set copy the bytes into the
+  ; container and get returns a fresh independent copy; later clear/free or
+  ; mutation cannot change a previously returned string.
+  ; Slot capacity is clamped to [8, 1048576] by new, rounded up to a power
+  ; of two and doubles on growth; total owned string data is capped at
+  ; 16 MiB. Invalid, freed, forged or corrupted handles fail safely with
+  ; 0/false/fallback/unit; slot bounds are validated before every read.
+  ; Empty strings are stored with offset 0 and length 0. Removing or
+  ; replacing a tail element reclaims its data bytes; other stale bytes
+  ; remain in the data buffer until clear or free.
+
+  (fn max_slots
+    (doc "maximum slot capacity")
+    (params) (ret u64) (effects)
+    (return (const u64 1048576)))
+
+  (fn min_slots
+    (doc "minimum slot capacity")
+    (params) (ret u64) (effects)
+    (return (const u64 8)))
+
+  (fn max_bytes
+    (doc "maximum total owned string bytes")
+    (params) (ret u64) (effects)
+    (return (const u64 16777216)))
+
+  (fn header_len
+    (doc "metadata bytes header size")
+    (params) (ret u64) (effects)
+    (return (const u64 64)))
+
+  (fn slot_size
+    (doc "fixed byte size of one slot")
+    (params) (ret u64) (effects)
+    (return (const u64 16)))
+
+  (fn magic
+    (doc "magic value stored at header offset 0")
+    (params) (ret u64) (effects)
+    (return (const u64 6004514733674410033)))
+
+  (fn version
+    (doc "header format version")
+    (params) (ret u64) (effects)
+    (return (const u64 1)))
+
+  (fn min_data_cap
+    (doc "minimum initial data buffer capacity")
+    (params) (ret u64) (effects)
+    (return (const u64 8)))
+
+  (fn is_pow2
+    (doc "true when x is a non-zero power of two")
+    (params (x u64)) (ret bool) (effects)
+    (if (eq x (const u64 0)) (do (return (const bool false))) (do))
+    (return (eq (band x (sub x (const u64 1))) (const u64 0))))
+
+  (fn slot_offset
+    (doc "byte offset of slot idx in the metadata buffer")
+    (params (idx u64)) (ret u64) (effects)
+    (return (add (call header_len) (mul idx (call slot_size)))))
+
+  (fn valid
+    (doc "validate the header, slot table size and live data handle; false for invalid, freed, forged or corrupted handles")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (le h (const i64 0)) (do (return (const bool false))) (do))
+    (if (not (bytes.is_live h)) (do (return (const bool false))) (do))
+    (let blen (bytes.len h))
+    (if (lt blen (call header_len)) (do (return (const bool false))) (do))
+    (if (ne (bytes.load_u64_le h (const u64 0) (const u64 0)) (call magic))
+      (do (return (const bool false)))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 8) (const u64 0)) (call version))
+      (do (return (const bool false)))
+      (do))
+    (let cap (bytes.load_u64_le h (const u64 24) (const u64 0)))
+    (if (lt cap (call min_slots)) (do (return (const bool false))) (do))
+    (if (gt cap (call max_slots)) (do (return (const bool false))) (do))
+    (if (not (call is_pow2 cap)) (do (return (const bool false))) (do))
+    (let n (bytes.load_u64_le h (const u64 16)
+      (const u64 18446744073709551615)))
+    (if (gt n cap) (do (return (const bool false))) (do))
+    (if (ne (bytes.load_u64_le h (const u64 40)
+               (const u64 18446744073709551615)) (const u64 0))
+      (do (return (const bool false)))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 48)
+               (const u64 18446744073709551615)) (const u64 0))
+      (do (return (const bool false)))
+      (do))
+    (if (ne (bytes.load_u64_le h (const u64 56)
+               (const u64 18446744073709551615)) (const u64 0))
+      (do (return (const bool false)))
+      (do))
+    (let du (bytes.load_u64_le h (const u64 32) (const u64 0)))
+    (if (eq du (const u64 0)) (do (return (const bool false))) (do))
+    (if (eq du (cast wrap u64 h)) (do (return (const bool false))) (do))
+    (if (gt du (const u64 9223372036854775807))
+      (do (return (const bool false)))
+      (do))
+    (let d (cast wrap i64 du))
+    (if (not (bytes.is_live d)) (do (return (const bool false))) (do))
+    (let dlen (bytes.len d))
+    (if (gt dlen (call max_bytes)) (do (return (const bool false))) (do))
+    (let want (add (call header_len) (mul cap (call slot_size))))
+    (if (ne blen want) (do (return (const bool false))) (do))
+    (return (const bool true)))
+
+  (fn grow
+    (doc "double slot capacity up to max_slots, preserving existing slots")
+    (params (h i64)) (ret bool) (effects alloc)
+    (let cap (bytes.load_u64_le h (const u64 24) (const u64 0)))
+    (if (ge cap (call max_slots)) (do (return (const bool false))) (do))
+    (let ncap (mul cap (const u64 2)))
+    (if (gt ncap (call max_slots)) (do (set ncap (call max_slots))) (do))
+    (let total (add (call header_len) (mul ncap (call slot_size))))
+    (if (not (bytes.reserve h total)) (do (return (const bool false))) (do))
+    (if (not (bytes.set_len h total)) (do (return (const bool false))) (do))
+    (if (not (bytes.store_u64_le h (const u64 24) ncap))
+      (do
+        (if (not (bytes.set_len h
+          (add (call header_len) (mul cap (call slot_size)))))
+          (do) (do))
+        (return (const bool false)))
+      (do))
+    (return (const bool true)))
+
+  (fn new
+    (doc "create an owned-string dynamic array; slot capacity is clamped to [8, 1048576], rounded up to a power of two, and 0 is returned on failure")
+    (params (cap u64)) (ret i64) (effects alloc)
+    (let c cap)
+    (if (lt c (call min_slots)) (do (set c (call min_slots))) (do))
+    (if (gt c (call max_slots)) (do (set c (call max_slots))) (do))
+    (let p (call min_slots))
+    (while (lt p c) (do (set p (mul p (const u64 2)))))
+    (set c p)
+    (let total (add (call header_len) (mul c (call slot_size))))
+    (let h (bytes.new total))
+    (if (le h (const i64 0)) (do (return (const i64 0))) (do))
+    (if (not (bytes.set_len h total))
+      (do (bytes.free h) (return (const i64 0)))
+      (do))
+    (let d (bytes.new (call min_data_cap)))
+    (if (le d (const i64 0))
+      (do (bytes.free h) (return (const i64 0)))
+      (do))
+    (let s1 (bytes.store_u64_le h (const u64 0) (call magic)))
+    (let s2 (bytes.store_u64_le h (const u64 8) (call version)))
+    (let s3 (bytes.store_u64_le h (const u64 16) (const u64 0)))
+    (let s4 (bytes.store_u64_le h (const u64 24) c))
+    (let s5 (bytes.store_u64_le h (const u64 32) (cast wrap u64 d)))
+    (let s6 (bytes.store_u64_le h (const u64 40) (const u64 0)))
+    (let s7 (bytes.store_u64_le h (const u64 48) (const u64 0)))
+    (let s8 (bytes.store_u64_le h (const u64 56) (const u64 0)))
+    (if (not (and (and (and s1 s2) (and s3 s4))
+                  (and (and s5 s6) (and s7 s8))))
+      (do
+        (bytes.free d)
+        (bytes.free h)
+        (return (const i64 0)))
+      (do))
+    (return h))
+
+  (fn len
+    (doc "number of stored strings; invalid handle returns 0")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call valid h)) (do (return (const u64 0))) (do))
+    (return (bytes.load_u64_le h (const u64 16) (const u64 0))))
+
+  (fn capacity
+    (doc "current slot capacity; invalid handle returns 0")
+    (params (h i64)) (ret u64) (effects alloc)
+    (if (not (call valid h)) (do (return (const u64 0))) (do))
+    (return (bytes.load_u64_le h (const u64 24) (const u64 0))))
+
+  (fn push
+    (doc "append an owned copy of s; returns false on invalid handle, overflow, cap or allocation failure without changing elements")
+    (params (h i64) (s string)) (ret bool) (effects alloc)
+    (if (not (call valid h)) (do (return (const bool false))) (do))
+    (let n (bytes.load_u64_le h (const u64 16) (const u64 0)))
+    (let cap (bytes.load_u64_le h (const u64 24) (const u64 0)))
+    (if (ge n cap) (do
+      (if (not (call grow h)) (do (return (const bool false))) (do))
+      (set cap (bytes.load_u64_le h (const u64 24) (const u64 0))))
+      (do))
+    (if (ge n cap) (do (return (const bool false))) (do))
+    (let data (cast wrap i64
+      (bytes.load_u64_le h (const u64 32) (const u64 0))))
+    (let dlen (bytes.len data))
+    (let slen (str.len s))
+    (if (gt slen (sub (call max_bytes) dlen))
+      (do (return (const bool false)))
+      (do))
+    (let off (const u64 0))
+    (if (gt slen (const u64 0)) (do
+      (set off dlen)
+      (let need (add dlen slen))
+      (if (not (bytes.reserve data need))
+        (do (return (const bool false)))
+        (do))
+      (if (not (bytes.append_str data s))
+        (do (return (const bool false)))
+        (do)))
+      (do))
+    (let so (call slot_offset n))
+    (let w1 (bytes.store_u64_le h so off))
+    (let w2 (bytes.store_u64_le h (add so (const u64 8)) slen))
+    (let w3 (bytes.store_u64_le h (const u64 16) (add n (const u64 1))))
+    (if (not (and w1 (and w2 w3))) (do
+      (if (gt slen (const u64 0))
+        (do (if (not (bytes.truncate data dlen)) (do) (do)))
+        (do))
+      (return (const bool false)))
+      (do))
+    (return (const bool true)))
+
+  (fn get
+    (doc "return an independent copy of the string at index, or fallback when invalid or out of range")
+    (params (h i64) (index u64) (fallback string)) (ret string) (effects alloc)
+    (if (not (call valid h)) (do (return fallback)) (do))
+    (let n (bytes.load_u64_le h (const u64 16) (const u64 0)))
+    (if (ge index n) (do (return fallback)) (do))
+    (let so (call slot_offset index))
+    (let off (bytes.load_u64_le h so (const u64 18446744073709551615)))
+    (let slen (bytes.load_u64_le h (add so (const u64 8))
+      (const u64 18446744073709551615)))
+    (let data (cast wrap i64
+      (bytes.load_u64_le h (const u64 32) (const u64 0))))
+    (let dlen (bytes.len data))
+    (if (gt off dlen) (do (return fallback)) (do))
+    (if (gt slen (sub dlen off)) (do (return fallback)) (do))
+    (if (eq slen (const u64 0)) (do (return "")) (do))
+    (return (bytes.slice_to_string data off slen)))
+
+  (fn set
+    (doc "replace the string at index with an owned copy of s; returns false when invalid or out of range without modification")
+    (params (h i64) (index u64) (s string)) (ret bool) (effects alloc)
+    (if (not (call valid h)) (do (return (const bool false))) (do))
+    (let n (bytes.load_u64_le h (const u64 16)
+      (const u64 18446744073709551615)))
+    (if (ge index n) (do (return (const bool false))) (do))
+    (let so (call slot_offset index))
+    (let old_off (bytes.load_u64_le h so
+      (const u64 18446744073709551615)))
+    (let old_len (bytes.load_u64_le h (add so (const u64 8))
+      (const u64 18446744073709551615)))
+    (let data (cast wrap i64
+      (bytes.load_u64_le h (const u64 32) (const u64 0))))
+    (let dlen (bytes.len data))
+    (if (gt old_off dlen) (do (return (const bool false))) (do))
+    (if (gt old_len (sub dlen old_off))
+      (do (return (const bool false)))
+      (do))
+    (let slen (str.len s))
+    (if (eq slen (const u64 0)) (do
+      (let z1 (bytes.store_u64_le h so (const u64 0)))
+      (let z2 (bytes.store_u64_le h (add so (const u64 8)) (const u64 0)))
+      (if (not (and z1 z2)) (do (return (const bool false))) (do))
+      (if (and (gt old_len (const u64 0))
+               (eq (add old_off old_len) dlen))
+        (do (if (not (bytes.truncate data old_off)) (do) (do)))
+        (do))
+      (return (const bool true)))
+      (do))
+    (let base dlen)
+    (let tail (const bool false))
+    (if (and (gt old_len (const u64 0))
+             (eq (add old_off old_len) dlen)) (do
+      (set base old_off)
+      (set tail (const bool true)))
+      (do))
+    (if (gt slen (sub (call max_bytes) base))
+      (do (return (const bool false)))
+      (do))
+    (let need (add base slen))
+    (if (not (bytes.reserve data need))
+      (do (return (const bool false)))
+      (do))
+    (if tail (do
+      (if (not (bytes.truncate data base))
+        (do (return (const bool false)))
+        (do)))
+      (do))
+    (if (not (bytes.append_str data s)) (do
+      (if (not tail) (do (if (not (bytes.truncate data dlen)) (do) (do))) (do))
+      (return (const bool false)))
+      (do))
+    (let w1 (bytes.store_u64_le h so base))
+    (let w2 (bytes.store_u64_le h (add so (const u64 8)) slen))
+    (if (not (and w1 w2)) (do
+      (if (not tail) (do (if (not (bytes.truncate data dlen)) (do) (do))) (do))
+      (return (const bool false)))
+      (do))
+    (return (const bool true)))
+
+  (fn remove
+    (doc "remove the string at index preserving order of remaining elements; returns false when invalid or out of range")
+    (params (h i64) (index u64)) (ret bool) (effects alloc)
+    (if (not (call valid h)) (do (return (const bool false))) (do))
+    (let n (bytes.load_u64_le h (const u64 16)
+      (const u64 18446744073709551615)))
+    (if (ge index n) (do (return (const bool false))) (do))
+    (let so (call slot_offset index))
+    (let roff (bytes.load_u64_le h so
+      (const u64 18446744073709551615)))
+    (let rlen (bytes.load_u64_le h (add so (const u64 8))
+      (const u64 18446744073709551615)))
+    (let data (cast wrap i64
+      (bytes.load_u64_le h (const u64 32) (const u64 0))))
+    (let dlen (bytes.len data))
+    (if (gt roff dlen) (do (return (const bool false))) (do))
+    (if (gt rlen (sub dlen roff))
+      (do (return (const bool false)))
+      (do))
+    (if (lt (add index (const u64 1)) n) (do
+      (let count (mul (sub (sub n index) (const u64 1))
+                      (call slot_size)))
+      (if (not (bytes.copy_within h so
+                 (add so (call slot_size)) count))
+        (do (return (const bool false)))
+        (do)))
+      (do))
+    (if (not (bytes.store_u64_le h (const u64 16) (sub n (const u64 1))))
+      (do (return (const bool false)))
+      (do))
+    (if (and (gt rlen (const u64 0))
+             (eq (add roff rlen) dlen))
+      (do (if (not (bytes.truncate data roff)) (do) (do)))
+      (do))
+    (return (const bool true)))
+
+  (fn clear
+    (doc "remove all strings and reset owned data length while keeping capacity; invalid handle returns false")
+    (params (h i64)) (ret bool) (effects alloc)
+    (if (not (call valid h)) (do (return (const bool false))) (do))
+    (let data (cast wrap i64
+      (bytes.load_u64_le h (const u64 32) (const u64 0))))
+    (if (not (bytes.store_u64_le h (const u64 16) (const u64 0)))
+      (do (return (const bool false)))
+      (do))
+    (if (not (bytes.truncate data (const u64 0))) (do) (do))
+    (return (const bool true)))
+
+  (fn free
+    (doc "release the owned data buffer and metadata buffer; invalid handles are a no-op")
+    (params (h i64)) (ret unit) (effects alloc)
+    (if (call valid h) (do
+      (let data (cast wrap i64
+        (bytes.load_u64_le h (const u64 32) (const u64 0))))
+      (bytes.free data)
+      (bytes.free h))
+      (do))
+    (return (const unit)))
+)
