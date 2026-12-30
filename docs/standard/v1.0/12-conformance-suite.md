@@ -16,7 +16,7 @@
 
 **草案定义**：实现（编译器、标准库、运行时/provider、FFI）声称符合 AnLang 1.0 的某个 Tier，必须满足：
 
-1. 该 Tier 适用的全部规范性条款（第 1–10 章及 [VERSIONING.md](../VERSIONING.md)）均有可复现测试覆盖；未实现/保留拒绝项按其 `reserved/rejected` 要求给出稳定诊断，不冒充可用。
+1. 该 Tier 适用的全部规范性条款（第 0–10 章及 [VERSIONING.md](../VERSIONING.md)）均有可复现测试覆盖；未实现/保留拒绝项按其 `reserved/rejected` 要求给出稳定诊断，不冒充可用。
 2. 正例与负例均在**参考解释器**与**LLVM 原生后端**双后端运行并语义一致；静态/验证诊断码与结构一致；trap/退出码/`--json` 诊断符合第 9 章（冻结前为草案，D-017 `proposed`）。
 3. 标准库符合 [第 10 章](10-stdlib-contract.md) 契约，provider 符合 [BACKENDS.md](../../BACKENDS.md) 安全契约与能力矩阵；FFI/ABI 符合该 Tier 声明的 C ABI 子集。
 4. 证据来自**真实运行**（真实 runner/目标平台或明确架构的本地运行），与声明的提交绑定并归档原始日志；修复后的新基线重新运行，旧日志不冒充新基线证据。
@@ -116,7 +116,7 @@ Tier 是**符合性声明目标**，不是当前已通过的事实；任何 Tier
 本章与整体 1.0 的冻结条件遵循 [VERSIONING.md](../VERSIONING.md) §5 与 Antruly/AnLang#22（及其子 issue #23）的最新内容；本仓库侧至少需要：
 
 1. 所有 `blocking` 决策清零或明确转 `deferred-post-1.0` 并在标准正文标注；需确认的 `proposed` 项（D-012、D-015、D-018、D-019、D-020）获维护者/用户确认。
-2. 第 1–12 章正文落地，未实现能力仅以 `reserved/rejected` 或 `deferred-post-1.0` 出现；Tier 定义与规范测试套件冻结为可机器校验清单。
+2. 第 0–12 章正文落地，未实现能力仅以 `reserved/rejected` 或 `deferred-post-1.0` 出现；Tier 定义与规范测试套件冻结为可机器校验清单。
 3. 真实 runner 证据补齐（尤其 `BA-016`/`BA-017` 与 AnLang 仓库 CI），并修正模块计数 68/69 等口径差异；同步基线 pin 按 D-021 核对。
 4. 本仓库 `docs/` 链接检查、`git diff --check` 与涉及实现/标准库时的 AnLangCode `make sync-test` 及 #22 要求门禁通过，并记录实际命令与结果；未运行的检查标 `not verified`。
 
