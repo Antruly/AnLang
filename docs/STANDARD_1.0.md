@@ -51,7 +51,7 @@
 | 5 | [模块 / 包 / 清单](standard/v1.0/05-modules-packages.md) | `MODULES.md`（AnLangCode）+ `ANL_FORMAT.md` §7 + 新写 | draft（M3c 草案） | 64/32/1024 上限（D-012）、锁文件/registry 范围（D-016）、重导出未定义 |
 | 6 | [泛型 / trait / 对象 / 方法值](standard/v1.0/06-generics-traits.md) | `GENERICS.md` / `TRAITS*.md`（AnLangCode）+ 新写 | draft（M3c 草案） | 跨模块公开泛型、8E 口径/契约（D-011）、vtable ABI 内部边界、实例键（D-003） |
 | 7 | [并发 / 异步 / 协程](standard/v1.0/07-concurrency.md) | `CONCURRENCY.md` / `COROUTINES.md` / `BACKENDS.md` + 新写 | draft（M3d 草案） | 取消/超时、任务语义与阶段 3 模型（D-006 `blocking`）、协程子集（D-010 `proposed`）、平台 provider、`sync.raw_*` 文档口径差异 |
-| 8 | [C ABI / FFI / 原生 ABI / raw](standard/v1.0/08-ffi-abi.md) | `C_FFI.md` / `ANLBIND_FORMAT.md` / `TARGET_ABI.md` / `DUAL_ABI.md` / `RAW_MEMORY.md` + 新写 | draft（M3d 草案） | 非 x86-64、回调上限、`.anl.so` 承诺（D-015 `proposed`）、Linux x86-64 子集（D-014 `blocking`）、bindgen 离线首切片（标量/单层指针/void*/C 字符串）与文档口径差异 |
+| 8 | [C ABI / FFI / 原生 ABI / raw](standard/v1.0/08-ffi-abi.md) | `C_FFI.md` / `ANLBIND_FORMAT.md` / `TARGET_ABI.md` / `DUAL_ABI.md` / `RAW_MEMORY.md` + 新写 | draft（M3d 草案；M4b 同步） | 非 x86-64、回调上限、`.anl.so` 承诺（D-015 `proposed`）、Linux x86-64 子集（D-014 `blocking`）、bindgen 离线首切片（标量/单层指针/void*/C 字符串）与静态/动态链接验收（`fac213e`）、闭包 S4-b 缓存/公开 ABI 边界（`de573f7`）与文档口径差异 |
 | 9 | [诊断 / CLI / 退出码](standard/v1.0/09-diagnostics-cli.md) | `DIAGNOSTICS.md`（AnLangCode）+ `ANL_FORMAT.md` §0 + 新写 | draft（M3a 草案） | CLI 契约集中化、trap 格式、`--json` schema（D-017）；`DIAGNOSTICS.md` 33 码 vs `CORE_IR.md` §6 22 码未同步 |
 | 10 | [标准库契约](standard/v1.0/10-stdlib-contract.md) | `STDLIB.md` + `STDLIB_DESIGN.md` + `BACKENDS.md` + 新写 | draft（M3e 草案） | provider conformance、独立版本策略、模块准入与待决策（D-020/D-019）、线性句柄（D-005）、模块计数 70（历史口径 68/69 待对齐） |
 | 11 | 版本 / edition / 兼容 / 弃用 / RFC | [standard/VERSIONING.md](standard/VERSIONING.md) | draft | 本次新增草案，待确认 |
@@ -63,7 +63,7 @@
   （后续 M4 才可能使用）。当前 `STANDARD_1.0.md` 为 `draft`。
 - **决策状态**见 [DECISIONS.md](standard/DECISIONS.md)：`proposed`（已有推荐但未冻结，含需维护者/用户确认的
   5 项）、`blocking`（未闭环前阻塞对应章节冻结）、`deferred-post-1.0`（明确推迟到 1.0 之后）。
-- **保留与拒绝**：v1.0 允许把尚未实现的能力写为 `reserved/rejected`（D-019），例如闭包完整能力（D-008；当前实现仅 S1/S2/S3a/S3b-a/S3c 实验子集，S3b 剩余/S4 未实现）、
+- **保留与拒绝**：v1.0 允许把尚未实现的能力写为 `reserved/rejected`（D-019），例如闭包完整能力（D-008；当前实现仅 S1/S2/S3a/S3b-a/S3c 实验子集，S3b 剩余/S4 互操作未实现；S4-b 缓存/公开 ABI 边界审计见 `AnLangCode@de573f7`，`closures_codegen`/`(closures ...)` 仅预留不实现）、
   可变全局（D-009；1.x 明确拒绝顶层/函数内 `var/global/static/mutable`，`E_UNSUPPORTED`）、i128/u128（D-013）；不得写成已接受语法或可用功能。
 - **`.anl.so`**：按 本轮评估方向列为实验性扩展，不纳入 1.0 发布承诺（D-015，状态 `proposed`）。
 - **模块上限**：标准写最小保证并把 64/32/1024 当前上限列为实现限制，若后续 `COMP-02` 移除硬上限再更新（D-012）。
@@ -109,6 +109,7 @@
 - **M4-sync 闭包事实同步（2026-12-30）**：第 1–4、7、8、9 章按 `AnLangCode@ce7f822` 同步：实验闭包已实现 S1/S2/S3a/S3b-a/S3c 最小切片（Copy/拥有/共享借用/可变借用/有捕获 unsafe），S3b 剩余子集与 S4（泛型/trait/协程/FFI/C ABI/公开 `.anh`/动态 ABI 互操作等）未实现，无捕获 unsafe 稳定拒绝；D-008 仍为 `blocking`，v1 仍 `reserved/rejected`，不把全部闭包写成完成。未在本槽位重跑 AnLangCode 测试，证据为引用（**not verified**）。
 - **M4-sync bindgen 范围同步（2026-12-30）**：第 8 章按 `AnLangCode@c0ec17c` 同步离线 `anlangc bindgen`（C 头→`.anlbind`）首切片：支持标量、`void` 返回、标量/`const` 单层指针（含 `void *`、`const char *` C 字符串）、固定宽度整数别名与 `size_t`/`ssize_t`/`ptrdiff_t`；拒绝 `struct`/`union`/`enum`/`typedef`/回调/数组/变参/指针到指针/`_Atomic`/`volatile`/`restrict`/`long double`/全局/函数定义/`static`/`inline`（`E_UNSUPPORTED`）。未在本槽位重跑 `make bindgen-test`，证据为引用（**not verified**）。
 - **M4a 标准库 API 事实同步（2026-12-31）**：第 10 章及相关模块计数按 `AnLangCode@332a0ef`（`anlang` 子模块 `b9bac68`）同步：新增 `std.strvec` owned-string 动态数组（69→70）、`std.regex` 的 `compile_result`/`match_span`/`matches_span` 与 errno 错误结果、`std.zlib` 的 `zlib_result` API；`std.regex`/`std.zlib` provider 选择 fail-closed（保留名/未知名字不回退）。未在本槽位重跑 AnLangCode 测试，证据为引用（**not verified**）。
+- **M4b bindgen 静态链接验收与闭包缓存边界同步（2026-12-31）**：按 `AnLangCode@de573f7`（含 `fac213e`、`332a0ef`）同步：ABI-01 B 的 `bindgen` 首切片验收覆盖真实 C 头→`.anlbind`、`ffi-check`/`ffi-run`/`ffi-emit-llvm` 双后端对拍、clang 静态归档（`libgen.a`，静态可执行文件不依赖动态 `libgen`）与动态 `.so` 结果一致及篡改/构造负例；无新 `--bind` CLI；仍拒绝 struct/union/enum/typedef/回调/数组/变参，非 Linux x86-64 未验证。LANG-01 S4-b 审计确认 `.anlcache`/`.anlinstcache` 指纹覆盖闭包签名/捕获模式与类型/regions/safety/布局/lift 变化且未发现误命中；1.0 公开 `.anh`/C ABI/FFI 拒绝闭包，泛型模板闭包按 `E_UNSUPPORTED` 拒绝且不写入缓存；`closures_codegen`/`(closures ...)` 仅预留不实现。D-008/D-014 状态不变；M4a 标准库事实（`332a0ef`）复核无冲突。第 8、3、10、12 章已同步；未在本槽位重跑 AnLangCode 门禁，证据为引用（**not verified**）。
 
 ## 5. 同步来源与基线
 

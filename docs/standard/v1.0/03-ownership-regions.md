@@ -6,7 +6,7 @@
 - 上游：Antruly/AnLang#22（Phase 1 / STD-00）、#23（STD-00 M3b）
 - 规范来源：[CORE_IR.md](../../CORE_IR.md) §1–§5、[CORE_TEXT.md](../../CORE_TEXT.md) §2/§4、[ANL_FORMAT.md](../../ANL_FORMAT.md) §0/§3/§4/§6.1、[VALIDATOR.md](https://github.com/Antruly/AnLangCode/blob/becce23/docs/VALIDATOR.md)
 - 决策与版本：[DECISIONS.md](../DECISIONS.md)、[VERSIONING.md](../VERSIONING.md)
-- 实现/测试证据快照：`Antruly/AnLangCode@becce23`（只读证据，未在本槽位构建或重跑 AnLangCode 测试）
+- 实现/测试证据快照：`Antruly/AnLangCode@becce23`（只读证据，未在本槽位构建或重跑 AnLangCode 测试）；M4b 闭包 S4-b 缓存/公开 ABI 边界引用 `AnLangCode@de573f7`（未在本槽位重跑）
 - 相关章节：[第 1 章 词法与源格式](01-syntax.md)、[第 2 章 类型与 effect](02-types-effects.md)
 
 > **规范性范围**：值分类与消费义务、移动/部分移动/初始化与释放规则（V1–V4）、借用/贷款/重借用（V5–V6）、区域/生命周期/动态区域与逃逸（V7–V9、V12、V15）、`shared` 不可变与可共享边界（V10）、线性外部资源的 v1 标准状态、`drop`/`defer` 清理语义，以及各条款的正反例、测试与实现引用。
@@ -129,7 +129,7 @@ Core 在**位置**（局部槽及字段/常量下标/解引用投影）与**临�
 | D-005 | 线性句柄进入 Core | `blocking` | §6 明确 v1 不新增 `linear` 类别；std/FFI 资源边界待 STD-02/#21 |
 | D-006 | 并发捕获环境/原子序/任务中止 | `blocking` | 任务/图区域模型（CORE_IR §8）整体建议 `deferred-post-1.0`；跨任务发送/捕获与取消/超时未冻结，不得写成可用 |
 | D-007 | 解释器不安全访问报告 | `proposed` | §1 明确调试辅助不是源码语义或安全证明 |
-| D-008 | 闭包 | `blocking` | v1 为 `reserved/rejected`；S1/S2/S3a/S3b-a/S3c 最小切片为实验证据（ce7f822），S3b 剩余子集与 S4 未实现，捕获/线性闭包规则不得写成 v1 可用 |
+| D-008 | 闭包 | `blocking` | v1 为 `reserved/rejected`；S1/S2/S3a/S3b-a/S3c 最小切片为实验证据（ce7f822）；S4-b 审计确认 `.anlcache`/`.anlinstcache` 指纹覆盖闭包签名/捕获模式与类型/regions/safety/布局/lift 变化且无误命中，1.0 公开 `.anh`/C ABI/FFI 拒绝闭包、泛型模板闭包按 `E_UNSUPPORTED` 拒绝且不写入缓存，`closures_codegen`/`(closures ...)` 仅预留不实现（de573f7）；S3b 剩余子集与 S4 互操作未实现，捕获/线性闭包规则不得写成 v1 可用 |
 | D-014 | FFI 复杂聚合/回调/全局/跨平台 | `blocking` | §6 库资源只覆盖 Linux x86-64 C ABI 子集方向 |
 | D-017 | 诊断/CLI/trap 契约 | `proposed` | 诊断码与 trap 尚未冻结为附录，见第 9 章 |
 | D-019 | 保留/拒绝策略 | `proposed`（需确认） | 未实现能力只写 `reserved/rejected` |
@@ -137,7 +137,7 @@ Core 在**位置**（局部槽及字段/常量下标/解引用投影）与**临�
 
 ## 9. 实现与测试证据
 
-以下路径均位于 `Antruly/AnLangCode@becce23`（只读静态引用；本槽位**未构建、未运行**这些测试，结果 **not verified**）；标注 `AnLangCode@ce7f822` 的行内链接属于 M4-sync 同步证据（同样未在本槽位重跑）。
+以下路径均位于 `Antruly/AnLangCode@becce23`（只读静态引用；本槽位**未构建、未运行**这些测试，结果 **not verified**）；标注 `AnLangCode@ce7f822` 或 `de573f7` 的行内链接属于 M4-sync/M4b 同步证据（同样未在本槽位重跑）。
 
 | 范围 | 实现入口 | 测试/夹具 |
 |---|---|---|
@@ -145,3 +145,4 @@ Core 在**位置**（局部槽及字段/常量下标/解引用投影）与**临�
 | 区域/自有句柄/共享双后端 | [`src/eval/eval.c`](https://github.com/Antruly/AnLangCode/blob/becce23/src/eval/eval.c)、[`src/backend/llvm.c`](https://github.com/Antruly/AnLangCode/blob/becce23/src/backend/llvm.c) | [`tests/region_parity_smoke.py`](https://github.com/Antruly/AnLangCode/blob/becce23/tests/region_parity_smoke.py)、[`tests/llvm_own_region_smoke.py`](https://github.com/Antruly/AnLangCode/blob/becce23/tests/llvm_own_region_smoke.py)、[`tests/cases/generics_interp_core_regions.anlir`](https://github.com/Antruly/AnLangCode/blob/becce23/tests/cases/generics_interp_core_regions.anlir) |
 | 借用/缓冲贷款/别名 | [`src/validate/validate.c`](https://github.com/Antruly/AnLangCode/blob/becce23/src/validate/validate.c)、[`src/text/frontend.c`](https://github.com/Antruly/AnLangCode/blob/becce23/src/text/frontend.c) | [`tests/generics_borrow_smoke.py`](https://github.com/Antruly/AnLangCode/blob/becce23/tests/generics_borrow_smoke.py)、[`tests/generics_borrow_alias_smoke.py`](https://github.com/Antruly/AnLangCode/blob/becce23/tests/generics_borrow_alias_smoke.py)、[`tests/slice_bounds_smoke.py`](https://github.com/Antruly/AnLangCode/blob/becce23/tests/slice_bounds_smoke.py) |
 | `defer` 清理 | [`src/text/frontend.c`](https://github.com/Antruly/AnLangCode/blob/becce23/src/text/frontend.c)、[`src/eval/eval.c`](https://github.com/Antruly/AnLangCode/blob/becce23/src/eval/eval.c)、[`src/backend/llvm.c`](https://github.com/Antruly/AnLangCode/blob/becce23/src/backend/llvm.c) | [`tests/defer_smoke.py`](https://github.com/Antruly/AnLangCode/blob/becce23/tests/defer_smoke.py)、[`tests/cases/syntax_sugar_defer.anlir`](https://github.com/Antruly/AnLangCode/blob/becce23/tests/cases/syntax_sugar_defer.anlir) |
+| 闭包 S4-b 缓存/公开 ABI 边界（实验，不入 v1） | [CLOSURES.md](https://github.com/Antruly/AnLangCode/blob/de573f7/docs/CLOSURES.md) §9（`.anlcache`/`.anlinstcache` 指纹与公开接口拒绝） | [`tests/closures_interop_smoke.py`](https://github.com/Antruly/AnLangCode/blob/de573f7/tests/closures_interop_smoke.py)、`make closures-interop-test`（`CLOSURES_INTEROP_OK`；上游引用，未在本槽位重跑） |

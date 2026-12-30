@@ -2,11 +2,11 @@
 
 - status: draft
 - 规范状态：draft（未冻结，可变更；D-014 `blocking`，D-021 `blocking`，D-020 `proposed`（需确认））
-- 日期：2026-12-30
+- 日期：2026-12-31
 - 上游：Antruly/AnLang#22（Phase 1 / STD-00）、#23（STD-00 M3e）
 - 规范来源：新写；引用 [STANDARD_1.0.md](../../STANDARD_1.0.md)、[VERSIONING.md](../VERSIONING.md) §5、[DECISIONS.md](../DECISIONS.md)、[STDLIB.md](../../STDLIB.md)、[STDLIB_DESIGN.md](../../STDLIB_DESIGN.md)、[BACKENDS.md](../../BACKENDS.md)、[STDLIB_BENCHMARKS.md](../../STDLIB_BENCHMARKS.md)、[10-stdlib-contract.md](10-stdlib-contract.md)；以及只读参考快照 `Antruly/AnLangCode@6b8f2fa` 的 [`docs/LANGUAGE_COMPLETION.md`](https://github.com/Antruly/AnLangCode/blob/6b8f2fa/docs/LANGUAGE_COMPLETION.md)、[`docs/RELEASE_READINESS.md`](https://github.com/Antruly/AnLangCode/blob/6b8f2fa/docs/RELEASE_READINESS.md)、[`docs/CONFORMANCE.md`](https://github.com/Antruly/AnLangCode/blob/6b8f2fa/docs/CONFORMANCE.md)、[`docs/evidence/STDLIB_EVIDENCE.md`](https://github.com/Antruly/AnLangCode/blob/6b8f2fa/docs/evidence/STDLIB_EVIDENCE.md)
 - 决策与版本：[DECISIONS.md](../DECISIONS.md) D-014、D-015、D-017、D-019、D-020、D-021；[VERSIONING.md](../VERSIONING.md) §2.1、§5
-- 实现/测试证据快照：`Antruly/AnLangCode@6b8f2fa`（只读引用；本槽位未构建/运行 AnLangCode 测试或 CI）
+- 实现/测试证据快照：`Antruly/AnLangCode@6b8f2fa`（只读引用；本槽位未构建/运行 AnLangCode 测试或 CI）；M4b 另引用 `AnLangCode@fac213e`（bindgen 静态链接验收）与 `de573f7`（闭包 S4-b 缓存/公开 ABI 边界），均未在本槽位重跑
 
 > **规范性范围**：实现符合性的含义与证据规则、按平台/架构划分的 Tier 定义及未验证边界、规范测试套件的组成与证据矩阵、编译器/标准库/provider/FFI/性能门禁如何验证符合性，以及当前已知缺口与未验证项。
 >
@@ -60,7 +60,7 @@ Tier 是**符合性声明目标**，不是当前已通过的事实；任何 Tier
 | **S2 后端一致性与内存安全** | 解释器 vs LLVM 原生逐行输出、确定性 IR、trap 确定性、sanitizer 无报错 | 双后端对拍；ASan/LSan/UBSan；固定种子/确定性输出 | AnLangCode `make consistency-test`、`make sanitize`、各 smoke 的 ASan/LSan 预载与 sanitized 编译器检查；快照 `RELEASE_READINESS.md`：`CI-CODE-SANITIZERS` `passed`，`CI-ANLANG-SANITIZERS` `failed` |
 | **S3 标准库** | 第 10 章契约：70 模块存在与 `STDLIB.md` 覆盖、公开 API/effects/错误边界、双后端行为、安全/负例、provider 边界、unsafe 原语前提 | 每模块 smoke（解释器+原生）、sanitizer、契约/证据仪表盘一致性、文档覆盖检查 | 本仓库 CI docs job 校验 `lib/std/*.anl` 与 `STDLIB.md` 覆盖及文档链接；AnLangCode `make stdlib-evidence-test`、`docs/evidence/STDLIB_EVIDENCE.md`（`6b8f2fa` 历史快照 69 模块，当前实现 70；Linux x86_64；存在未验证项与口径冲突，见 §5） |
 | **S4 provider 一致性/安全** | `std.backend` 选择优先级、显式失败（`EINVAL`/`ENOSYS`、禁止静默回退）、句柄生命周期、取消/超时、就绪语义、短 IO、安全负例与 fuzz-lite 差分 | 能力矩阵逐格状态；ASan/LSan；固定种子差分；显式 skip 记录 | [CONFORMANCE.md](https://github.com/Antruly/AnLangCode/blob/6b8f2fa/docs/CONFORMANCE.md) 矩阵；AnLangCode `make provider-test`、`make provider-conformance-test`、`make async-anio-test`、`make net-anio-test` 等（Linux 本地证据，未在本槽位重跑） |
-| **S5 FFI / C ABI / 原生 ABI** | D-014 的 Linux x86-64 SysV 子集：按值聚合/联合体/嵌套、变参、回调上限（最多 16 个参数）、负例拒绝（函数值/trait 对象不得跨越 C ABI 签名）；离线 `bindgen` 首切片（标量/`void`/单层指针含 `void*`/C 字符串；拒绝 struct/union/enum/typedef/回调/数组/变参）；`.anlbind`/`.anl.so` 仅记录实验边界 | 正例双后端、ABI 布局/调用一致性、负例诊断、跨语言回调用例、bindgen 生成与拒绝路径 | AnLangCode `ffi-test`、`ffi-aggregate-test`、`ffi-multi-callback-test`、`ffi-union-varargs-test`、`bindgen-test`、`c-abi-test`、`dual-abi` 相关门禁（快照证据；非 Linux x86-64 未验证） |
+| **S5 FFI / C ABI / 原生 ABI** | D-014 的 Linux x86-64 SysV 子集：按值聚合/联合体/嵌套、变参、回调上限（最多 16 个参数）、负例拒绝（函数值/trait 对象不得跨越 C ABI 签名）；离线 `bindgen` 首切片（标量/`void`/单层指针含 `void*`/C 字符串；拒绝 struct/union/enum/typedef/回调/数组/变参）；bindgen 静态归档端到端与篡改/构造负例验收（无新 `--bind` CLI，静态可执行文件不依赖动态 `libgen`）；闭包 S4-b 公开 ABI/缓存边界（公开 `.anh`/C ABI/FFI 拒绝闭包，泛型模板闭包 `E_UNSUPPORTED` 且不写缓存，`closures_codegen`/`(closures ...)` 仅预留）；`.anlbind`/`.anl.so` 仅记录实验边界 | 正例双后端、ABI 布局/调用一致性、负例诊断、跨语言回调用例、bindgen 生成/拒绝与静态/动态链接一致性、缓存指纹/拒绝边界 | AnLangCode `ffi-test`、`ffi-aggregate-test`、`ffi-multi-callback-test`、`ffi-union-varargs-test`、`bindgen-test`、`closures-interop-test`、`c-abi-test`、`dual-abi` 相关门禁（快照证据；`bindgen-test`/闭包证据引用 `AnLangCode@fac213e`/`@de573f7`；非 Linux x86-64 未验证） |
 | **S6 性能与资源 sanity** | 非语义正确性的性能门禁：provider 病态回归 sanity、确定性校验和；标准库/协议性能基线单独报告 | 固定大小工作负载、精确 checksum、宽松真回归阈值、超时失败；基准结果与未达项如实保留 | AnLangCode `provider-perf_smoke.py`（3 s 级病态回归上限，非 microbenchmark SLA）；本仓库 [STDLIB_BENCHMARKS.md](../../STDLIB_BENCHMARKS.md)（2026-12-23，非最终 main 统一验收，含 `fail`/`partial`） |
 
 **证据矩阵最小字段**（冻结时强制）：套件层、规范条款/章节、测试标识、平台/架构 Tier、后端（解释器/原生）、预期结果（通过/诊断码/trap/跳过条件）、实际结果与状态词、提交 pin/平台 runner、原始日志或归档链接、缺口与后续任务编号。
@@ -87,6 +87,8 @@ Tier 是**符合性声明目标**，不是当前已通过的事实；任何 Tier
 ### 4.4 FFI / C ABI / 原生 ABI
 
 - 验证 S5：v1 只规范 Linux x86-64 SysV 子集（D-014 `blocking`）；需覆盖按值聚合/联合体/嵌套返回、变参提升、回调上限与拒绝、布局/对齐、负例安全边界与双后端对拍；trait 对象/函数值不得跨越 C ABI 签名。
+- bindgen 首切片（`AnLangCode@fac213e`）：离线 C 头→`.anlbind`，复用 `ffi-check`/`ffi-run`/`ffi-emit-llvm` + clang 链接，无新 `--bind` CLI；`make bindgen-test` 上游门禁覆盖静态归档（`libgen.a`，静态可执行文件不依赖动态 `libgen`）与动态 `.so` 双后端对拍及篡改/构造负例；非 Linux x86-64 未验证，本槽位未重跑（**not verified**）。
+- 闭包公开 ABI/缓存边界（`AnLangCode@de573f7`，S4-b）：1.0 公开 `.anh`/C ABI/FFI 拒绝闭包且不写产物；泛型模板闭包按 `E_UNSUPPORTED` 拒绝且不写入缓存；`.anlcache`/`.anlinstcache` 指纹审计未发现误命中；`closures_codegen`/`(closures ...)` 仅预留不实现。实验闭包仍不纳入 v1 标准或 Tier 1 承诺（D-008 `blocking`）。
 - `.anl.so`（D-015 `proposed`）与公开泛型/公开 trait ABI 为实验/未冻结范围（D-011 `blocking`）；其测试不计入 Tier 1 的 1.0 承诺。
 - 非 SysV/其他架构 FFI（Tier 2/3）未验证，不得引用 x86-64 证据推断。
 
@@ -110,6 +112,7 @@ Tier 是**符合性声明目标**，不是当前已通过的事实；任何 Tier
 | 语言 open issues 与缺口 | `LANGUAGE_COMPLETION.md` 记录 #1/#2/#4/#109 OPEN；Windows MinGW 交叉链接 skip；kqueue/BSD 未验证；blocking/proposed 决策未闭环（[VERSIONING.md](../VERSIONING.md) §5 当前状态） | 纳入 #22 硬门禁与对应负责槽位，闭环后再更新本章 |
 | 证据/基线 pin | 证据快照 `6b8f2fa`、同步文档基线 `a0b301b`、快照内 `anlang` 子模块 pin `d12027d`、本仓库历史基线 `565836e` 未核对祖先关系（D-021） | 子模块维护槽位核对并确定下一同步基线 |
 | 规范测试套件 | 尚未冻结；当前为候选套件与引用证据 | 随 M4 冻结为可追溯清单/矩阵；本槽位未运行 |
+| M4b bindgen / 闭包 S4-b 证据 | 引用 `AnLangCode@fac213e`（bindgen 静态链接/篡改验收）与 `de573f7`（闭包 S4-b 缓存/公开 ABI 边界）；本槽位未重跑 `make bindgen-test`/`make closures-interop-test` | 保持 **not verified**；非 Linux x86-64 仍无证据 |
 
 ## 6. v1.0 冻结条件与后续
 

@@ -125,10 +125,11 @@ provider 选择与安全门禁：`make provider-test`（provider smoke 与畸形
 | provider 能力矩阵 | 引用 `AnLangCode@6b8f2fa` 的 `CONFORMANCE.md`/`OS_BACKENDS.md`；仅 Linux x86-64 本地证据，Windows/macOS/BSD/kqueue/IOCP 真实路径未验证 | 跨平台证据由平台槽位（BA-016/BA-017）补齐前不得声称通过 |
 | 标准库验收证据仪表盘 | `STDLIB_EVIDENCE.md`（`6b8f2fa` 历史快照）记录 69 模块（当前实现 70）、Linux x86_64、CI 未运行；§7 仍把 trait objects 8D/8E 记为“进行中/未实现”，与 `STDLIB.md` 记载 8D/8E 已实现并有门禁的口径不一致；`make tls-handshake-test` 2026-12-22 本地失败记录在案 | 证据基线与实现状态需在 AnLangCode 槽位刷新；不得用旧仪表盘宣称全绿 |
 | 性能基线 | [STDLIB_BENCHMARKS.md](../../STDLIB_BENCHMARKS.md)（2026-12-23）明确不是最终 main 统一验收，存在 `fail`/`partial` 项（如 anjson writer、angrpc 大帧、anio file/DNS/io_uring） | 性能目标与语义符合性分开跟踪；未达项保留，不写成达标 |
-| 本槽位验证 | M4a 仅做文档同步、`git diff --check` 与相对链接自检；未构建/运行 AnLangCode 测试或 provider 门禁 | 所有实现/测试状态为引用证据，**not verified**（D-021） |
+| M4b FFI/闭包边界交叉核对 | 按 `AnLangCode@de573f7`（含 `fac213e`、`332a0ef` 历史）复核：bindgen 静态/动态链接验收与闭包 S4-b 缓存/公开 ABI 边界不改变第 10 章标准库 API、70 模块计数或 M4a 的 `std.strvec`/`std.regex`/`std.zlib` 事实；`std.*` 公开表面不含闭包类型/值 | 无需改动标准库契约；详见 [08-ffi-abi.md](08-ffi-abi.md) §3、§6 与 [STANDARD_1.0.md](../../STANDARD_1.0.md) §4 |
+| 本槽位验证 | M4a/M4b 仅做文档同步、`git diff --check` 与相对链接自检；未构建/运行 AnLangCode 测试或 provider 门禁 | 所有实现/测试状态为引用证据，**not verified**（D-021） |
 
 **可追溯来源**：
 
 - 本仓库：[STDLIB.md](../../STDLIB.md)、[STDLIB_DESIGN.md](../../STDLIB_DESIGN.md)、[BACKENDS.md](../../BACKENDS.md)、[STDLIB_BENCHMARKS.md](../../STDLIB_BENCHMARKS.md)、[VERSION](../../../VERSION)、[ANL_FORMAT.md](../../ANL_FORMAT.md) §7、[MEMORY.md](../../MEMORY.md)、`lib/std/*.anl`（70 个）、`lib/vendor/`、`scripts/vendor_*.sh`、[AGENTS.md](../../../AGENTS.md)、[CONTRIBUTING.md](../../../CONTRIBUTING.md)。
-- 当前 API 证据：`Antruly/AnLangCode@332a0ef`（`anlang` 子模块 `b9bac68`，`std.strvec`/`std.regex`/`std.zlib` 公开 API 与测试引用；未在本槽位重跑，**not verified**）。
+- 当前 API 证据：`Antruly/AnLangCode@332a0ef`（`anlang` 子模块 `b9bac68`，`std.strvec`/`std.regex`/`std.zlib` 公开 API 与测试引用；未在本槽位重跑，**not verified**）；M4b 另引用 `AnLangCode@de573f7`/`fac213e`（FFI 与闭包边界，不改变标准库 API，未重跑）。
 - 只读参考快照 `Antruly/AnLangCode@6b8f2fa`：[`docs/CONFORMANCE.md`](https://github.com/Antruly/AnLangCode/blob/6b8f2fa/docs/CONFORMANCE.md)、[`docs/OS_BACKENDS.md`](https://github.com/Antruly/AnLangCode/blob/6b8f2fa/docs/OS_BACKENDS.md)、[`docs/RELEASE_READINESS.md`](https://github.com/Antruly/AnLangCode/blob/6b8f2fa/docs/RELEASE_READINESS.md)、[`docs/evidence/STDLIB_EVIDENCE.md`](https://github.com/Antruly/AnLangCode/blob/6b8f2fa/docs/evidence/STDLIB_EVIDENCE.md)。
