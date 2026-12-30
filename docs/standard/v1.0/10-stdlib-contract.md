@@ -6,7 +6,7 @@
 - 上游：Antruly/AnLang#22（Phase 1 / STD-00）、#23（STD-00 M3e）
 - 规范来源：[STDLIB.md](../../STDLIB.md)（独立版本化标准库规范，当前 `0.2.0`）、[STDLIB_DESIGN.md](../../STDLIB_DESIGN.md)、[BACKENDS.md](../../BACKENDS.md)、[ANL_FORMAT.md](../../ANL_FORMAT.md) §7、[MEMORY.md](../../MEMORY.md)
 - 决策与版本：[DECISIONS.md](../DECISIONS.md) D-005、D-014、D-015、D-019、D-020、D-021；[VERSIONING.md](../VERSIONING.md) §1.3、§2
-- 相关章节：[第 2 章 类型与 effect](02-types-effects.md)、[第 3 章 所有权与 region](03-ownership-regions.md)、[第 5 章 模块与包](05-modules-packages.md)、[第 9 章 诊断与 CLI](09-diagnostics-cli.md)、第 12 章（实现符合性、规范测试套件与 Tier，草案文件 `12-conformance-suite.md`）
+- 相关章节：[第 2 章 类型与 effect](02-types-effects.md)、[第 3 章 所有权与 region](03-ownership-regions.md)、[第 5 章 模块与包](05-modules-packages.md)、[第 9 章 诊断与 CLI](09-diagnostics-cli.md)、[第 12 章 实现符合性、规范测试套件与 Tier](12-conformance-suite.md)
 - 实现/测试证据快照：`Antruly/AnLangCode@6b8f2fa`（只读引用证据；本槽位未构建或重跑 AnLangCode 测试；与同步文档基线 `a0b301b` 的差异见 D-021）
 
 > **规范性范围**：标准库在语言标准中的边界与归口、`std.*` 模块与公开 API 契约层、安全 AnLang 与显式效果/所有权要求、错误边界与失败语义、provider 可替换性与安全/provider 契约、unsafe 与无检查原语的规则、独立版本/兼容/弃用策略，以及模块准入与待决策项。
@@ -70,7 +70,7 @@
 
 当前 provider 键与默认值摘要（详见 [BACKENDS.md](../../BACKENDS.md)，不在此复制完整能力表）：`json`=`native`、`crypto`=`openssl`（另有 vendored `mbedtls` 子集）、`regex`=`posix`、`zlib`=`zlib`、`tls`=`openssl`（`mbedtls` 保留名 fail-closed）、`map`/`set`/`vec`=`native`、`net`=`posix`（另可选 `anio`）、`async`=`epoll`（Linux；可选 `io_uring`/`anio`，`kqueue`/`iocp` 桩返回 `ENOSYS`）、`coro`=`native`。
 
-**provider × 能力矩阵引用**：完整矩阵、已验证子集、明确拒绝项与 post-1.0 项位于 AnLangCode 快照 [`docs/CONFORMANCE.md`](https://github.com/Antruly/AnLangCode/blob/6b8f2fa/docs/CONFORMANCE.md) 与 [`docs/OS_BACKENDS.md`](https://github.com/Antruly/AnLangCode/blob/6b8f2fa/docs/OS_BACKENDS.md)。矩阵状态词为 `PASS`（Linux 主机由 `make provider-conformance-test` 实际运行）、`EXPECTED ENOSYS`（非目标平台桩在 Linux 验证）、`UNVERIFIED`（需目标平台 runner）、`SKIP-IF-UNAVAILABLE`（内核不支持时显式跳过，不计为静默通过）。**本章不把矩阵中 Linux 局部证据表述为跨平台已通过**；kqueue/IOCP/macOS/BSD/Windows 真实路径仍为未验证（见 第 12 章（草案文件 `12-conformance-suite.md`） §5）。
+**provider × 能力矩阵引用**：完整矩阵、已验证子集、明确拒绝项与 post-1.0 项位于 AnLangCode 快照 [`docs/CONFORMANCE.md`](https://github.com/Antruly/AnLangCode/blob/6b8f2fa/docs/CONFORMANCE.md) 与 [`docs/OS_BACKENDS.md`](https://github.com/Antruly/AnLangCode/blob/6b8f2fa/docs/OS_BACKENDS.md)。矩阵状态词为 `PASS`（Linux 主机由 `make provider-conformance-test` 实际运行）、`EXPECTED ENOSYS`（非目标平台桩在 Linux 验证）、`UNVERIFIED`（需目标平台 runner）、`SKIP-IF-UNAVAILABLE`（内核不支持时显式跳过，不计为静默通过）。**本章不把矩阵中 Linux 局部证据表述为跨平台已通过**；kqueue/IOCP/macOS/BSD/Windows 真实路径仍为未验证（见[第 12 章](12-conformance-suite.md) §5）。
 
 provider 选择与安全门禁：`make provider-test`（provider smoke 与畸形配置/未知 provider 回退检查）与 `make provider-conformance-test`（async/net/OS 一致性、安全/fuzz-lite、性能 sanity）（[BACKENDS.md](../../BACKENDS.md) §Conformance gate）。
 

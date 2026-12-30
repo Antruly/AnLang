@@ -39,11 +39,11 @@
 
 ## 2. v1.0 草案章节结构（建议）
 
-以下为建议章节与缺口；各章在正文落地前保持 `placeholder` 或引用现有草案，不冒充已冻结。M3a/M3b/M3c/M3d 已落地第 1–9 章草案（见下表链接），其余章节仍按现有来源引用或保持 `placeholder`。
+以下为建议章节与缺口；各章在正文落地前保持 `placeholder` 或引用现有草案，不冒充已冻结。M3a/M3b/M3c/M3d/M3e 已落地第 1–10、12 章草案（见下表链接），其余章节仍按现有来源引用或保持 `placeholder`。
 
 | # | 章节 | 当前来源 | 状态 | 主要缺口 / 关联决策 |
 |---|---|---|---|---|
-| 0 | 规范用语、符合性定义、术语 | 新写 | placeholder | 无 conformance/Tier 定义；`LANGUAGE_COMPLETION` 是实现审计不是规范 |
+| 0 | 规范用语、符合性定义、术语 | 新写 | placeholder | 规范用语/术语仍 placeholder；符合性/Tier 定义见[第 12 章](standard/v1.0/12-conformance-suite.md)草案（未冻结） |
 | 1 | [词法与源格式](standard/v1.0/01-syntax.md)（含语法糖收口） | `ANL_FORMAT.md` + `CORE_TEXT.md` + 新写 | draft（M3a 草案） | 无形式语法/EBNF；`fmt` 规范格式未定义为标准；闭包 S1 仅实验证据未入标准（D-008） |
 | 2 | [类型与 effect](standard/v1.0/02-types-effects.md) | `CORE_IR.md` §1.3/§2 + `ANL_FORMAT.md` + 新写 | draft（M3a 草案） | i128 保留拒绝（D-013）；隐式 SIMD/bytes 内建类型；trait/dyn 布局（D-011）；线性句柄（D-005）；`string` 类型缺口 |
 | 3 | [所有权 / region / 借用 / 线性资源](standard/v1.0/03-ownership-regions.md) | `CORE_IR.md` §1–5 + `VALIDATOR.md`（`AnLangCode@becce23`）+ 新写 | draft（M3b 草案） | 区域记法/实例化算法（D-002 `blocking`）、部分移动 CFG/重初始化（D-004 `proposed`）、线性句柄（D-005 `blocking`）、buffer 贷款、并发任务/图区域（D-006 `blocking`） |
@@ -53,9 +53,9 @@
 | 7 | [并发 / 异步 / 协程](standard/v1.0/07-concurrency.md) | `CONCURRENCY.md` / `COROUTINES.md` / `BACKENDS.md` + 新写 | draft（M3d 草案） | 取消/超时、任务语义与阶段 3 模型（D-006 `blocking`）、协程子集（D-010 `proposed`）、平台 provider、`sync.raw_*` 文档口径差异 |
 | 8 | [C ABI / FFI / 原生 ABI / raw](standard/v1.0/08-ffi-abi.md) | `C_FFI.md` / `ANLBIND_FORMAT.md` / `TARGET_ABI.md` / `DUAL_ABI.md` / `RAW_MEMORY.md` + 新写 | draft（M3d 草案） | 非 x86-64、回调上限、`.anl.so` 承诺（D-015 `proposed`）、Linux x86-64 子集（D-014 `blocking`）、bindgen 受限范围与文档口径差异 |
 | 9 | [诊断 / CLI / 退出码](standard/v1.0/09-diagnostics-cli.md) | `DIAGNOSTICS.md`（AnLangCode）+ `ANL_FORMAT.md` §0 + 新写 | draft（M3a 草案） | CLI 契约集中化、trap 格式、`--json` schema（D-017）；`DIAGNOSTICS.md` 33 码 vs `CORE_IR.md` §6 22 码未同步 |
-| 10 | 标准库契约 | `STDLIB_DESIGN.md` + `STDLIB.md` | draft | provider conformance、独立版本策略、模块计数（D-020） |
+| 10 | [标准库契约](standard/v1.0/10-stdlib-contract.md) | `STDLIB.md` + `STDLIB_DESIGN.md` + `BACKENDS.md` + 新写 | draft（M3e 草案） | provider conformance、独立版本策略、模块准入与待决策（D-020/D-019）、线性句柄（D-005）、模块计数 68/69 |
 | 11 | 版本 / edition / 兼容 / 弃用 / RFC | [standard/VERSIONING.md](standard/VERSIONING.md) | draft | 本次新增草案，待确认 |
-| 12 | 实现符合性 / 测试套件 / Tier | 新写 + `LANGUAGE_COMPLETION.md` / `RELEASE_READINESS.md`（AnLangCode） | placeholder | 无 Tier 定义、无规范测试套件；依赖平台证据槽位（BA-016/BA-017） |
+| 12 | [实现符合性 / 测试套件 / Tier](standard/v1.0/12-conformance-suite.md) | 新写 + `LANGUAGE_COMPLETION.md` / `RELEASE_READINESS.md` / `CONFORMANCE.md`（`AnLangCode@6b8f2fa`） | draft（M3e 草案） | Tier 定义未冻结、无冻结规范测试套件；CI/平台证据为 `failed`/`unverified`（BA-016/BA-017）、D-021 基线 |
 
 ## 3. 状态与范围约定
 
@@ -100,6 +100,8 @@
   `AnLangCode@a0b301b` 不同；未在本槽位重跑/构建 AnLangCode 测试，待 D-021 核对。
 - **M3d 草案证据基线**：第 7、8 章的实现/测试证据引用 `AnLangCode@c0ec17c` 快照，与同步文档基线
   `AnLangCode@a0b301b` 不同；未在本槽位重跑/构建 AnLangCode 测试，待 D-021 核对。
+- **M3e 草案证据基线**：第 10、12 章引用 `AnLangCode@6b8f2fa` 只读快照的审计/符合性文档，与同步文档基线
+  `AnLangCode@a0b301b` 不同；未在本槽位重跑 AnLangCode 测试或 CI，所有实现/测试状态为引用证据（`not verified`），待 D-021 核对。
 
 ## 5. 同步来源与基线
 
