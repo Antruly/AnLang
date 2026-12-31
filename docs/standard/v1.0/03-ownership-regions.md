@@ -129,7 +129,7 @@ Core 在**位置**（局部槽及字段/常量下标/解引用投影）与**临�
 | D-005 | 线性句柄进入 Core | `blocking` | §6 明确 v1 不新增 `linear` 类别；std/FFI 资源边界待 STD-02/#21 |
 | D-006 | 并发捕获环境/原子序/任务中止 | `blocking` | 任务/图区域模型（CORE_IR §8）整体建议 `deferred-post-1.0`；跨任务发送/捕获与取消/超时未冻结，不得写成可用 |
 | D-007 | 解释器不安全访问报告 | `proposed` | §1 明确调试辅助不是源码语义或安全证明 |
-| D-008 | 闭包 | `blocking` | v1 为 `reserved/rejected`；S1/S2/S3a/S3b-a/S3b-b/S3c 最小切片为实验证据（89339d1；S3b-b 跨同步函数传参含在内，阶段 6 fuzz/负例语料门禁 b00ce9f）；S3b 其余（聚合存储、嵌套捕获、非 Copy move-out/drop/重借出、逃逸/区域重入）与 S4 互操作未实现；S4-b 审计确认 `.anlcache`/`.anlinstcache` 指纹覆盖闭包签名/捕获模式与类型/regions/safety/布局/lift 变化且无误命中，1.0 公开 `.anh`/C ABI/FFI 拒绝闭包、泛型模板闭包按 `E_UNSUPPORTED` 拒绝且不写入缓存，`closures_codegen`/`(closures ...)` 仅预留不实现（de573f7）；S3b 其余子集（聚合存储、嵌套捕获、非 Copy move-out/drop/重借出、逃逸/区域重入）与 S4 互操作未实现，捕获/线性闭包规则不得写成 v1 可用 |
+| D-008 | 闭包 | `blocking` | v1 为 `reserved/rejected`；S1/S2/S3a/S3b-a/S3b-b/S3b-c/S3c 最小切片为实验证据（e9b6b9a；S3b-b 跨同步函数传参、S3b-c 重借出含在内，阶段 6 fuzz 门禁 b00ce9f 与微基准/大小门禁 af02430）；S3b 其余（聚合存储、嵌套捕获、非 Copy move-out/drop、逃逸/区域重入）与 S4 互操作未实现；S4-b 审计确认 `.anlcache`/`.anlinstcache` 指纹覆盖闭包签名/捕获模式与类型/regions/safety/布局/lift 变化且无误命中，1.0 公开 `.anh`/C ABI/FFI 拒绝闭包、泛型模板闭包按 `E_UNSUPPORTED` 拒绝且不写入缓存，`closures_codegen`/`(closures ...)` 仅预留不实现（de573f7）；S3b 其余子集（聚合存储、嵌套捕获、非 Copy move-out/drop、逃逸/区域重入）与 S4 互操作未实现，捕获/线性闭包规则不得写成 v1 可用 |
 | D-014 | FFI 复杂聚合/回调/全局/跨平台 | `blocking` | §6 库资源只覆盖 Linux x86-64 C ABI 子集方向 |
 | D-017 | 诊断/CLI/trap 契约 | `proposed` | 诊断码与 trap 尚未冻结为附录，见第 9 章 |
 | D-019 | 保留/拒绝策略 | `proposed`（需确认） | 未实现能力只写 `reserved/rejected` |

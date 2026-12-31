@@ -50,7 +50,7 @@
 | 区域 / region、生命周期 | 引用保持有效的执行区间（非运行时引用计数）；含 `frame`、`static`、动态区域与 `outlives` 约束；算法待 D-002 | [第 3 章](03-ownership-regions.md) §4 |
 | 线性（linear）/ 线性句柄 | 概念上不可复制、须显式消费或释放的资源；**v1 不新增 Core `linear` 类别**（D-005 `blocking`），std/FFI 资源由协议与库契约约束 | [第 3 章](03-ownership-regions.md) §6；[第 2 章](02-types-effects.md) §4.1 |
 | `unsafe` / 不安全上下文 | 调用 C/外部代码与原始指针等操作所需的显式边界；不参与安全不变量 | [第 1 章](01-syntax.md) §3.2、§6；[第 8 章](08-ffi-abi.md) §1；[第 10 章](10-stdlib-contract.md) §5 |
-| 闭包 / 闭包捕获（closure capture） | 捕获环境形成闭包的机制；v1 标准为 `reserved/rejected`（D-008 `blocking`），仅保留静态 `fnref` 函数值；当前实现已有 S1/S2/S3a/S3b-a/S3b-b/S3c 实验子集（`AnLangCode@89339d1`；阶段 6 fuzz/负例语料门禁见 `b00ce9f`），S3b 其余（聚合存储、嵌套捕获、非 Copy move-out/drop/重借出、逃逸/区域重入）/S4 未实现，未纳入 v1 标准 | [第 1 章](01-syntax.md) §6；[第 2 章](02-types-effects.md) §1.3 |
+| 闭包 / 闭包捕获（closure capture） | 捕获环境形成闭包的机制；v1 标准为 `reserved/rejected`（D-008 `blocking`），仅保留静态 `fnref` 函数值；当前实现已有 S1/S2/S3a/S3b-a/S3b-b/S3b-c/S3c 实验子集（`AnLangCode@e9b6b9a`；阶段 6 fuzz/负例语料门禁见 `b00ce9f`），S3b 其余（聚合存储、嵌套捕获、非 Copy move-out/drop、逃逸/区域重入）/S4 未实现，未纳入 v1 标准 | [第 1 章](01-syntax.md) §6；[第 2 章](02-types-effects.md) §1.3 |
 | trait 对象 / 胖指针 / vtable | `(dyn Trait)` 的 `{data, vtable}` 表示、对象安全与动态分派；公开 vtable/跨模块 ABI 待 D-011 | [第 6 章](06-generics-traits.md) §5 |
 | provider | 标准库/运行时/异步/平台能力的可替换后端实现及其安全与失败契约 | [第 10 章](10-stdlib-contract.md) §4；[第 7 章](07-concurrency.md) §4 |
 | 幂等（idempotent） | 同一操作重复执行不产生额外可观察效果的性质；标准是否要求幂等以对应章节条款为准（如区域/资源关闭、任务取消与失败路径） | [第 3 章](03-ownership-regions.md) §4、§6；[第 7 章](07-concurrency.md) §6 |
