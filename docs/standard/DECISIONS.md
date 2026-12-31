@@ -137,7 +137,7 @@
 
 - **状态**：`blocking`
 - **主题**：闭包/捕获语法与语义是否进入 v1.0。
-- **现状**：`CLOSURES.md`（当前快照 `AnLangCode@af02430`）记录已实现 S1 Copy 捕获、S2 拥有捕获/可变状态、S3a 共享借用捕获、S3b-a 可变借用捕获、S3b-b 可变借用闭包跨同步函数边界传参（`89339d1`；顶层 `call`/`call.fn`/`call.closure` 与静态函数值实参，被调方恰好消费一次，调用方源独占贷款在闭包存活期保持、消费调用返回后可复用）、S3b-c 可变借用捕获 lift 体重借（`e9b6b9a`；`with-borrow`/`with-borrow-mut` → `reborrow.shared`/`reborrow.mut` + `loan.end`，标量/字段读写对源可见，冲突/逃逸/非 Copy 移出仍拒绝）与 S3c unsafe 闭包最小切片（模块内实验实现，含 `(move NAME)`/`(borrow NAME)`/`(borrow-mut NAME)`/有捕获 `(safety unsafe)`）；阶段 6 闭包 fuzz 门禁（`b00ce9f`，`make closures-fuzz-test`）与闭包调用微基准/二进制大小门禁（`af02430`，`make closures-bench-test`）已落地，剩余 `.anh` 专项畸形输入扩展与文档缺口最终收敛待完成。S3b 其余子集（聚合存储、嵌套捕获、非 Copy move-out/drop、逃逸/区域重入）与 S4（泛型/trait/协程/FFI/C ABI/公开 `.anh`/动态 ABI 互操作与契约收敛）尚未实现，无捕获 `(safety unsafe)` 闭包稳定拒绝。部分实现落地不构成完整闭包或 v1 承诺，标准仍按推荐 b 标 `reserved/rejected`，本条继续 `blocking` 直至 S3b 其余/S4 与纳入版本决策闭合。
+- **现状**：`CLOSURES.md`（当前快照 `AnLangCode@ffe0c8b`）记录已实现 S1 Copy 捕获、S2 拥有捕获/可变状态、S3a 共享借用捕获、S3b-a 可变借用捕获、S3b-b 可变借用闭包跨同步函数边界传参（`89339d1`）、S3b-c 可变借用捕获 lift 体重借（`e9b6b9a`）、S3b-d 外层闭包 `(move f)` 捕获嵌套可变借用闭包（`e497cb1`；外层 lift 调用 `f`，外层 drop/消费递归释放内层环境并结束转移的独占贷款，源在贷款存活期受 `E_LOAN_CONFLICT` 保护且 drop 后可复用）与 S3c unsafe 闭包最小切片（模块内实验实现，含 `(move NAME)`/`(borrow NAME)`/`(borrow-mut NAME)`/有捕获 `(safety unsafe)`）；阶段 6 闭包 fuzz 门禁（`b00ce9f`，含 `9dc5c3f` `.anh` 接口畸形输入 92 固定 + 120 变异语料）、闭包调用微基准/二进制大小门禁（`af02430`，`make closures-bench-test`）与文档收敛已全部落地。S3b 其余子集（聚合存储、内层 lift 体内新建 `(borrow-mut x)` 捕获、非 Copy move-out/drop、逃逸/区域重入）与 S4（泛型/trait/协程/FFI/C ABI/公开 `.anh`/动态 ABI 互操作与契约收敛）尚未实现，无捕获 `(safety unsafe)` 闭包稳定拒绝。部分实现落地不构成完整闭包或 v1 承诺，标准仍按推荐 b 标 `reserved/rejected`，本条继续 `blocking` 直至 S3b 其余/S4 与纳入版本决策闭合。
 - **选项**：
   - (a) v1 写入闭包规范并等待实现；
   - (b) v1 标 `reserved/rejected`，1.x 再纳入；
@@ -278,7 +278,7 @@
 
 - **状态**：`proposed`（**需确认**：方案报告 §6 第 2 项；本轮评估方向：允许 v1.0 对尚未实现项写为 reserved/rejected，不得把未实现功能写成可用）
 - **主题**：v1.0 标准能否以及如何描述尚未实现的能力。
-- **现状**：当前已有稳定拒绝行为（如 `i128`/`u128`、无捕获 `(safety unsafe)` 闭包与 S3b/S4 未实现闭包形态），实验闭包 S1/S2/S3a/S3b-a/S3b-b/S3b-c/S3c 子集已接受但未纳入 v1 标准；但“v1 标准文本可将其标为 reserved/rejected”的政策尚未在标准中正式记录。
+- **现状**：当前已有稳定拒绝行为（如 `i128`/`u128`、无捕获 `(safety unsafe)` 闭包与 S3b/S4 未实现闭包形态），实验闭包 S1/S2/S3a/S3b-a/S3b-b/S3b-c/S3b-d/S3c 子集已接受但未纳入 v1 标准；但“v1 标准文本可将其标为 reserved/rejected”的政策尚未在标准中正式记录。
 - **选项**：
   - (a) 允许 v1 对未实现项写为 `reserved/rejected`，禁止写成可用；
   - (b) v1 只写已实现能力，未实现项完全不出现；
