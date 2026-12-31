@@ -23,7 +23,7 @@
 - `.anl` 顶层表单已带格式版本：`(anl 1 ...)`（见 [ANL_FORMAT.md](../ANL_FORMAT.md) §1）。在 1.x 内保持 `(anl 1)` 源码的已接受语义兼容。
 - 引入不能在同一 edition 内兼容解释的语法/语义变化时，必须通过新 edition 或 major 版本决策，并给出迁移说明；不得静默改变既有 `(anl 1)` 程序的已承诺语义。
 - Core 文本测试格式 `.anlir` 使用 `(anlir 1 ...)`（见 [CORE_TEXT.md](../CORE_TEXT.md)）。D-001 推荐冻结 `CORE_TEXT v1` 为规范文本格式；**当前状态是 `proposed`，尚未最终批准**。缓存用二进制编码保持实现私有，不构成兼容性承诺（见 [DECISIONS.md](DECISIONS.md) D-001）。
-- 尚未实现能力按 D-019（`proposed`，需确认）只能写为 `reserved/rejected` 或 `deferred-post-1.0`；例如闭包完整能力（D-008；当前实现仅 S1/S2/S3a/S3b-a/S3c 实验子集，S3b 剩余/S4 未实现）、i128/u128（D-013）、`.anl.so`（D-015，实验扩展，不纳入 1.0 承诺）。
+- 尚未实现能力按 D-019（`proposed`，需确认）只能写为 `reserved/rejected` 或 `deferred-post-1.0`；例如闭包完整能力（D-008；当前实现仅 S1/S2/S3a/S3b-a/S3b-b/S3c 实验子集，S3b-b 同步跨函数传参与阶段 6 fuzz 门禁已落地，S3b 其余（聚合存储、嵌套捕获、非 Copy move-out/drop/重借出、逃逸/区域重入）/S4 未实现）、i128/u128（D-013）、`.anl.so`（D-015，实验扩展，不纳入 1.0 承诺）。
 
 ### 1.3 实现与标准库版本
 

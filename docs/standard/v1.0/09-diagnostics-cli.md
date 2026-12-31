@@ -35,7 +35,7 @@
 | `E_TYPE_MISMATCH` | 类型 | `ANL`/`TYPE` | 实参/返回值/操作数类型、数量或函数值签名不一致 | check | 否 |
 | `E_TYPE_INVALID` | 类型 | `ANL`/`TYPE` | 类型位置语法非法、空/错位泛型参数、函数类型在 C ABI、闭包畸形形态（缺 captures/非 Copy 裸捕获/修改只读捕获/移出拥有捕获/安全闭包 rawptr 等）等 | check | 否 |
 | `E_PLACE_INVALID` | 类型 | `TYPE` | 需要可寻址位置的指令收到常量/临时值/非结构体位置，或常量下标越界 | check | 否 |
-| `E_UNSUPPORTED` | 保留/不支持 | `TYPE`/`V3`/`FFI` | 保留或未实现语法/类型（如 `i128`/`u128`、泛型 trait 方法、顶层 `where`、不支持的 FFI 形式、可变全局 `var/global/static/mutable`、未实现闭包形态（无捕获 unsafe、S3b 剩余/S4 互操作等）） | check | 否 |
+| `E_UNSUPPORTED` | 保留/不支持 | `TYPE`/`V3`/`FFI` | 保留或未实现语法/类型（如 `i128`/`u128`、泛型 trait 方法、顶层 `where`、不支持的 FFI 形式、可变全局 `var/global/static/mutable`、未实现闭包形态（无捕获 unsafe、聚合存储/嵌套捕获/非 Copy move-out 等 S3b 其余、S4 互操作等）） | check | 否 |
 | `E_INIT_READ` | 所有权 | `V1`/`V2` | 读取未初始化局部、读取已移动局部或重复消费已消费所有权临时值 | check | 是 |
 | `E_PARTIAL_MOVE` | 所有权 | `V1` | 部分移动/部分初始化后整体移动或使用聚合 | check | 是 |
 | `E_STORE_INITIALIZED` | 所有权 | `V3` | 未释放/未移动旧值就写入已初始化局部或子位置 | check | 是 |
@@ -180,7 +180,7 @@
 |---|---|---|
 | 诊断/CLI/退出码冻结 | D-017 `proposed`；诊断码目录、CLI 契约、`--json` schema 与 trap 格式尚未冻结为附录 | 需维护者确认并按 D-017 产出机器可校验附录；当前条款不得当作已冻结标准 |
 | 错误码目录三方同步 | `DIAGNOSTICS.md` 33 码 vs `CORE_IR.md` §6 22 码；缺 6 个前端/类型码与 5 个 trait 码；`E_INDEX_UNPROVEN` 为保留无发射点码 | 需同步 `CORE_IR.md` §6 并保持 `E_INDEX_UNPROVEN` 的 reserved/发射点门禁一致 |
-| 闭包诊断 | `DIAGNOSTICS.md@ce7f822` 含 S1–S3c 闭包稳定消息；同步基线 `a0b301b` 与 v1 标准按 D-008 将闭包列 `reserved/rejected` | 标准正文不把实验闭包消息当作 v1 语义；待文档基线与 pin（D-021 `blocking`）对齐后统一 |
+| 闭包诊断 | `DIAGNOSTICS.md@89339d1` 含 S1–S3b-b/S3c 闭包稳定消息（S3b-b 未新增专用错误码；阶段 6 fuzz 门禁 `b00ce9f` 覆盖畸形/拒绝语料稳定诊断）；同步基线 `a0b301b` 与 v1 标准按 D-008 将闭包列 `reserved/rejected` | 标准正文不把实验闭包消息当作 v1 语义；待文档基线与 pin（D-021 `blocking`）对齐后统一 |
 | CLI 契约分散 | 命令/选项散落 `ANL_FORMAT.md` §0、`COMPILER.md`、`RELEASE_READINESS.md`、`src/main.c` 与测试；本草案集中摘要但未冻结 | D-017 后续槽位收敛为单一规范附录 |
 | 退出码 1/2/4/70 | 1/2 与 `anla` 4/3 来自 `src/main.c`；70 来自 `include/anlangc/trap.h` 与测试；尚无独立冻结契约 | 需在标准附录冻结并测试锁定；当前为“实现事实”标注 |
 | `--json` 字段/转义 | [ANL_FORMAT.md](../../ANL_FORMAT.md) §0 约定 6 个字段；实现额外输出可选 `suggestion`，转义仅覆盖引号/反斜杠/换行；stdout/stderr 归属与错误行格式需冻结 | D-017 决定 schema；成功命令 JSON 输出与诊断 JSON 行区分 |

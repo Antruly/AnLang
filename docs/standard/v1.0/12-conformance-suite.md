@@ -113,6 +113,7 @@ Tier 是**符合性声明目标**，不是当前已通过的事实；任何 Tier
 | 证据/基线 pin | 证据快照 `6b8f2fa`、同步文档基线 `a0b301b`、快照内 `anlang` 子模块 pin `d12027d`、本仓库历史基线 `565836e` 未核对祖先关系（D-021） | 子模块维护槽位核对并确定下一同步基线 |
 | 规范测试套件 | 尚未冻结；当前为候选套件与引用证据 | 随 M4 冻结为可追溯清单/矩阵；本槽位未运行 |
 | M4b bindgen / 闭包 S4-b 证据 | 引用 `AnLangCode@fac213e`（bindgen 静态链接/篡改验收）与 `de573f7`（闭包 S4-b 缓存/公开 ABI 边界）；本槽位未重跑 `make bindgen-test`/`make closures-interop-test` | 保持 **not verified**；非 Linux x86-64 仍无证据 |
+| M4c 闭包 S3b-b / fuzz / 导入上限证据 | 引用 `AnLangCode@21b219b`（`89339d1` S3b-b、`b00ce9f` 闭包 fuzz 门禁、`605ed76` 导入动态容量/堆化、`fee0e54` CI 修复）；本槽位未重跑 `make closures-borrow-mut-call-test`/`make closures-fuzz-test`/`make import-limits-test` | 保持 **not verified**；S3b 其余与 S4 仍不纳入 v1 标准/Tier 1 承诺 |
 
 ## 6. v1.0 冻结条件与后续
 
