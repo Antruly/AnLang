@@ -266,8 +266,8 @@
         (return (const i64 -1)))
       (do))
     (if (not (or (call b_is "async" "anio")
-                 (call b_is "async" "epoll")
-                 (call b_is "async" "io_uring")))
+                 (or (call b_is "async" "epoll")
+                     (call b_is "async" "io_uring"))))
       (do
         (let o3 (call os_set_errno (call einval)))
         (return (const i64 -1)))
