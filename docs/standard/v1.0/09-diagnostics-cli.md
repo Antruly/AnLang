@@ -100,7 +100,7 @@
 | `build <file> ...` | 调用 clang 构建可执行文件/C ABI 动态库/静态库/实验 `.anl.so` | 见下方选项；`--shared` 与 `--static` 互斥退出码 2 |
 | `native-run <file> [program-args...]` | 编译并执行原生程序 | 退出码传播子进程状态（正常为子进程退出码，信号为 `128+signal`） |
 | `ffi-check`/`ffi-run`/`ffi-emit-llvm <abi> <binding.anlbind> <file> [manifest.anldep]` | FFI 绑定检查/执行/IR 输出 | 检查阶段失败非零退出且不生成产物 |
-| `bindgen <header.h> --id ID ...` | 离线 C 头→`.anlbind` 受限子集 | 标量/`void`/单层指针（含 `void*`、`const char*` C 字符串）、链式 `typedef`、命名/typedef-anonymous `struct`/`union`/`enum`（基线目标附 `layout-check`）与 C 函数指针 typedef/直接回调参数/结构体回调字段（内联 `(fnptr ...)`）；拒绝数组/变参/位域/匿名嵌套聚合/嵌套函数指针/聚合回调/超限回调签名/指针到指针等报 `E_UNSUPPORTED`/`E_TYPE_INVALID`，重复/非法声明或空函数集报 `E_FFI_ABI`；不调用 C 预处理器/编译器（`AnLangCode@dd7994b`） |
+| `bindgen <header.h> --id ID ...` | 离线 C 头→`.anlbind` 受限子集 | 标量/`void`/任意层级指针（含 `void*`、`const char*`、多级 `const`）、链式 `typedef`、命名/typedef-anonymous `struct`/`union`/`enum`（基线目标附 `layout-check`）、C 函数指针 typedef/直接回调参数/结构体回调字段（内联 `(fnptr ...)`）、定长数组字段/数组 typedef/数组参数退化（`(array ...)`/`(ptr ...)`）与 `extern`/暂定全局变量（`(globals ...)`，顶层 `const` 映射 `mutable false`）；拒绝变参/位域/匿名嵌套聚合/柔性或未定长数组/数组返回/指向数组指针/多维数组参数/数组与函数指针全局/嵌套函数指针/聚合回调/超限回调签名等报 `E_UNSUPPORTED`/`E_TYPE_INVALID`/`E_FFI_ABI`；重复/非法声明或空函数集报 `E_FFI_ABI`；不调用 C 预处理器/编译器（`AnLangCode@77d6860`） |
 | `fmt <file> [out]` / `fmt -w <file>` | 规范 S 表达式格式化 | 注释会被去掉；格式本身未标准化 |
 | `summary <file> [symbol]` | 输出模块/类型/函数 JSON 摘要 | 可按符号过滤 |
 | `deps <file>` / `manifest <file>` | 输出依赖 JSON / 清单与解析映射 JSON | 清单查询失败仅 stderr 诊断、不输出部分 JSON |
