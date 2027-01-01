@@ -180,7 +180,7 @@
 |---|---|---|
 | 诊断/CLI/退出码冻结 | D-017 `proposed`；诊断码目录、CLI 契约、`--json` schema 与 trap 格式尚未冻结为附录 | 需维护者确认并按 D-017 产出机器可校验附录；当前条款不得当作已冻结标准 |
 | 错误码目录三方同步 | `DIAGNOSTICS.md` 33 码 vs `CORE_IR.md` §6 22 码；缺 6 个前端/类型码与 5 个 trait 码；`E_INDEX_UNPROVEN` 为保留无发射点码 | 需同步 `CORE_IR.md` §6 并保持 `E_INDEX_UNPROVEN` 的 reserved/发射点门禁一致 |
-| 闭包诊断 | `DIAGNOSTICS.md@b59b002` 含 S1–S3b-g/S3c 闭包稳定消息（S3b-b/S3b-c 未新增专用错误码；阶段 6 fuzz 门禁 `b00ce9f` 与调用微基准/大小门禁 `af02430` 覆盖畸形/拒绝语料与性能/体积门禁）；同步基线 `a0b301b` 与 v1 标准按 D-008 将闭包列 `reserved/rejected` | 标准正文不把实验闭包消息当作 v1 语义；待文档基线与 pin（D-021 `blocking`）对齐后统一 |
+| 闭包诊断 | `DIAGNOSTICS.md@aafea26` 含 S1–S3b-h/S3c 闭包稳定消息（S3b-b/S3b-c 未新增专用错误码；阶段 6 fuzz 门禁 `b00ce9f` 与调用微基准/大小门禁 `af02430` 覆盖畸形/拒绝语料与性能/体积门禁）；同步基线 `a0b301b` 与 v1 标准按 D-008 将闭包列 `reserved/rejected` | 标准正文不把实验闭包消息当作 v1 语义；待文档基线与 pin（D-021 `blocking`）对齐后统一 |
 | CLI 契约分散 | 命令/选项散落 `ANL_FORMAT.md` §0、`COMPILER.md`、`RELEASE_READINESS.md`、`src/main.c` 与测试；本草案集中摘要但未冻结 | D-017 后续槽位收敛为单一规范附录 |
 | 退出码 1/2/4/70 | 1/2 与 `anla` 4/3 来自 `src/main.c`；70 来自 `include/anlangc/trap.h` 与测试；尚无独立冻结契约 | 需在标准附录冻结并测试锁定；当前为“实现事实”标注 |
 | `--json` 字段/转义 | [ANL_FORMAT.md](../../ANL_FORMAT.md) §0 约定 6 个字段；实现额外输出可选 `suggestion`，转义仅覆盖引号/反斜杠/换行；stdout/stderr 归属与错误行格式需冻结 | D-017 决定 schema；成功命令 JSON 输出与诊断 JSON 行区分 |

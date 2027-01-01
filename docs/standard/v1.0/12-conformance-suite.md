@@ -121,6 +121,7 @@ Tier 是**符合性声明目标**，不是当前已通过的事实；任何 Tier
 | M4h bindgen 多级指针/定长数组/全局变量与解释器 drop 修复 | 引用 `AnLangCode@77d6860`（`93a3a2c` 多级指针/定长数组/数组参数退化、`77d6860` 全局变量声明、`31db1fd` 解释器 `(drop ...)` 对已移出槽位 no-op 修复 `deref-noncopy` `region_ref_move`）；本槽位未重跑 `make bindgen-test`/`make ffi-test`/`make deref-noncopy-test` | 保持 **not verified**；宏/条件编译、C 中间层与非基线目标布局仍不纳入 v1 承诺 |
 | M4i bindgen 本地引号 `#include` 内联 | 引用 `AnLangCode@8f2e084`（本地引号 include 递归解析、`realpath` include-once 处理重复/自包含/互包含、深度 32/总量 16 MiB 上限、缺失/绝对路径/畸形诊断与文件前缀位置、系统 `#include <...>` 跳过与宏/条件编译不求值）；本槽位未重跑 `make bindgen-test`/`make ffi-test` | 保持 **not verified**；C 宏/条件编译/系统头与 C 中间层仍不纳入 v1 承诺 |
 | M4j 闭包 S3b-g 外层聚合捕获 / bindgen 整数常量表达式 | 引用 `AnLangCode@b59b002`（`8b552c9` S3b-g 外层 `(move h)` 捕获持有 borrow-mut 闭包的本地聚合、`make closures-borrow-mut-outer-agg-test`；`b59b002` 枚举初值/数组长度整数常量表达式有界求值、`make bindgen-test`）；本槽位未重跑对应门禁 | 保持 **not verified**；S3b 其余与 S4 仍不纳入 v1 标准/Tier 1 承诺；`sizeof`/cast/宏/条件编译/系统头/C 中间层仍不纳入 v1 承诺 |
+| M4k 闭包 S3b-h 句柄载荷借用捕获 / TLS·HTTP1 测试超时稳健性 | 引用 `AnLangCode@4bf9261`（`aafea26` S3b-h `(own T)`/`(shared T)` 句柄载荷 `(borrow h)`/`(borrow-mut h)` 捕获、`make closures-borrow-mut-handle-test`；`e57c1eb` 拒绝表澄清；`4bf9261` TLS handshake/HTTP1 客户端与服务端 socket 超时放宽）；本槽位未重跑对应门禁 | 保持 **not verified**；S3b 其余与 S4 仍不纳入 v1 标准/Tier 1 承诺 |
 
 ## 6. v1.0 冻结条件与后续
 
