@@ -2258,8 +2258,8 @@
              (not (str.eq sel "threadpool")))
       (do
         (if (str.eq sel "io_uring")
-          (do (let o1 (call set_errno (call async_err_enosys))) (return (const i64 0)))
-          (do (let o2 (call set_errno (call async_err_einval))) (return (const i64 0)))))
+          (do (let o1 (call os_set_errno (call async_err_enosys))) (return (const i64 0)))
+          (do (let o2 (call os_set_errno (call async_err_einval))) (return (const i64 0)))))
       (do))
     (let maxw (cast wrap u64 max_workers))
     (let qcap (cast wrap u64 queue_cap))
