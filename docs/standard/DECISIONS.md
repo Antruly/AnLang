@@ -215,7 +215,7 @@
 
 - **状态**：`blocking`
 - **主题**：C FFI 按值聚合、回调、全局变量及跨平台 ABI 的 v1 范围。
-- **现状**：x86-64 SysV 已验证（结构体/联合体/嵌套聚合按值与返回、变参调用；最多 16 个回调参数）；超过 16 个回调参数、聚合/嵌套函数指针回调签名等显式拒绝；非 SysV/其他平台未定；`AnLangCode@c0ec17c` 记录离线 `anlangc bindgen` 首切片，`AnLangCode@1d95b65` 扩展链式 `typedef` 与命名/typedef-anonymous `struct`/`union`/`enum` 解析及基线目标 `layout-check`，`AnLangCode@dd7994b` 支持 C 函数指针 typedef/直接回调参数/结构体回调字段并内联 `(fnptr ...)`，`AnLangCode@93a3a2c` 支持多级指针与 struct/union 定长数组字段/数组 typedef/数组参数退化，`AnLangCode@77d6860` 支持 `extern`/暂定全局变量声明（变参/位域/匿名嵌套聚合/柔性或未定长数组/指向数组指针/多维数组参数/数组与函数指针全局/嵌套函数指针/聚合回调/超限签名/宏/`#include` 等仍拒绝，`C_FFI.md` §2.1）；`C_FFI.md` §9、`DUAL_ABI.md` §1 明确 x86-64 SysV/Linux ELF64 边界与 `.anl.so` 垂直切片/无签名。
+- **现状**：x86-64 SysV 已验证（结构体/联合体/嵌套聚合按值与返回、变参调用；最多 16 个回调参数）；超过 16 个回调参数、聚合/嵌套函数指针回调签名等显式拒绝；非 SysV/其他平台未定；`AnLangCode@c0ec17c` 记录离线 `anlangc bindgen` 首切片，`AnLangCode@1d95b65` 扩展链式 `typedef` 与命名/typedef-anonymous `struct`/`union`/`enum` 解析及基线目标 `layout-check`，`AnLangCode@dd7994b` 支持 C 函数指针 typedef/直接回调参数/结构体回调字段并内联 `(fnptr ...)`，`AnLangCode@93a3a2c` 支持多级指针与 struct/union 定长数组字段/数组 typedef/数组参数退化，`AnLangCode@77d6860` 支持 `extern`/暂定全局变量声明，`AnLangCode@8f2e084` 支持本地引号 `#include "..."` 递归内联（`realpath` include-once、32 层/16 MiB 上限；系统 `#include <...>`/宏/条件编译仍不求值；变参/位域/匿名嵌套聚合/柔性或未定长数组/指向数组指针/多维数组参数/数组与函数指针全局/嵌套函数指针/聚合回调/超限签名等仍拒绝，`C_FFI.md` §2.1）；`C_FFI.md` §9、`DUAL_ABI.md` §1 明确 x86-64 SysV/Linux ELF64 边界与 `.anl.so` 垂直切片/无签名。
 - **选项**：
   - (a) v1 只规范 Linux x86-64 C ABI 子集并给出明确能力矩阵；
   - (b) v1 承诺全平台完整 ABI；
