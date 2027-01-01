@@ -123,6 +123,7 @@ Tier 是**符合性声明目标**，不是当前已通过的事实；任何 Tier
 | M4j 闭包 S3b-g 外层聚合捕获 / bindgen 整数常量表达式 | 引用 `AnLangCode@b59b002`（`8b552c9` S3b-g 外层 `(move h)` 捕获持有 borrow-mut 闭包的本地聚合、`make closures-borrow-mut-outer-agg-test`；`b59b002` 枚举初值/数组长度整数常量表达式有界求值、`make bindgen-test`）；本槽位未重跑对应门禁 | 保持 **not verified**；S3b 其余与 S4 仍不纳入 v1 标准/Tier 1 承诺；`sizeof`/cast/宏/条件编译/系统头/C 中间层仍不纳入 v1 承诺 |
 | M4k 闭包 S3b-h 句柄载荷借用捕获 / TLS·HTTP1 测试超时稳健性 | 引用 `AnLangCode@4bf9261`（`aafea26` S3b-h `(own T)`/`(shared T)` 句柄载荷 `(borrow h)`/`(borrow-mut h)` 捕获、`make closures-borrow-mut-handle-test`；`e57c1eb` 拒绝表澄清；`4bf9261` TLS handshake/HTTP1 客户端与服务端 socket 超时放宽）；本槽位未重跑对应门禁 | 保持 **not verified**；S3b 其余与 S4 仍不纳入 v1 标准/Tier 1 承诺 |
 | M4l bindgen 对象式整数宏常量表达式 | 引用 `AnLangCode@47eb44b`（对象式 `#define NAME BODY`/`#undef NAME` 按有效包含与使用位置记录；函数式宏跳过；相同重定义允许；空/仅注释体宏保持接受并仅在常量表达式使用时拒绝；不同重定义/畸形定义稳定 `FORMAT`；常量表达式求值器按使用位置递归求值宏体、深度上限 32、前向/`#undef` 后与非法形式稳定拒绝；宏不做声明/类型替换、既有输出字节不变，`make bindgen-test`）；本槽位未重跑 `make bindgen-test` | 保持 **not verified**；通用 C 宏展开/条件编译/系统头与常量表达式外宏仍不纳入 v1 承诺 |
+| M4m 闭包 S3b-i 含 borrow-mut 闭包聚合实参跨函数传递 | 引用 `AnLangCode@a7cf5e6`（`cf758fc` S3b-i 本地 struct/enum/数组聚合实参跨同步函数传递、贷款随实参并由被调方消费/drop 结束、调用方 use-after-move 与返回逃逸等负例、`make closures-borrow-mut-agg-arg-test`）；本槽位未重跑对应门禁 | 保持 **not verified**；S3b 其余与 S4 仍不纳入 v1 标准/Tier 1 承诺 |
 
 ## 6. v1.0 冻结条件与后续
 
