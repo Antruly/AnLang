@@ -137,7 +137,7 @@
 
 - **状态**：`blocking`
 - **主题**：闭包/捕获语法与语义是否进入 v1.0。
-- **现状**：`CLOSURES.md`（当前快照 `AnLangCode@ffe0c8b`）记录已实现 S1 Copy 捕获、S2 拥有捕获/可变状态、S3a 共享借用捕获、S3b-a 可变借用捕获、S3b-b 可变借用闭包跨同步函数边界传参（`89339d1`）、S3b-c 可变借用捕获 lift 体重借（`e9b6b9a`）、S3b-d 外层闭包 `(move f)` 捕获嵌套可变借用闭包（`e497cb1`；外层 lift 调用 `f`，外层 drop/消费递归释放内层环境并结束转移的独占贷款，源在贷款存活期受 `E_LOAN_CONFLICT` 保护且 drop 后可复用）与 S3c unsafe 闭包最小切片（模块内实验实现，含 `(move NAME)`/`(borrow NAME)`/`(borrow-mut NAME)`/有捕获 `(safety unsafe)`）；阶段 6 闭包 fuzz 门禁（`b00ce9f`，含 `9dc5c3f` `.anh` 接口畸形输入 92 固定 + 120 变异语料）、闭包调用微基准/二进制大小门禁（`af02430`，`make closures-bench-test`）与文档收敛已全部落地。S3b 其余子集（聚合存储、内层 lift 体内新建 `(borrow-mut x)` 捕获、非 Copy move-out/drop、逃逸/区域重入）与 S4（泛型/trait/协程/FFI/C ABI/公开 `.anh`/动态 ABI 互操作与契约收敛）尚未实现，无捕获 `(safety unsafe)` 闭包稳定拒绝。部分实现落地不构成完整闭包或 v1 承诺，标准仍按推荐 b 标 `reserved/rejected`，本条继续 `blocking` 直至 S3b 其余/S4 与纳入版本决策闭合。
+- **现状**：`CLOSURES.md`（当前快照 `AnLangCode@678d1f2`）记录已实现 S1 Copy 捕获、S2 拥有捕获/可变状态、S3a 共享借用捕获、S3b-a 可变借用捕获、S3b-b 可变借用闭包跨同步函数边界传参（`89339d1`）、S3b-c 可变借用捕获 lift 体重借（`e9b6b9a`）、S3b-d 外层闭包 `(move f)` 捕获嵌套可变借用闭包（`e497cb1`）、S3b-e 本地结构体/枚举/固定数组聚合存储与提取/调用/drop 可变借用闭包（`678d1f2`；贷款随聚合转移并在聚合 drop/消费后结束，源在聚合存活期受 `E_LOAN_CONFLICT` 保护，聚合 drop 后可复用）与 S3c unsafe 闭包最小切片（模块内实验实现，含 `(move NAME)`/`(borrow NAME)`/`(borrow-mut NAME)`/有捕获 `(safety unsafe)`）；阶段 6 闭包 fuzz 门禁（`b00ce9f`，含 `9dc5c3f` `.anh` 接口畸形输入 92 固定 + 120 变异语料）、闭包调用微基准/二进制大小门禁（`af02430`，`make closures-bench-test`）与文档收敛已全部落地。S3b 其余子集（内层 lift 体内新建 `(borrow-mut x)` 捕获、非 Copy move-out/drop、逃逸/区域重入）与 S4（泛型/trait/协程/FFI/C ABI/公开 `.anh`/动态 ABI 互操作与契约收敛）尚未实现，无捕获 `(safety unsafe)` 闭包稳定拒绝。部分实现落地不构成完整闭包或 v1 承诺，标准仍按推荐 b 标 `reserved/rejected`，本条继续 `blocking` 直至 S3b 其余/S4 与纳入版本决策闭合。
 - **选项**：
   - (a) v1 写入闭包规范并等待实现；
   - (b) v1 标 `reserved/rejected`，1.x 再纳入；
@@ -215,7 +215,7 @@
 
 - **状态**：`blocking`
 - **主题**：C FFI 按值聚合、回调、全局变量及跨平台 ABI 的 v1 范围。
-- **现状**：x86-64 SysV 已验证（结构体/联合体/嵌套聚合按值与返回、变参调用；最多 16 个回调参数）；超过 16 个回调参数、聚合/嵌套函数指针回调签名等显式拒绝；非 SysV/其他平台未定；`AnLangCode@c0ec17c` 记录离线 `anlangc bindgen` 首切片（C 头→`.anlbind`：标量/`void`/单层指针含 `void*`/C 字符串；拒绝 struct/union/enum/typedef/回调/数组/变参等，`C_FFI.md` §2.1）；`C_FFI.md` §9、`DUAL_ABI.md` §1 明确 x86-64 SysV/Linux ELF64 边界与 `.anl.so` 垂直切片/无签名。
+- **现状**：x86-64 SysV 已验证（结构体/联合体/嵌套聚合按值与返回、变参调用；最多 16 个回调参数）；超过 16 个回调参数、聚合/嵌套函数指针回调签名等显式拒绝；非 SysV/其他平台未定；`AnLangCode@c0ec17c` 记录离线 `anlangc bindgen` 首切片，`AnLangCode@1d95b65` 扩展链式 `typedef` 与命名/typedef-anonymous `struct`/`union`/`enum` 解析及基线目标 `layout-check`（回调/数组/变参/位域/匿名嵌套聚合/宏/`#include` 等仍拒绝，`C_FFI.md` §2.1）；`C_FFI.md` §9、`DUAL_ABI.md` §1 明确 x86-64 SysV/Linux ELF64 边界与 `.anl.so` 垂直切片/无签名。
 - **选项**：
   - (a) v1 只规范 Linux x86-64 C ABI 子集并给出明确能力矩阵；
   - (b) v1 承诺全平台完整 ABI；
@@ -278,7 +278,7 @@
 
 - **状态**：`proposed`（**需确认**：方案报告 §6 第 2 项；本轮评估方向：允许 v1.0 对尚未实现项写为 reserved/rejected，不得把未实现功能写成可用）
 - **主题**：v1.0 标准能否以及如何描述尚未实现的能力。
-- **现状**：当前已有稳定拒绝行为（如 `i128`/`u128`、无捕获 `(safety unsafe)` 闭包与 S3b/S4 未实现闭包形态），实验闭包 S1/S2/S3a/S3b-a/S3b-b/S3b-c/S3b-d/S3c 子集已接受但未纳入 v1 标准；但“v1 标准文本可将其标为 reserved/rejected”的政策尚未在标准中正式记录。
+- **现状**：当前已有稳定拒绝行为（如 `i128`/`u128`、无捕获 `(safety unsafe)` 闭包与 S3b/S4 未实现闭包形态），实验闭包 S1/S2/S3a/S3b-a/S3b-b/S3b-c/S3b-d/S3b-e/S3c 子集已接受但未纳入 v1 标准；但“v1 标准文本可将其标为 reserved/rejected”的政策尚未在标准中正式记录。
 - **选项**：
   - (a) 允许 v1 对未实现项写为 `reserved/rejected`，禁止写成可用；
   - (b) v1 只写已实现能力，未实现项完全不出现；

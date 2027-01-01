@@ -87,7 +87,7 @@ Tier 是**符合性声明目标**，不是当前已通过的事实；任何 Tier
 ### 4.4 FFI / C ABI / 原生 ABI
 
 - 验证 S5：v1 只规范 Linux x86-64 SysV 子集（D-014 `blocking`）；需覆盖按值聚合/联合体/嵌套返回、变参提升、回调上限与拒绝、布局/对齐、负例安全边界与双后端对拍；trait 对象/函数值不得跨越 C ABI 签名。
-- bindgen 首切片（`AnLangCode@fac213e`）：离线 C 头→`.anlbind`，复用 `ffi-check`/`ffi-run`/`ffi-emit-llvm` + clang 链接，无新 `--bind` CLI；`make bindgen-test` 上游门禁覆盖静态归档（`libgen.a`，静态可执行文件不依赖动态 `libgen`）与动态 `.so` 双后端对拍及篡改/构造负例；非 Linux x86-64 未验证，本槽位未重跑（**not verified**）。
+- bindgen（`AnLangCode@fac213e` 首切片；`1d95b65` 增加 typedef 与 struct/union/enum/基线目标 layout-check）：离线 C 头→`.anlbind`，复用 `ffi-check`/`ffi-run`/`ffi-emit-llvm` + clang 链接，无新 `--bind` CLI；`make bindgen-test` 上游门禁覆盖静态归档（`libgen.a`，静态可执行文件不依赖动态 `libgen`）与动态 `.so` 双后端对拍及篡改/构造负例；非 Linux x86-64 未验证，本槽位未重跑（**not verified**）。
 - 闭包公开 ABI/缓存边界（`AnLangCode@de573f7`，S4-b）：1.0 公开 `.anh`/C ABI/FFI 拒绝闭包且不写产物；泛型模板闭包按 `E_UNSUPPORTED` 拒绝且不写入缓存；`.anlcache`/`.anlinstcache` 指纹审计未发现误命中；`closures_codegen`/`(closures ...)` 仅预留不实现。实验闭包仍不纳入 v1 标准或 Tier 1 承诺（D-008 `blocking`）。
 - `.anl.so`（D-015 `proposed`）与公开泛型/公开 trait ABI 为实验/未冻结范围（D-011 `blocking`）；其测试不计入 Tier 1 的 1.0 承诺。
 - 非 SysV/其他架构 FFI（Tier 2/3）未验证，不得引用 x86-64 证据推断。
