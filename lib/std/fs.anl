@@ -1669,6 +1669,11 @@
     (params) (ret i64) (effects)
     (return (const i64 22)))
 
+  (fn async_err_enosys
+    (private)
+    (params) (ret i64) (effects)
+    (return (const i64 38)))
+
   (fn async_err_ebig
     (private)
     (params) (ret i64) (effects)
@@ -2251,7 +2256,11 @@
     (let sel (env.get "ANLANG_FS_ASYNC_BACKEND"))
     (if (and (gt (str.len sel) (const u64 0))
              (not (str.eq sel "threadpool")))
-      (do (return (const i64 0))) (do))
+      (do
+        (if (str.eq sel "io_uring")
+          (do (let o1 (call set_errno (call async_err_enosys))) (return (const i64 0)))
+          (do (let o2 (call set_errno (call async_err_einval))) (return (const i64 0)))))
+      (do))
     (let maxw (cast wrap u64 max_workers))
     (let qcap (cast wrap u64 queue_cap))
     (if (eq maxw (const u64 0))
